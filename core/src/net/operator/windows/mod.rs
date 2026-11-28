@@ -13,11 +13,10 @@ use windows_sys::Win32::Foundation::{
     ERROR_INVALID_PARAMETER, FALSE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Networking::WinSock::{
-    getsockopt, setsockopt, AcceptEx, WSAGetLastError, WSARecvFrom, WSASendTo, WSASocketW,
-    INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR,
-    SOCKADDR_IN6, SOCKET, SOCKET_ERROR, SOL_SOCKET, SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT,
-    WSABUF, WSAEINPROGRESS, WSAEINVAL, WSAENETDOWN, WSAPROTOCOL_INFOW, WSA_FLAG_OVERLAPPED,
-    WSA_IO_PENDING,
+    getsockopt, setsockopt, AcceptEx, WSAGetLastError, WSASocketW, INVALID_SOCKET, LPCONDITIONPROC,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR, SOCKADDR_IN6, SOCKET,
+    SOCKET_ERROR, SOL_SOCKET, SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, WSABUF, WSAEINPROGRESS,
+    WSAEINVAL, WSAENETDOWN, WSAPROTOCOL_INFOW, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING,
 };
 use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
 use windows_sys::Win32::System::WindowsProgramming::FILE_SKIP_SET_EVENT_ON_HANDLE;
@@ -61,6 +60,37 @@ impl Default for Overlapped {
 }
 
 impl_display_by_debug!(Overlapped);
+
+type WSARecvFn = unsafe extern "system" fn(
+    SOCKET,
+    *const WSABUF,
+    c_uint,
+    *mut c_uint,
+    *mut c_uint,
+    *mut OVERLAPPED,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE,
+) -> c_int;
+
+type WSASendFn = unsafe extern "system" fn(
+    SOCKET,
+    *const WSABUF,
+    c_uint,
+    *mut c_uint,
+    c_uint,
+    *mut OVERLAPPED,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE,
+) -> c_int;
+
+type WSASocketWFn = unsafe extern "system" fn(
+    c_int,
+    c_int,
+    c_int,
+    *const WSAPROTOCOL_INFOW,
+    c_uint,
+    c_uint,
+) -> SOCKET;
+
+type SetsockoptFn = unsafe extern "system" fn(SOCKET, c_int, c_int, PCSTR, c_int) -> c_int;
 
 /// Sockets that support overlapped I/O: created through `socket`/`WSASocketW`
 /// with `WSA_FLAG_OVERLAPPED`, or accepted via `AcceptEx`. Overlapped
@@ -197,7 +227,7 @@ impl<'o> Operator<'o> {
                     // resolve completed read/write tasks
                     cqe.result = match cqe.syscall_name {
                         SyscallName::accept | SyscallName::WSAAccept => {
-                            if setsockopt(
+                            if Self::real_setsockopt()(
                                 cqe.socket,
                                 SOL_SOCKET,
                                 SO_UPDATE_ACCEPT_CONTEXT,
@@ -290,7 +320,7 @@ impl<'o> Operator<'o> {
                 return Err(Error::other("get socket info failed"));
             }
             self.add_handle(fd as HANDLE)?;
-            let socket = WSASocketW(
+            let socket = Self::real_wsasocketw()(
                 sock_info.iAddressFamily,
                 sock_info.iSocketType,
                 sock_info.iProtocol,
@@ -352,10 +382,39 @@ impl<'o> Operator<'o> {
         drop(Box::from_raw(overlapped));
     }
 
-    /// `WSARecv`/`WSASend` are hooked by `open-coroutine-hook`, so calling
-    /// them here would re-enter the coroutine syscall layer. The `*From`/`*To`
-    /// variants are not hooked and are signature-compatible when the address
-    /// arguments are null, so they reach the real overlapped submission.
+    /// `WSARecv`/`WSASend`/`WSASocketW`/`setsockopt` are hooked by
+    /// `open-coroutine-hook`, so calling them by name here would re-enter the
+    /// coroutine syscall layer. Resolve the minhook trampoline registered by
+    /// the hook DLL instead; fall back to the direct import when no hook is
+    /// installed (e.g. unit tests).
+    fn real_wsarecv() -> WSARecvFn {
+        match crate::common::constants::real_syscall_ptr(SyscallName::WSARecv) {
+            Some(ptr) => unsafe { std::mem::transmute::<usize, WSARecvFn>(ptr) },
+            None => windows_sys::Win32::Networking::WinSock::WSARecv,
+        }
+    }
+
+    fn real_wsasend() -> WSASendFn {
+        match crate::common::constants::real_syscall_ptr(SyscallName::WSASend) {
+            Some(ptr) => unsafe { std::mem::transmute::<usize, WSASendFn>(ptr) },
+            None => windows_sys::Win32::Networking::WinSock::WSASend,
+        }
+    }
+
+    fn real_wsasocketw() -> WSASocketWFn {
+        match crate::common::constants::real_syscall_ptr(SyscallName::WSASocketW) {
+            Some(ptr) => unsafe { std::mem::transmute::<usize, WSASocketWFn>(ptr) },
+            None => WSASocketW,
+        }
+    }
+
+    fn real_setsockopt() -> SetsockoptFn {
+        match crate::common::constants::real_syscall_ptr(SyscallName::setsockopt) {
+            Some(ptr) => unsafe { std::mem::transmute::<usize, SetsockoptFn>(ptr) },
+            None => setsockopt,
+        }
+    }
+
     fn recv_from(
         fd: SOCKET,
         buf: *const WSABUF,
@@ -366,14 +425,12 @@ impl<'o> Operator<'o> {
         lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
     ) -> c_int {
         unsafe {
-            WSARecvFrom(
+            Self::real_wsarecv()(
                 fd,
                 buf,
                 dwbuffercount,
                 lpnumberofbytesrecvd,
                 lpflags,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
                 lpoverlapped,
                 lpcompletionroutine,
             )
@@ -390,14 +447,12 @@ impl<'o> Operator<'o> {
         lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
     ) -> c_int {
         unsafe {
-            WSASendTo(
+            Self::real_wsasend()(
                 fd,
                 buf,
                 dwbuffercount,
                 lpnumberofbytessent,
                 dwflags,
-                std::ptr::null(),
-                0,
                 lpoverlapped,
                 lpcompletionroutine,
             )

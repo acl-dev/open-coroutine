@@ -126,6 +126,11 @@ mod korosensei {
         /// Suspend the execution of current coroutine with an arg.
         pub fn suspend_with(&self, arg: Yield) -> Param {
             Self::clean_current();
+            // Any cooperative yield ends the current uninterrupted Running
+            // stretch — reset the Windows two-level preemption flag so the
+            // next stretch gets a fresh level-1 grace attempt.
+            #[cfg(windows)]
+            crate::monitor::clear_preempt_pending();
             let param = self.inner.suspend(arg);
             Self::init_current(self);
             param

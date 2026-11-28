@@ -21,13 +21,19 @@ macro_rules! impl_hook {
     ( $module_name: expr, $field_name: ident, $syscall: ident($($arg: ident: $arg_type: ty),* $(,)?) -> $result: ty ) => {
         static $field_name: once_cell::sync::OnceCell<extern "system" fn($($arg_type),*) -> $result> =
             once_cell::sync::OnceCell::new();
-        _ = $field_name.get_or_init(|| unsafe {
+        let original = $field_name.get_or_init(|| unsafe {
             let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
             let ptr = minhook::MinHook::create_hook_api($module_name, syscall, $syscall as _)
                 .unwrap_or_else(|_| panic!("hook {syscall} failed !"));
             assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
             std::mem::transmute(ptr)
         });
+        // Publish the trampoline so internal callers (e.g. the IOCP operator)
+        // can reach the real syscall without re-entering this detour.
+        open_coroutine_core::common::constants::register_real_syscall(
+            open_coroutine_core::common::constants::SyscallName::$syscall,
+            (*original) as usize,
+        );
         #[allow(non_snake_case, suspicious_runtime_symbol_definitions)]
         extern "system" fn $syscall($($arg: $arg_type),*) -> $result {
             let fn_ptr = $field_name.get().unwrap_or_else(|| {

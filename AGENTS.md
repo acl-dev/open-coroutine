@@ -36,6 +36,64 @@ interfere with each other and flake (e.g. `pool.is_empty()` assertion).
 This is a test-isolation limitation, not a `try_cancel_task` race — the
 cancel path itself uses `DashMap`/`DashSet` and is thread-safe.
 
+## Working rules (ported from ModularComponents6 conventions)
+
+These are behavioral rules, not project facts. They apply to every change.
+
+### Ask before guessing
+
+If anything is uncertain — an API's contract, a feature interaction, a design
+trade-off that affects safety/compatibility — stop and ask. Do not write code
+on "probably". When asking, state: the uncertain point, your preferred option,
+the alternative, and the impact of each. Read-only investigation and anything
+verifiable from the source/docs does not need approval.
+
+### Bugs outrank features
+
+- Report a bug the moment you find one — do not batch it into a final summary.
+- Fix at the root cause. No exit-point patches: no added null-checks, retries,
+  swallowed errors, or special cases that hide the symptom. Check sibling call
+  paths of the same root cause too.
+- Test-first for bug fixes and behavior changes: write a failing test that
+  reproduces the root cause, confirm it is red for the right reason, then fix
+  and watch it go green. Do not fix first and add tests afterwards.
+- Report locations as `Type::method` / `module::function` anchors — **never
+  bare line numbers** (they rot under parallel edits). File links are fine as
+  supplementary pointers.
+- One bug = one commit/PR. Do not mix an unrelated fix into the same change.
+
+### One thing at a time
+
+A round of work does one thing: one bug fix, one feature, one refactor. You
+may *propose* a batch ("these share a root cause, suggest fixing together")
+but must not execute it without explicit approval. Group candidates before
+acting: (1) changes observable behavior, (2) robustness/defensive only,
+(3) diagnostics/logging — only group 1 may proceed unprompted.
+
+"One thing" is defined by **acceptance criteria and dependency**, not by
+file boundaries. A fix that is a correctness prerequisite of the feature
+belongs in the same change — e.g. operator lifetime/loop fixes were required
+for the IOCP wiring to be *correct*, not merely to pass tests ("it happens
+to run" ≠ "it is handled"). Conversely, never pad a change with unrelated
+work that shares only a file or a session.
+
+### Comments & TODOs
+
+- Comments explain *why* / invariants / ordering constraints, not what the
+  code does. If deleting a comment loses nothing, delete it.
+- `TODO`s must carry scope and an exit condition (`TODO(iocp): ...`); bare
+  `// todo` / `// fix later` without an owner path are not allowed.
+- Files past ~800 lines deserve a layering review note to the user — a
+  reminder, not an automatic split.
+
+### Document philosophy
+
+Docs in this repo are **falsifiable claims, not answers**. When a doc
+contradicts the code, report the contradiction — do not edit code to match
+the doc, and do not cite the doc as evidence without `file::symbol` proof.
+Ledger-style docs (bug lists, audit trails) are not preloaded; open them
+only when the task points there.
+
 ## Architecture facts that will bite you
 
 ### The hook DLL embeds its own copy of open-coroutine-core
@@ -135,12 +193,18 @@ transferred byte count.
 
 ## Known gaps / quirks
 
-- `async_cancel` on IOCP returns `Unsupported`.
+The authoritative ledger is [BUGS.md](BUGS.md) — check it before starting
+work in an area and update it in the same commit as any fix. Summary:
+
+- `async_cancel` on IOCP returns `Unsupported` (BUGS.md B2).
 - `connect` maps `WSAETIMEDOUT` back to `WSAEINPROGRESS` on timeout
-  (`core/src/syscall/windows/connect.rs`).
+  (`core/src/syscall/windows/connect.rs`, BUGS.md B3).
 - Caller-supplied `lpoverlapped`/`lpcompletionroutine` on `WSARecv`/`WSASend`
-  falls back to the real async path via NIO.
-- `select`/`WSAPoll` NIO emulation edge cases are not exhaustively verified.
+  falls back to the real async path via NIO (BUGS.md B5).
+- `select`/`WSAPoll` NIO emulation edge cases are not exhaustively verified
+  (BUGS.md B4).
+- Windows preemptive mode is flaky (stack-hijack race; fails on master CI
+too) — BUGS.md B1.
 
 ## Git conventions
 

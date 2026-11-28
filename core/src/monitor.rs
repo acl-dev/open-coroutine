@@ -48,7 +48,7 @@ impl_display_by_debug!(MonitorState);
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Monitor {
-    notify_queue: UnsafeCell<HashSet<NotifyNode>>,
+    notify_queue: std::sync::Mutex<HashSet<NotifyNode>>,
     state: Cell<MonitorState>,
     thread: UnsafeCell<MaybeUninit<JoinHandle<()>>>,
     blocker: Arc<CondvarBlocker>,
@@ -57,7 +57,7 @@ pub(crate) struct Monitor {
 impl Default for Monitor {
     fn default() -> Self {
         Monitor {
-            notify_queue: UnsafeCell::default(),
+            notify_queue: std::sync::Mutex::default(),
             state: Cell::new(MonitorState::Created),
             thread: UnsafeCell::new(MaybeUninit::uninit()),
             blocker: Arc::default(),
@@ -176,15 +176,36 @@ impl Monitor {
     fn monitor_thread_main() {
         let monitor = Self::get_instance();
         Self::init_current(monitor);
-        let notify_queue = unsafe { &*monitor.notify_queue.get() };
-        while MonitorState::Running == monitor.state.get() || !notify_queue.is_empty() {
-            //只遍历，不删除，如果抢占调度失败，会在1ms后不断重试，相当于主动检测
-            for node in notify_queue {
-                if now() < node.timestamp {
-                    continue;
+        loop {
+            // Snapshot due nodes under the lock, then preempt without holding
+            // it — preempt_thread does OpenThread/SuspendThread/GetThreadContext
+            // and must not block coroutine state transitions on worker threads.
+            // Nodes are only removed by MonitorListener on state change, so a
+            // node may be stale here; do_preempt re-checks the coroutine state.
+            let due: Vec<NotifyNode> = {
+                let queue = monitor.notify_queue.lock().expect("notify queue lock");
+                queue
+                    .iter()
+                    .filter(|node| node.timestamp <= now())
+                    .copied()
+                    .collect()
+            };
+            if due.is_empty() {
+                let queue_empty = monitor
+                    .notify_queue
+                    .lock()
+                    .expect("notify queue lock")
+                    .is_empty();
+                if MonitorState::Running != monitor.state.get() && queue_empty {
+                    break;
                 }
-                //实际上只对陷入重度计算的协程发送信号抢占
-                //对于陷入执行系统调用的协程不发送信号(如果发送信号，会打断系统调用，进而降低总体性能)
+                //monitor线程不执行协程计算任务，每次循环至少wait 1ms
+                monitor.blocker.clone().block(Duration::from_millis(1));
+                continue;
+            }
+            //实际上只对陷入重度计算的协程发送信号抢占
+            //对于陷入执行系统调用的协程不发送信号(如果发送信号，会打断系统调用，进而降低总体性能)
+            for node in due {
                 cfg_if::cfg_if! {
                     if #[cfg(unix)] {
                         if pthread_kill(node.pthread, Signal::SIGURG).is_err() {
@@ -208,7 +229,6 @@ impl Monitor {
                     }
                 }
             }
-            //monitor线程不执行协程计算任务，每次循环至少wait 1ms
             monitor.blocker.clone().block(Duration::from_millis(1));
         }
         Self::clean_current();
@@ -329,7 +349,6 @@ impl Monitor {
     fn submit(timestamp: u64) -> std::io::Result<NotifyNode> {
         let instance = Self::get_instance();
         instance.start()?;
-        let queue = unsafe { &mut *instance.notify_queue.get() };
         cfg_if::cfg_if! {
             if #[cfg(unix)] {
                 let node = NotifyNode {
@@ -345,15 +364,22 @@ impl Monitor {
                 };
             }
         }
-        _ = queue.insert(node);
+        _ = instance
+            .notify_queue
+            .lock()
+            .expect("notify queue lock")
+            .insert(node);
         instance.blocker.notify();
         Ok(node)
     }
 
     fn remove(node: &NotifyNode) -> bool {
         let instance = Self::get_instance();
-        let queue = unsafe { &mut *instance.notify_queue.get() };
-        queue.remove(node)
+        instance
+            .notify_queue
+            .lock()
+            .expect("notify queue lock")
+            .remove(node)
     }
 }
 
@@ -533,6 +559,15 @@ thread_local! {
     static PREEMPT_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Reset the two-level preemption flag. Called whenever the running
+/// coroutine yields control (cooperative suspend, syscall wait, cancel),
+/// so the next uninterrupted Running stretch gets a fresh level-1 grace
+/// attempt instead of being force-suspended on the first preempt.
+#[cfg(windows)]
+pub(crate) fn clear_preempt_pending() {
+    PREEMPT_PENDING.with(|flag| flag.set(false));
+}
+
 #[cfg(windows)]
 extern "C" fn do_preempt() {
     PREEMPT_PENDING.with(|flag| {
@@ -556,6 +591,13 @@ extern "C" fn do_preempt() {
             // registration to wake it, causing a deadlock.
             if let Some(co) = SchedulableCoroutine::current() {
                 if !matches!(co.state(), CoroutineState::Running) {
+                    return;
+                }
+                // The suspend path consumes additional stack below the
+                // hijacked RSP; if the preemption landed near the coroutine
+                // stack limit, switching could overflow it. Skip and let
+                // the monitor retry on the next tick.
+                if unsafe { co.remaining_stack() } < crate::common::default_red_zone() {
                     return;
                 }
             }

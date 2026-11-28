@@ -1,4 +1,5 @@
 use crate::impl_display_by_debug;
+use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ impl_display_by_debug!(PoolState);
 /// Enums used to describe syscall
 #[allow(non_camel_case_types, missing_docs)]
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum SyscallName {
     #[cfg(windows)]
     Sleep,
@@ -206,3 +207,25 @@ pub enum CoroutineState<Y, R> {
 }
 
 impl_display_by_debug!(CoroutineState<Y, R>);
+
+/// Original (unhooked) syscall entry points, keyed by [`SyscallName`].
+///
+/// `open-coroutine-hook` registers each minhook trampoline here when it is
+/// created, so internal callers — notably the IOCP operator — can invoke the
+/// real syscall without re-entering the detour.
+static REAL_SYSCALLS: Lazy<DashMap<SyscallName, usize>> = Lazy::new(DashMap::new);
+
+/// Registers the original entry point for `name`.
+///
+/// Called by `open-coroutine-hook` for every minhook trampoline it creates.
+#[doc(hidden)]
+#[allow(clippy::missing_const_for_fn)]
+pub fn register_real_syscall(name: SyscallName, ptr: usize) {
+    _ = REAL_SYSCALLS.insert(name, ptr);
+}
+
+/// Returns the registered original entry point for `name`, if any.
+#[cfg(all(windows, feature = "iocp"))]
+pub(crate) fn real_syscall_ptr(name: SyscallName) -> Option<usize> {
+    REAL_SYSCALLS.get(&name).map(|ptr| *ptr)
+}
