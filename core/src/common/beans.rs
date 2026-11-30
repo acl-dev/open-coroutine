@@ -24,13 +24,15 @@ impl BeanFactory<'_> {
         let factory = Self::get_instance();
         if factory.0.get(bean_name).is_none() {
             let bean: &B = Box::leak(Box::new(bean));
-            assert!(factory
-                .0
-                .insert(
-                    Box::leak(Box::from(bean_name)),
-                    std::ptr::from_ref(bean) as usize,
-                )
-                .is_none());
+            assert!(
+                factory
+                    .0
+                    .insert(
+                        Box::leak(Box::from(bean_name)),
+                        std::ptr::from_ref(bean) as usize,
+                    )
+                    .is_none()
+            );
         }
     }
 
@@ -62,7 +64,7 @@ impl BeanFactory<'_> {
         Self::get_instance()
             .0
             .get_mut(bean_name)
-            .map(|ptr| &mut *(*ptr as *mut c_void).cast::<B>())
+            .map(|ptr| unsafe { &mut *(*ptr as *mut c_void).cast::<B>() })
     }
 
     /// Get the bean by name, create bean if not exists.
@@ -99,7 +101,7 @@ impl BeanFactory<'_> {
                 );
                 bean
             },
-            |ptr| &mut *(*ptr as *mut c_void).cast::<B>(),
+            |ptr| unsafe { &mut *(*ptr as *mut c_void).cast::<B>() },
         )
     }
 }

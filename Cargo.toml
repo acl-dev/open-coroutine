@@ -9,7 +9,8 @@ members = [
 
 [workspace.package]
 version = "0.7.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.89"
 authors = ["zhangzicheng@apache.org"]
 repository = "https://github.com/acl-dev/open-coroutine"
 license = "Apache-2.0"

@@ -4,17 +4,17 @@ use io_uring::opcode::{
     TimeoutRemove, TimeoutUpdate, Write, Writev,
 };
 use io_uring::squeue::Entry;
-use io_uring::types::{epoll_event, Fd, Timespec};
+use io_uring::types::{Fd, Timespec, epoll_event};
 use io_uring::{CompletionQueue, IoUring, Probe};
 use libc::{
-    c_char, c_int, c_uint, c_void, iovec, mode_t, msghdr, off_t, size_t, sockaddr, socklen_t,
-    EBUSY, EINTR,
+    EBUSY, EINTR, c_char, c_int, c_uint, c_void, iovec, mode_t, msghdr, off_t, size_t, sockaddr,
+    socklen_t,
 };
 use once_cell::sync::Lazy;
 use std::collections::VecDeque;
 use std::io::{Error, ErrorKind};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -30,10 +30,10 @@ pub(crate) fn support_io_uring() -> bool {
 
 static PROBE: Lazy<Probe> = Lazy::new(|| {
     let mut probe = Probe::new();
-    if let Ok(io_uring) = IoUring::new(2) {
-        if let Ok(()) = io_uring.submitter().register_probe(&mut probe) {
-            return probe;
-        }
+    if let Ok(io_uring) = IoUring::new(2)
+        && let Ok(()) = io_uring.submitter().register_probe(&mut probe)
+    {
+        return probe;
     }
     panic!("probe init failed !")
 });

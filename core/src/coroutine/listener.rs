@@ -1,6 +1,6 @@
 use crate::common::constants::CoroutineState;
-use crate::coroutine::local::CoroutineLocal;
 use crate::coroutine::Coroutine;
+use crate::coroutine::local::CoroutineLocal;
 use std::fmt::Debug;
 
 /// A trait mainly used for monitors.

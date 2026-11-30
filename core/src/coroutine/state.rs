@@ -1,7 +1,7 @@
 use crate::common::constants::{CoroutineState, SyscallName, SyscallState};
 use crate::common::now;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::Coroutine;
+use crate::coroutine::listener::Listener;
 use crate::{error, info};
 use std::fmt::Debug;
 use std::io::Error;
@@ -250,9 +250,10 @@ mod tests {
             CoroutineState::Syscall((), SyscallName::nanosleep, SyscallState::Executing),
             co.state()
         );
-        assert!(co
-            .syscall((), SyscallName::sleep, SyscallState::Executing)
-            .is_err());
+        assert!(
+            co.syscall((), SyscallName::sleep, SyscallState::Executing)
+                .is_err()
+        );
         Ok(())
     }
 

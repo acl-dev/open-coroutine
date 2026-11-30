@@ -2,7 +2,7 @@ use cargo_metadata::MetadataCommand;
 use std::env::var;
 use std::fs::{copy, read_dir};
 use std::path::PathBuf;
-use tracing::{info, Level};
+use tracing::{Level, info};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 fn main() {

@@ -64,7 +64,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::ops::Deref;
 use std::time::Duration;
 
-extern "C" {
+unsafe extern "C" {
     fn open_coroutine_init(config: Config) -> c_int;
 
     fn open_coroutine_stop(secs: c_uint) -> c_int;
@@ -78,7 +78,7 @@ extern "C" {
 }
 
 #[allow(improper_ctypes)]
-extern "C" {
+unsafe extern "C" {
     fn task_crate(
         f: UserTaskFunc,
         param: usize,

@@ -1,14 +1,14 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, MONITOR_BEAN};
-use crate::common::{get_timeout_time, now, CondvarBlocker};
+use crate::common::{CondvarBlocker, get_timeout_time, now};
 use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 use crate::{catch, error, impl_current_for, impl_display_by_debug, info};
 #[cfg(unix)]
-use nix::sys::pthread::{pthread_kill, pthread_self, Pthread};
+use nix::sys::pthread::{Pthread, pthread_kill, pthread_self};
 #[cfg(unix)]
-use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
 use std::cell::{Cell, UnsafeCell};
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -87,10 +87,10 @@ impl Monitor {
                 // the coroutine entered Syscall state. If preempted here, the
                 // coroutine lands in the syscall map with no io_uring/epoll/timer
                 // registration to wake it, causing a deadlock.
-                if let Some(co) = SchedulableCoroutine::current() {
-                    if !matches!(co.state(), CoroutineState::Running) {
-                        return;
-                    }
+                if let Some(co) = SchedulableCoroutine::current()
+                    && !matches!(co.state(), CoroutineState::Running)
+                {
+                    return;
                 }
                 //删除对SIGURG信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
                 set.remove(Signal::SIGURG);
@@ -127,10 +127,10 @@ impl Monitor {
                         "stack backtrace:\n{}",
                         std::backtrace::Backtrace::force_capture()
                     );
-                    if let Some(co) = SchedulableCoroutine::current() {
-                        if co.running().is_err() {
-                            error!("{} change to running state failed !", co.name());
-                        }
+                    if let Some(co) = SchedulableCoroutine::current()
+                        && co.running().is_err()
+                    {
+                        error!("{} change to running state failed !", co.name());
                     }
                 }));
                 #[cfg(unix)]
@@ -236,7 +236,7 @@ impl Monitor {
         #[repr(C, align(16))]
         struct AlignedContext(CONTEXT);
 
-        extern "C" {
+        unsafe extern "C" {
             fn preempt_asm();
         }
 
@@ -554,10 +554,10 @@ extern "C" fn do_preempt() {
             // the coroutine entered Syscall state. If preempted here, the
             // coroutine lands in the syscall map with no io_uring/epoll/timer
             // registration to wake it, causing a deadlock.
-            if let Some(co) = SchedulableCoroutine::current() {
-                if !matches!(co.state(), CoroutineState::Running) {
-                    return;
-                }
+            if let Some(co) = SchedulableCoroutine::current()
+                && !matches!(co.state(), CoroutineState::Running)
+            {
+                return;
             }
             if let Some(suspender) = SchedulableSuspender::current() {
                 suspender.suspend();
@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn test() -> std::io::Result<()> {
         use nix::sys::pthread::pthread_kill;
-        use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+        use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
         use std::os::unix::prelude::JoinHandleExt;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
@@ -647,8 +647,8 @@ mod tests {
         use crate::co;
         use crate::common::constants::CoroutineState;
         use crate::coroutine::Coroutine;
-        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         use std::time::Duration;
 
         let pair = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));

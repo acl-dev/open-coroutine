@@ -2,6 +2,7 @@
 name = "open-coroutine"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors = ["zhangzicheng@apache.org"]
 description = "The open-coroutine is a simple, efficient and generic stackfull-coroutine library."
 repository = "https://github.com/acl-dev/open-coroutine"

@@ -2,7 +2,7 @@ use dashmap::{DashMap, DashSet};
 use once_cell::sync::Lazy;
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{
-    getsockopt, SOCKET, SOL_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO, WSAENOTSOCK,
+    SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
 };
 
 macro_rules! impl_syscall {

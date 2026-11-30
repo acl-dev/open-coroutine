@@ -148,7 +148,7 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
     /// handle SIGVTALRM
     #[cfg(unix)]
     fn setup_sigvtalrm_handler() {
-        use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+        use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
         use std::sync::atomic::{AtomicBool, Ordering};
         static CANCEL_HANDLER_INITED: AtomicBool = AtomicBool::new(false);
         if CANCEL_HANDLER_INITED

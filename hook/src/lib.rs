@@ -76,7 +76,7 @@ pub(crate) fn hook() -> bool {
 pub mod syscall;
 
 /// Start the framework.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn open_coroutine_init(config: Config) -> c_int {
     EventLoops::init(&config);
     _ = HOOK.get_or_init(|| config.hook());
@@ -84,7 +84,7 @@ pub extern "C" fn open_coroutine_init(config: Config) -> c_int {
 }
 
 /// Stop the framework.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn open_coroutine_stop(secs: c_uint) -> c_int {
     if EventLoops::stop(Duration::from_secs(u64::from(secs))).is_ok() {
         return 0;
@@ -93,7 +93,7 @@ pub extern "C" fn open_coroutine_stop(secs: c_uint) -> c_int {
 }
 
 ///创建任务
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn task_crate(f: UserTaskFunc, param: usize, priority: c_longlong) -> JoinHandle {
     EventLoops::submit_task(
         None,
@@ -104,7 +104,7 @@ pub extern "C" fn task_crate(f: UserTaskFunc, param: usize, priority: c_longlong
 }
 
 ///尝试异步取消任务
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn task_cancel(handle: &JoinHandle) -> c_longlong {
     match handle.id() {
         Ok(task_id) => {
@@ -116,7 +116,7 @@ pub extern "C" fn task_cancel(handle: &JoinHandle) -> c_longlong {
 }
 
 ///等待任务完成
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn task_join(handle: &JoinHandle) -> c_longlong {
     match handle.join() {
         Ok(ptr) => match ptr {
@@ -131,7 +131,7 @@ pub extern "C" fn task_join(handle: &JoinHandle) -> c_longlong {
 }
 
 ///等待任务完成
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn task_timeout_join(handle: &JoinHandle, ns_time: u64) -> c_longlong {
     match handle.timeout_join(Duration::from_nanos(ns_time)) {
         Ok(ptr) => match ptr {
@@ -146,7 +146,7 @@ pub extern "C" fn task_timeout_join(handle: &JoinHandle, ns_time: u64) -> c_long
 }
 
 ///如果当前协程栈不够，切换到新栈上执行
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn maybe_grow_stack(
     red_zone: usize,
     stack_size: usize,

@@ -1,4 +1,4 @@
-use crate::common::constants::{cpu_count, DEFAULT_STACK_SIZE};
+use crate::common::constants::{DEFAULT_STACK_SIZE, cpu_count};
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Ord, PartialOrd, Eq, PartialEq)]

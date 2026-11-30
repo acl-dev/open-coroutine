@@ -52,10 +52,10 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
             }
         }
         let r = self.inner.write(fn_ptr, fd, buf, len);
-        if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
-            if co.running().is_err() {
-                crate::error!("{} change to running state failed !", co.name());
-            }
+        if let Some(co) = crate::scheduler::SchedulableCoroutine::current()
+            && co.running().is_err()
+        {
+            crate::error!("{} change to running state failed !", co.name());
         }
         crate::info!("exit syscall {} {:?} {}", syscall, r, std::io::Error::last_os_error());
         r

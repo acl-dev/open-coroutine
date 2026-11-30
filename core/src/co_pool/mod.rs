@@ -3,7 +3,7 @@ use crate::co_pool::task::Task;
 use crate::common::beans::BeanFactory;
 use crate::common::constants::PoolState;
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
-use crate::common::{get_timeout_time, now, CondvarBlocker};
+use crate::common::{CondvarBlocker, get_timeout_time, now};
 use crate::coroutine::suspender::Suspender;
 use crate::scheduler::{SchedulableCoroutine, Scheduler};
 use crate::{error, impl_current_for, impl_display_by_debug, impl_for_named, trace, warn};
@@ -255,7 +255,7 @@ impl<'p> CoroutinePool<'p> {
         match self.state() {
             PoolState::Running => {}
             PoolState::Stopping | PoolState::Stopped => {
-                return Err(Error::other("The coroutine pool is stopping or stopped !"))
+                return Err(Error::other("The coroutine pool is stopping or stopped !"));
             }
         }
         let task = Task::new(

@@ -2,6 +2,7 @@
 name = "open-coroutine-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 description = "The open-coroutine is a simple, efficient and generic coroutine library."
 repository.workspace = true
