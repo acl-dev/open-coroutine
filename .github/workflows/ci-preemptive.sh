@@ -15,6 +15,19 @@ fi
 export RUST_TEST_THREADS=1
 export RUST_BACKTRACE=1
 
+# Doctest binaries run from a temp dir outside target/, so the staged
+# open_coroutine_hook dylib is not found via the exe's own directory.
+# Put the profile deps dirs on the loader search path.
+for d in \
+    "${PROJECT_DIR}/target/${TARGET}/debug/deps" \
+    "${PROJECT_DIR}/target/${TARGET}/release/deps" \
+    "${PROJECT_DIR}/target/debug/deps" \
+    "${PROJECT_DIR}/target/release/deps"; do
+    export LD_LIBRARY_PATH="${d}:${LD_LIBRARY_PATH:-}"
+    export DYLD_LIBRARY_PATH="${d}:${DYLD_LIBRARY_PATH:-}"
+    export PATH="${d}:${PATH}"
+done
+
 # test open-coroutine-core mod
 cd "${PROJECT_DIR}"/core
 "${CARGO}" test --target "${TARGET}" --features preemptive,ci
