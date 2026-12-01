@@ -142,12 +142,15 @@ the executable's. Consequences:
 - 4-arg: `Facade -> Iocp -> Nio -> Raw` (only compiled under
   `all(windows, feature = "iocp")`)
 
-On master **only `accept.rs` uses the Iocp slot** (`IocpAcceptSyscall` →
-`net::EventLoops::accept` → `EventLoop` → `net::operator::windows::Operator::acceptex`).
-Every other Windows syscall — `recv`, `send`, `WSARecv`, `WSASend`, `connect`,
-`select`, `WSAPoll`, file IO, etc. — is `Facade -> Nio -> Raw` even with
-`feature = "iocp"`. The `impl_iocp!`/`impl_iocp_read!`/`impl_iocp_write!`
-macros exist but are currently unused (BUGS.md B9).
+With `feature = "iocp"` the socket data plane is wired: `accept`/`WSAAccept`
+(`impl_iocp_read!`), `recv`/`send` (`impl_iocp_read!`/`impl_iocp_write!`),
+and `WSARecv`/`WSASend` (hand-written `Iocp*` impls — their success return is
+0 with the byte count written through `lpnumberofbytes*`, not the transferred
+count the macros return). `connect`, `select`, `WSAPoll`, file IO, etc. remain
+`Facade -> Nio -> Raw`. `socket`/`WSASocketW` create `WSA_FLAG_OVERLAPPED`
+sockets tracked in `net::operator::windows::OVERLAPPED_SOCKETS`; overlapped
+ops on untracked sockets are rejected so the caller falls back to NIO
+(BUGS.md B9).
 
 - `Facade` (`impl_facade!`): coroutine state transitions + enter/exit logging.
 - `Iocp`: overlapped submission via the completion port, coroutine suspend,
@@ -179,20 +182,16 @@ The Raw layer resolves through `REAL_SYSCALLS` itself; internal callers
 `CreateIoCompletionPort`, `GetQueuedCompletionStatusEx` are not hooked and
 safe to call directly.
 
-### Known IOCP operator defects (master)
+### Known IOCP operator defects
 
-All live on the accept path unless noted — see BUGS.md for status:
+Fixed on `bugfix20261201`/`iocp20261202` — see BUGS.md for status. Remaining:
 
-- `Operator::acceptex`: `while AcceptEx(...) == FALSE` spins forever on
-  non-`WSA_IO_PENDING` errors and leaks the `Overlapped` (B3).
-- `Operator::acceptex`: the local-address `Vec<u8>` dies when the function
-  returns while `AcceptEx` is pending — completion writes into freed memory
-  (B4).
-- `Operator::async_cancel` is `todo!("CancelIoEx")` (B2).
-- `EventLoop::token` uses the `GetCurrentThread()` pseudo-handle, so
-  concurrent IOCP ops from different threads collide (B5).
-- There is no overlapped-socket tracking (`OVERLAPPED_SOCKETS`/
-  `BOUND_SOCKETS` do not exist on master); the data-plane branch adds it.
+- `Operator::async_cancel` returns `Unsupported`; `CancelIoEx` is
+  unimplemented (B2).
+- `connect` timeout still maps `WSAETIMEDOUT` back to `WSAEINPROGRESS`
+  (B7); `connect` itself stays on the NIO path.
+- `OVERLAPPED_SOCKETS` entries are never removed on `closesocket` — a
+  recycled fd could pass the overlapped check for a non-overlapped socket.
 
 ### Return-value semantics must match the real syscall
 
@@ -202,11 +201,13 @@ new socket or `INVALID_SOCKET`; `recv`/`send` return the byte count;
 `lpnumberofbytesrecvd`/`lpnumberofbytessent`. If a test seems to require
 different semantics, fix the implementation — do not bend tests to fit.
 
-On master the only hand-written `Iocp*` impl is `IocpAcceptSyscall` in
-`accept.rs` — its success return is a socket handle, not a byte count, which
-is why it cannot use the `impl_iocp_read!`/`impl_iocp_write!` macros (they
-always return the transferred count). Any future `Iocp*` impl for a syscall
-whose success return is not a byte count needs the same hand-written pattern.
+The hand-written `Iocp*` impls are `IocpAcceptSyscall` (`accept.rs`, success
+return is a socket handle), `IocpWSARecvSyscall` and `IocpWSASendSyscall`
+(success return is 0; the byte count goes to `lpnumberofbytesrecvd`/
+`lpnumberofbytessent`) — none can use the `impl_iocp_read!`/
+`impl_iocp_write!` macros, which always return the transferred count. Any
+future `Iocp*` impl for a syscall whose success return is not a byte count
+needs the same hand-written pattern.
 
 ## Pitfalls already hit (do not repeat)
 
@@ -239,10 +240,9 @@ on master:
 
 - Windows preemptive mode is flaky (arbitrary-point stack hijack vs
   non-reentrant stdio; fails on master CI) — BUGS.md B1.
-- IOCP backend covers `accept`/`WSAAccept` only; the socket data plane is
-  NIO — BUGS.md B9, blocked by B6.
-- `Operator::acceptex` has a live infinite-retry loop and a pending-buffer
-  UAF — BUGS.md B3/B4.
+- IOCP backend covers the socket data plane (`accept`/`WSAAccept`/`recv`/
+  `send`/`WSARecv`/`WSASend`); `connect`, file IO, `select`/`WSAPoll` stay
+  NIO — BUGS.md B9.
 - `connect` maps `WSAETIMEDOUT` back to `WSAEINPROGRESS` on timeout
   (`core/src/syscall/windows/connect.rs`, BUGS.md B7).
 - `select`/`WSAPoll` NIO emulation edge cases are not exhaustively verified
