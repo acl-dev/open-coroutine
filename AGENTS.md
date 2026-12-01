@@ -49,6 +49,13 @@ interfere with each other and flake (e.g. `pool.is_empty()` assertion).
 This is a test-isolation limitation, not a `try_cancel_task` race — the
 cancel path itself uses `DashMap`/`DashSet` and is thread-safe.
 
+> **Local self-test runbook**: the `oc-selftest` skill
+> (`agents/skills/oc-selftest/SKILL.md`) documents this machine's full
+> verification flow — replicating the CI matrix locally on Windows plus
+> Linux-side runtime tests via WSL. Invoke it before self-testing changes
+> that touch `core/`, `hook/`, or `open-coroutine/`. It is specific to the
+> Windows dev machine; on other machines use the CI workflow directly.
+
 ## Working rules (ported from ModularComponents6 conventions)
 
 These are behavioral rules, not project facts. They apply to every change.
