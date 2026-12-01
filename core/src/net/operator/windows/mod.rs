@@ -13,7 +13,7 @@ use windows_sys::Win32::Networking::WinSock::{
     AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
     SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
     SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAENETDOWN,
-    WSAGetLastError, WSAPROTOCOL_INFOW, getsockopt,
+    WSAGetLastError, WSAPROTOCOL_INFOW, closesocket, getsockopt,
 };
 use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
 use windows_sys::Win32::System::IO::{
@@ -198,7 +198,7 @@ impl<'o> Operator<'o> {
         Ok((cq.len(), cq, timeout.map(|t| t.saturating_sub(cost))))
     }
 
-    pub(crate) fn async_cancel(&self, _user_data: u64) -> std::io::Result<()> {
+    pub(crate) fn async_cancel(_user_data: u64) -> std::io::Result<()> {
         Err(Error::new(
             ErrorKind::Unsupported,
             "IOCP async_cancel is not implemented",
@@ -278,7 +278,7 @@ impl<'o> Operator<'o> {
             overlapped.syscall_name = syscall_name;
             overlapped.socket = socket;
             overlapped.result = -c_longlong::from(WSAENETDOWN);
-            while AcceptEx(
+            let ret = AcceptEx(
                 fd,
                 socket,
                 overlapped.accept_buf.as_mut_ptr().cast(),
@@ -287,10 +287,17 @@ impl<'o> Operator<'o> {
                 addr_len,
                 std::ptr::null_mut(),
                 std::ptr::from_mut(overlapped).cast(),
-            ) == FALSE
-            {
-                if WSA_IO_PENDING == WSAGetLastError() {
-                    break;
+            );
+            if ret == FALSE {
+                let errno = WSAGetLastError();
+                if WSA_IO_PENDING != errno {
+                    // Reclaim the leaked overlapped and close the pending
+                    // socket before reporting the error.
+                    drop(Box::from_raw(std::ptr::from_mut(overlapped)));
+                    _ = closesocket(socket);
+                    return Err(Error::other(format!(
+                        "add {syscall_name} operation failed with {errno}"
+                    )));
                 }
             }
             eprintln!("add {syscall_name} operation:{overlapped}");
