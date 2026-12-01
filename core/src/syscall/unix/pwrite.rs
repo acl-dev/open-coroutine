@@ -4,7 +4,6 @@ use std::ffi::{c_int, c_void};
 trait PwriteSyscall {
     extern "C" fn pwrite(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const c_void, size_t, off_t) -> ssize_t>,
         fd: c_int,
         buf: *const c_void,
         count: size_t,

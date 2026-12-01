@@ -2,7 +2,7 @@ use crate::net::EventLoops;
 use std::ffi::c_int;
 
 trait CloseSyscall {
-    extern "C" fn close(&self, fn_ptr: Option<&extern "C" fn(c_int) -> c_int>, fd: c_int) -> c_int;
+    extern "C" fn close(&self, fd: c_int) -> c_int;
 }
 
 impl_syscall!(CloseSyscallFacade, IoUringCloseSyscall, NioCloseSyscall, RawCloseSyscall,
@@ -20,9 +20,9 @@ struct NioCloseSyscall<I: CloseSyscall> {
 }
 
 impl<I: CloseSyscall> CloseSyscall for NioCloseSyscall<I> {
-    extern "C" fn close(&self, fn_ptr: Option<&extern "C" fn(c_int) -> c_int>, fd: c_int) -> c_int {
+    extern "C" fn close(&self, fd: c_int) -> c_int {
         _ = EventLoops::del_event(fd);
-        self.inner.close(fn_ptr, fd)
+        self.inner.close(fd)
     }
 }
 

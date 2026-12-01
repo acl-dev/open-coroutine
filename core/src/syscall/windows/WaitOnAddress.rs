@@ -10,7 +10,6 @@ use crate::syscall::set_errno;
 trait WaitOnAddressSyscall {
     extern "system" fn WaitOnAddress(
         &self,
-        fn_ptr: Option<&extern "system" fn(*const c_void, *const c_void, usize, c_uint) -> BOOL>,
         address: *const c_void,
         compareaddress: *const c_void,
         addresssize: usize,
@@ -45,7 +44,6 @@ struct NioWaitOnAddressSyscall<I: WaitOnAddressSyscall> {
 impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I> {
     extern "system" fn WaitOnAddress(
         &self,
-        fn_ptr: Option<&extern "system" fn(*const c_void, *const c_void, usize, c_uint) -> BOOL>,
         address: *const c_void,
         compareaddress: *const c_void,
         addresssize: usize,
@@ -59,7 +57,6 @@ impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I
                 return FALSE;
             }
             let r = self.inner.WaitOnAddress(
-                fn_ptr,
                 address,
                 compareaddress,
                 addresssize,
@@ -91,7 +88,7 @@ impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I
     }
 }
 
-impl_raw!(RawWaitOnAddressSyscall, WaitOnAddressSyscall, windows_sys::Win32::System::Threading,
+impl_raw!(RawWaitOnAddressSyscall, WaitOnAddressSyscall,
     WaitOnAddress(
         address: *const c_void,
         compareaddress: *const c_void,

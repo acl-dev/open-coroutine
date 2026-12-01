@@ -1,4 +1,4 @@
-use crate::common::constants::SyscallName;
+use crate::common::constants::{SyscallName, windows};
 use crate::common::{get_timeout_time, now};
 use crate::impl_display_by_debug;
 use std::ffi::{c_int, c_longlong, c_uint};
@@ -13,7 +13,7 @@ use windows_sys::Win32::Networking::WinSock::{
     AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
     SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR,
     SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAENETDOWN,
-    WSAGetLastError, WSAPROTOCOL_INFOW, WSARecv, WSASend, WSASocketW, getsockopt, setsockopt,
+    WSAGetLastError, WSAPROTOCOL_INFOW, getsockopt,
 };
 use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
 use windows_sys::Win32::System::IO::{
@@ -162,7 +162,7 @@ impl<'o> Operator<'o> {
                     // resolve completed read/write tasks
                     cqe.result = match cqe.syscall_name {
                         SyscallName::accept => {
-                            if setsockopt(
+                            if (*windows::setsockopt)(
                                 cqe.socket,
                                 SOL_SOCKET,
                                 SO_UPDATE_ACCEPT_CONTEXT,
@@ -248,7 +248,7 @@ impl<'o> Operator<'o> {
                 return Err(Error::other("get socket info failed"));
             }
             self.add_handle(fd as HANDLE)?;
-            let socket = WSASocketW(
+            let socket = (*windows::WSASocketW)(
                 sock_info.iAddressFamily,
                 sock_info.iSocketType,
                 sock_info.iProtocol,
@@ -361,7 +361,7 @@ impl<'o> Operator<'o> {
             overlapped.token = user_data;
             overlapped.syscall_name = syscall_name;
             overlapped.result = -c_longlong::from(WSAEINPROGRESS);
-            if WSARecv(
+            if (*windows::WSARecv)(
                 fd,
                 buf,
                 dwbuffercount,
@@ -454,7 +454,7 @@ impl<'o> Operator<'o> {
             overlapped.token = user_data;
             overlapped.syscall_name = syscall_name;
             overlapped.result = -c_longlong::from(WSAEINPROGRESS);
-            if WSASend(
+            if (*windows::WSASend)(
                 fd,
                 buf,
                 dwbuffercount,

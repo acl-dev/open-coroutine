@@ -4,7 +4,6 @@ use std::ffi::c_int;
 trait ReadvSyscall {
     extern "C" fn readv(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const iovec, c_int) -> ssize_t>,
         fd: c_int,
         iov: *const iovec,
         iovcnt: c_int,

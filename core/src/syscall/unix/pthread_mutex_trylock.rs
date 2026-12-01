@@ -4,7 +4,6 @@ use std::ffi::c_int;
 trait PthreadMutexTrylockSyscall {
     extern "C" fn pthread_mutex_trylock(
         &self,
-        fn_ptr: Option<&extern "C" fn(*mut pthread_mutex_t) -> c_int>,
         lock: *mut pthread_mutex_t,
     ) -> c_int;
 }

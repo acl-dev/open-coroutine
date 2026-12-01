@@ -4,7 +4,6 @@ use std::ffi::{c_int, c_void};
 trait WriteSyscall {
     extern "C" fn write(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const c_void, size_t) -> ssize_t>,
         fd: c_int,
         buf: *const c_void,
         len: size_t,
@@ -33,13 +32,12 @@ struct WriteSyscallFacade<I: WriteSyscall> {
 impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
     extern "C" fn write(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const c_void, size_t) -> ssize_t>,
         fd: c_int,
         buf: *const c_void,
         len: size_t,
     ) -> ssize_t {
         if fd == libc::STDOUT_FILENO || fd == libc::STDERR_FILENO {
-            return RawWriteSyscall::default().write(fn_ptr, fd, buf, len);
+            return RawWriteSyscall::default().write(fd, buf, len);
         }
         let syscall = crate::common::constants::SyscallName::write;
         crate::info!("enter syscall {}", syscall);
@@ -51,7 +49,7 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
                 );
             }
         }
-        let r = self.inner.write(fn_ptr, fd, buf, len);
+        let r = self.inner.write(fd, buf, len);
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current()
             && co.running().is_err()
         {

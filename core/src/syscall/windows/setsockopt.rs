@@ -6,7 +6,6 @@ use windows_sys::Win32::Networking::WinSock::{SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, 
 trait SetsockoptSyscall {
     extern "system" fn setsockopt(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, c_int, c_int, PSTR, c_int) -> c_int>,
         socket: SOCKET,
         level: c_int,
         name: c_int,
@@ -33,14 +32,13 @@ struct NioSetsockoptSyscall<I: SetsockoptSyscall> {
 impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
     extern "system" fn setsockopt(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, c_int, c_int, PSTR, c_int) -> c_int>,
         socket: SOCKET,
         level: c_int,
         name: c_int,
         value: PSTR,
         option_len: c_int
     ) -> c_int {
-        let r= self.inner.setsockopt(fn_ptr, socket, level, name, value, option_len);
+        let r= self.inner.setsockopt(socket, level, name, value, option_len);
         if 0 == r && SOL_SOCKET == level {
             if SO_SNDTIMEO == name {
                 let ms = unsafe { *value.cast::<c_int>() };
@@ -68,6 +66,6 @@ impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
     }
 }
 
-impl_raw!(RawSetsockoptSyscall, SetsockoptSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawSetsockoptSyscall, SetsockoptSyscall,
     setsockopt(socket: SOCKET, level: c_int, name: c_int, value: PSTR, option_len: c_int) -> c_int
 );

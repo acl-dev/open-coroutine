@@ -146,7 +146,11 @@ macros exist but are currently unused (BUGS.md B9).
 - `Iocp`: overlapped submission via the completion port, coroutine suspend,
   wait for completion.
 - `Nio`: non-blocking emulation fallback (set_non_blocking + event wait).
-- `Raw`: calls the real function via `fn_ptr` (the minhook trampoline).
+- `Raw`: calls the real function through the per-syscall `Lazy` statics in
+  `constants::unix`/`constants::windows`
+  (`core/src/common/constants/`), resolved once from the private
+  `REAL_SYSCALLS` registry — the hook-registered original entry point —
+  falling back to the direct import when no hook is installed.
 
 ### Operator and hooked Winsock APIs — known hazard
 
@@ -156,12 +160,17 @@ The hook patches `WSARecv`, `WSASend`, `WSASocketW`, `setsockopt`, `accept`,
 (see `hook/src/syscall/windows.rs`). Inside the hook DLL, calls to these
 names resolve to the **hooked** entry points.
 
-`Operator::wsarecv`/`Operator::wsasend` currently call `WSARecv`/`WSASend`
-through plain imports — i.e. the hooked functions — which re-enters the
-syscall layer and corrupts state. This is latent today only because nothing
-routes recv/send through IOCP (BUGS.md B6); it must be fixed before the data
-plane is wired. `AcceptEx`, `getsockopt`, `CreateIoCompletionPort`,
-`GetQueuedCompletionStatusEx` are not hooked and safe to call directly.
+Hooked names must never be called by name from inside core — inside the hook
+DLL they resolve to the **hooked** entry points and re-enter the syscall
+dispatch. Originals are exposed as `Lazy` fn-pointer statics in
+`constants::unix` / `constants::windows` (`core/src/common/constants/`), one
+per hooked syscall, resolved once from `REAL_SYSCALLS` with a direct-import
+fallback when unhooked — call them as `(*constants::windows::WSARecv)(...)`.
+The Raw layer resolves through `REAL_SYSCALLS` itself; internal callers
+(`Operator::wsarecv`/`wsasend`/`acceptex`/`do_select`,
+`set_non_blocking_flag`) use the statics. `AcceptEx`, `getsockopt`,
+`CreateIoCompletionPort`, `GetQueuedCompletionStatusEx` are not hooked and
+safe to call directly.
 
 ### Known IOCP operator defects (master)
 

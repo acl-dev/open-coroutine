@@ -4,7 +4,6 @@ use std::ffi::{c_int, c_void};
 trait PreadSyscall {
     extern "C" fn pread(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *mut c_void, size_t, off_t) -> ssize_t>,
         fd: c_int,
         buf: *mut c_void,
         len: size_t,

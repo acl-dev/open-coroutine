@@ -5,17 +5,6 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 trait WSASendSyscall {
     extern "system" fn WSASend(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(
-                SOCKET,
-                *const WSABUF,
-                c_uint,
-                *mut c_uint,
-                c_uint,
-                *mut OVERLAPPED,
-                LPWSAOVERLAPPED_COMPLETION_ROUTINE,
-            ) -> c_int,
-        >,
         fd: SOCKET,
         buf: *const WSABUF,
         dwbuffercount: c_uint,
@@ -62,7 +51,7 @@ impl_nio_write_iovec!(NioWSASendSyscall, WSASendSyscall,
     ) -> c_int
 );
 
-impl_raw!(RawWSASendSyscall, WSASendSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawWSASendSyscall, WSASendSyscall,
     WSASend(
         fd: SOCKET,
         buf: *const WSABUF,

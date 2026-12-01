@@ -1,0 +1,143 @@
+//! Original (unhooked) entry points for syscalls interposed by
+//! `open-coroutine-hook` on unix. Each item resolves once per process: the
+//! hook-registered pointer first, then `dlsym(RTLD_NEXT)`, then the plain
+//! `libc::` symbol — correct whether or not a hook is installed.
+//!
+//! Signatures mirror the real `libc` declarations so the fallback coerces.
+
+#![allow(non_upper_case_globals)]
+
+use once_cell::sync::Lazy;
+
+macro_rules! impl_real_syscall {
+    ($name:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $result:ty) => {
+        #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
+        pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*) -> $result> =
+            Lazy::new(|| {
+                let ptr = $crate::common::constants::REAL_SYSCALLS
+                    .get(&$crate::common::constants::SyscallName::$name)
+                    .map(|ptr| *ptr)
+                    .or_else(|| unsafe {
+                        let name: &str =
+                            $crate::common::constants::SyscallName::$name.into();
+                        let symbol = std::ffi::CString::new(name)
+                            .expect("syscall name contains NUL");
+                        let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                        (!ptr.is_null()).then_some(ptr as usize)
+                    });
+                match ptr {
+                    Some(ptr) => unsafe {
+                        std::mem::transmute::<
+                            usize,
+                            unsafe extern "C" fn($($arg_type),*) -> $result,
+                        >(ptr)
+                    },
+                    None => libc::$name,
+                }
+            });
+    };
+}
+
+use libc::{
+    c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
+    pthread_cond_t, pthread_mutex_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
+};
+impl_real_syscall!(sleep(secs: c_uint) -> c_uint);
+impl_real_syscall!(usleep(microseconds: c_uint) -> c_int);
+impl_real_syscall!(nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int);
+impl_real_syscall!(
+    select(
+        nfds: c_int,
+        readfds: *mut fd_set,
+        writefds: *mut fd_set,
+        errorfds: *mut fd_set,
+        timeout: *mut timeval,
+    ) -> c_int
+);
+impl_real_syscall!(socket(domain: c_int, type_: c_int, protocol: c_int) -> c_int);
+impl_real_syscall!(
+    setsockopt(
+        socket: c_int,
+        level: c_int,
+        name: c_int,
+        value: *const c_void,
+        option_len: socklen_t,
+    ) -> c_int
+);
+impl_real_syscall!(connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int);
+impl_real_syscall!(listen(fd: c_int, backlog: c_int) -> c_int);
+impl_real_syscall!(accept(fd: c_int, address: *mut sockaddr, address_len: *mut socklen_t) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(
+    accept4(fd: c_int, addr: *mut sockaddr, len: *mut socklen_t, flg: c_int) -> c_int
+);
+impl_real_syscall!(shutdown(fd: c_int, how: c_int) -> c_int);
+impl_real_syscall!(recv(fd: c_int, buf: *mut c_void, len: size_t, flags: c_int) -> ssize_t);
+impl_real_syscall!(
+    recvfrom(
+        fd: c_int,
+        buf: *mut c_void,
+        len: size_t,
+        flags: c_int,
+        addr: *mut sockaddr,
+        addrlen: *mut socklen_t,
+    ) -> ssize_t
+);
+impl_real_syscall!(read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t);
+impl_real_syscall!(pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t);
+impl_real_syscall!(readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
+impl_real_syscall!(preadv(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
+impl_real_syscall!(recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t);
+impl_real_syscall!(send(fd: c_int, buf: *const c_void, len: size_t, flags: c_int) -> ssize_t);
+impl_real_syscall!(
+    sendto(
+        fd: c_int,
+        buf: *const c_void,
+        len: size_t,
+        flags: c_int,
+        addr: *const sockaddr,
+        addrlen: socklen_t,
+    ) -> ssize_t
+);
+impl_real_syscall!(write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t);
+impl_real_syscall!(pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t);
+impl_real_syscall!(writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
+impl_real_syscall!(pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
+impl_real_syscall!(sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t);
+impl_real_syscall!(
+    pthread_cond_timedwait(
+        cond: *mut pthread_cond_t,
+        lock: *mut pthread_mutex_t,
+        abstime: *const timespec,
+    ) -> c_int
+);
+impl_real_syscall!(close(fd: c_int) -> c_int);
+impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
+impl_real_syscall!(pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
+impl_real_syscall!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
+impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
+impl_real_syscall!(mkdir(path: *const c_char, mode: mode_t) -> c_int);
+impl_real_syscall!(rmdir(path: *const c_char) -> c_int);
+impl_real_syscall!(lseek(fd: c_int, offset: off_t, whence: c_int) -> off_t);
+impl_real_syscall!(link(src: *const c_char, dst: *const c_char) -> c_int);
+impl_real_syscall!(unlink(src: *const c_char) -> c_int);
+impl_real_syscall!(fsync(fd: c_int) -> c_int);
+impl_real_syscall!(mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int);
+impl_real_syscall!(
+    renameat(
+        olddirfd: c_int,
+        oldpath: *const c_char,
+        newdirfd: c_int,
+        newpath: *const c_char,
+    ) -> c_int
+);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(
+    renameat2(
+        olddirfd: c_int,
+        oldpath: *const c_char,
+        newdirfd: c_int,
+        newpath: *const c_char,
+        flags: c_uint,
+    ) -> c_int
+);

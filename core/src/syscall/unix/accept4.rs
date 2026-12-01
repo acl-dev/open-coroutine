@@ -4,7 +4,6 @@ use std::ffi::c_int;
 trait Accept4Syscall {
     extern "C" fn accept4(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *mut sockaddr, *mut socklen_t, c_int) -> c_int>,
         fd: c_int,
         addr: *mut sockaddr,
         len: *mut socklen_t,

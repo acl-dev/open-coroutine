@@ -7,7 +7,6 @@ use windows_sys::Win32::Networking::WinSock::WSAPOLLFD;
 trait PollSyscall {
     extern "system" fn WSAPoll(
         &self,
-        fn_ptr: Option<&extern "system" fn(*mut WSAPOLLFD, c_uint, c_int) -> c_int>,
         fds: *mut WSAPOLLFD,
         nfds: c_uint,
         timeout: c_int,
@@ -31,7 +30,6 @@ struct NioPollSyscall<I: PollSyscall> {
 impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
     extern "system" fn WSAPoll(
         &self,
-        fn_ptr: Option<&extern "system" fn(*mut WSAPOLLFD, c_uint, c_int) -> c_int>,
         fds: *mut WSAPOLLFD,
         nfds: c_uint,
         timeout: c_int,
@@ -41,7 +39,7 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         let mut r;
         // just check poll every x ms
         loop {
-            r = self.inner.WSAPoll(fn_ptr, fds, nfds, 0);
+            r = self.inner.WSAPoll(fds, nfds, 0);
             if r != 0 || t == 0 {
                 break;
             }
@@ -57,6 +55,6 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
     }
 }
 
-impl_raw!(RawPollSyscall, PollSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawPollSyscall, PollSyscall,
     WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
 );

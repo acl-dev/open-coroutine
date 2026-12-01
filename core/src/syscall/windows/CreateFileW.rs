@@ -9,17 +9,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 trait CreateFileWSyscall {
     extern "system" fn CreateFileW(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(
-                PCWSTR,
-                c_uint,
-                FILE_SHARE_MODE,
-                *const SECURITY_ATTRIBUTES,
-                FILE_CREATION_DISPOSITION,
-                FILE_FLAGS_AND_ATTRIBUTES,
-                HANDLE,
-            ) -> HANDLE,
-        >,
         lpfilename: PCWSTR,
         dwdesiredaccess: c_uint,
         dwsharemode: FILE_SHARE_MODE,
@@ -54,7 +43,7 @@ impl_facade!(CreateFileWSyscallFacade, CreateFileWSyscall,
     ) -> HANDLE
 );
 
-impl_raw!(RawCreateFileWSyscall, CreateFileWSyscall, windows_sys::Win32::Storage::FileSystem,
+impl_raw!(RawCreateFileWSyscall, CreateFileWSyscall,
     CreateFileW(
         lpfilename: PCWSTR,
         dwdesiredaccess: c_uint,

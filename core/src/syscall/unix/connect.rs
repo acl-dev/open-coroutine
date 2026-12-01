@@ -8,7 +8,6 @@ use std::io::Error;
 trait ConnectSyscall {
     extern "C" fn connect(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const sockaddr, socklen_t) -> c_int>,
         fd: c_int,
         address: *const sockaddr,
         len: socklen_t,
@@ -36,7 +35,6 @@ struct NioConnectSyscall<I: ConnectSyscall> {
 impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
     extern "C" fn connect(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const sockaddr, socklen_t) -> c_int>,
         fd: c_int,
         address: *const sockaddr,
         len: socklen_t,
@@ -47,7 +45,7 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
         }
         let start_time = now();
         let mut left_time = send_time_limit(fd);
-        let mut r = self.inner.connect(fn_ptr, fd, address, len);
+        let mut r = self.inner.connect(fd, address, len);
         while left_time > 0 {
             if r == 0 {
                 reset_errno();

@@ -8,7 +8,6 @@ use std::io::{Error, ErrorKind};
 trait SendmsgSyscall {
     extern "C" fn sendmsg(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const msghdr, c_int) -> ssize_t>,
         fd: c_int,
         msg: *const msghdr,
         flags: c_int,
@@ -37,7 +36,6 @@ impl<I: SendmsgSyscall> SendmsgSyscall for NioSendmsgSyscall<I> {
     #[allow(clippy::too_many_lines)]
     extern "C" fn sendmsg(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const msghdr, c_int) -> ssize_t>,
         fd: c_int,
         msg: *const msghdr,
         flags: c_int,
@@ -101,7 +99,7 @@ impl<I: SendmsgSyscall> SendmsgSyscall for NioSendmsgSyscall<I> {
                     msg_controllen: msghdr.msg_controllen,
                     msg_flags: msghdr.msg_flags,
                 };
-                r = self.inner.sendmsg(fn_ptr, fd, &raw const arg, flags);
+                r = self.inner.sendmsg(fd, &raw const arg, flags);
                 if r != -1 {
                     reset_errno();
                     sent += libc::size_t::try_from(r).expect("r overflow");

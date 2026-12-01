@@ -7,9 +7,6 @@ use std::time::Duration;
 trait PthreadCondTimedwaitSyscall {
     extern "C" fn pthread_cond_timedwait(
         &self,
-        fn_ptr: Option<
-            &extern "C" fn(*mut pthread_cond_t, *mut pthread_mutex_t, *const timespec) -> c_int,
-        >,
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,
         abstime: *const timespec,
@@ -44,9 +41,6 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
 {
     extern "C" fn pthread_cond_timedwait(
         &self,
-        fn_ptr: Option<
-            &extern "C" fn(*mut pthread_cond_t, *mut pthread_mutex_t, *const timespec) -> c_int,
-        >,
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,
         abstime: *const timespec,
@@ -62,7 +56,6 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
         #[cfg(feature = "preemptive")]
         if crate::monitor::Monitor::current().is_some() {
             return self.inner.pthread_cond_timedwait(
-                fn_ptr,
                 cond,
                 lock,
                 abstime,
@@ -88,7 +81,6 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
             }
             let next_timeout = now().saturating_add(wait_time(left_time));
             let r = self.inner.pthread_cond_timedwait(
-                fn_ptr,
                 cond,
                 lock,
                 &timespec {

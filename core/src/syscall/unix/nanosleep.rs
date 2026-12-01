@@ -7,7 +7,6 @@ use std::time::Duration;
 trait NanosleepSyscall {
     extern "C" fn nanosleep(
         &self,
-        fn_ptr: Option<&extern "C" fn(*const timespec, *mut timespec) -> c_int>,
         rqtp: *const timespec,
         rmtp: *mut timespec,
     ) -> c_int;
@@ -28,7 +27,6 @@ struct NioNanosleepSyscall {}
 impl NanosleepSyscall for NioNanosleepSyscall {
     extern "C" fn nanosleep(
         &self,
-        _: Option<&extern "C" fn(*const timespec, *mut timespec) -> c_int>,
         rqtp: *const timespec,
         rmtp: *mut timespec,
     ) -> c_int {

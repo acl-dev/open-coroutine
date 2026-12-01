@@ -5,7 +5,6 @@ use std::ffi::c_int;
 trait ShutdownSyscall {
     extern "C" fn shutdown(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, c_int) -> c_int>,
         fd: c_int,
         how: c_int,
     ) -> c_int;
@@ -28,7 +27,6 @@ struct NioShutdownSyscall<I: ShutdownSyscall> {
 impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
     extern "C" fn shutdown(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, c_int) -> c_int>,
         fd: c_int,
         how: c_int,
     ) -> c_int {
@@ -41,7 +39,7 @@ impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
                 return -1;
             }
         };
-        self.inner.shutdown(fn_ptr, fd, how)
+        self.inner.shutdown(fd, how)
     }
 }
 

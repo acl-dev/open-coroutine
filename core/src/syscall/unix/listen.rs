@@ -3,7 +3,6 @@ use std::ffi::c_int;
 trait ListenSyscall {
     extern "C" fn listen(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, c_int) -> c_int>,
         fd: c_int,
         backlog: c_int,
     ) -> c_int;

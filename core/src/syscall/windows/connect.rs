@@ -8,7 +8,6 @@ use windows_sys::Win32::Networking::WinSock::{getpeername, getsockopt, SO_ERROR,
 trait ConnectSyscall {
     extern "system" fn connect(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, *const SOCKADDR, c_int) -> c_int>,
         fd: SOCKET,
         address: *const SOCKADDR,
         len: c_int,
@@ -32,7 +31,6 @@ struct NioConnectSyscall<I: ConnectSyscall> {
 impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
     extern "system" fn connect(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, *const SOCKADDR, c_int) -> c_int>,
         fd: SOCKET,
         address: *const SOCKADDR,
         len: c_int,
@@ -43,7 +41,7 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
         }
         let start_time = now();
         let mut left_time = send_time_limit(fd);
-        let mut r = self.inner.connect(fn_ptr, fd, address, len);
+        let mut r = self.inner.connect(fd, address, len);
         while left_time > 0 {
             if r == 0 {
                 reset_errno();
@@ -107,6 +105,6 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
     }
 }
 
-impl_raw!(RawConnectSyscall, ConnectSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawConnectSyscall, ConnectSyscall,
     connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
 );
