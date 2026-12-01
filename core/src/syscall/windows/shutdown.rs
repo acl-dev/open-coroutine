@@ -6,7 +6,6 @@ use windows_sys::Win32::Networking::WinSock::{SOCKET, WINSOCK_SHUTDOWN_HOW, SD_R
 trait ShutdownSyscall {
     extern "system" fn shutdown(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, WINSOCK_SHUTDOWN_HOW) -> c_int>,
         fd: SOCKET,
         how: WINSOCK_SHUTDOWN_HOW,
     ) -> c_int;
@@ -27,7 +26,6 @@ struct NioShutdownSyscall<I: ShutdownSyscall> {
 impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
     extern "system" fn shutdown(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, WINSOCK_SHUTDOWN_HOW) -> c_int>,
         fd: SOCKET,
         how: WINSOCK_SHUTDOWN_HOW,
     ) -> c_int {
@@ -43,10 +41,10 @@ impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
                 }
             };
         }
-        self.inner.shutdown(fn_ptr, fd, how)
+        self.inner.shutdown(fd, how)
     }
 }
 
-impl_raw!(RawShutdownSyscall, ShutdownSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawShutdownSyscall, ShutdownSyscall,
     shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int
 );

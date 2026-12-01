@@ -21,6 +21,12 @@ macro_rules! impl_hook {
                     .unwrap_or_else(|_| panic!("can not transfer \"{syscall}\" to CString"));
                 let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
                 assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
+                // Publish the real entry point so the Raw layer and internal
+                // callers reach it without re-entering this interposed symbol.
+                open_coroutine_core::common::constants::register_real_syscall(
+                    open_coroutine_core::common::constants::SyscallName::$syscall,
+                    ptr as usize,
+                );
                 std::mem::transmute(ptr)
             });
             let fn_ptr = once_cell::sync::Lazy::force(&$field_name);
@@ -28,7 +34,7 @@ macro_rules! impl_hook {
                 || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
                 || cfg!(feature = "ci")
             {
-                return open_coroutine_core::syscall::$syscall(Some(fn_ptr), $($arg, )*);
+                return open_coroutine_core::syscall::$syscall($($arg, )*);
             }
             (fn_ptr)($($arg),*)
         }

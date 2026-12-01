@@ -4,7 +4,6 @@ use std::ffi::c_int;
 trait LseekSyscall {
     extern "C" fn lseek(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, off_t, c_int) -> off_t>,
         fd: c_int,
         offset: off_t,
         whence: c_int,

@@ -4,16 +4,6 @@ use std::ffi::{c_int, c_void};
 trait SendtoSyscall {
     extern "C" fn sendto(
         &self,
-        fn_ptr: Option<
-            &extern "C" fn(
-                c_int,
-                *const c_void,
-                size_t,
-                c_int,
-                *const sockaddr,
-                socklen_t,
-            ) -> ssize_t,
-        >,
         fd: c_int,
         buf: *const c_void,
         len: size_t,

@@ -3,7 +3,6 @@ use std::ffi::{c_char, c_int, c_uint};
 trait Renameat2Syscall {
     extern "C" fn renameat2(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const c_char, c_int, *const c_char, c_uint) -> c_int>,
         olddirfd: c_int,
         oldpath: *const c_char,
         newdirfd: c_int,

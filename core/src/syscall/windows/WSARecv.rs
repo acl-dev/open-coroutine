@@ -5,17 +5,6 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 trait WSARecvSyscall {
     extern "system" fn WSARecv(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(
-                SOCKET,
-                *const WSABUF,
-                c_uint,
-                *mut c_uint,
-                *mut c_uint,
-                *mut OVERLAPPED,
-                LPWSAOVERLAPPED_COMPLETION_ROUTINE,
-            ) -> c_int,
-        >,
         fd: SOCKET,
         buf: *const WSABUF,
         dwbuffercount: c_uint,
@@ -62,7 +51,7 @@ impl_nio_read_iovec!(NioWSARecvSyscall, WSARecvSyscall,
     ) -> c_int
 );
 
-impl_raw!(RawWSARecvSyscall, WSARecvSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawWSARecvSyscall, WSARecvSyscall,
     WSARecv(
         fd: SOCKET,
         buf: *const WSABUF,

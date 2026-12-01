@@ -4,7 +4,6 @@ use std::ffi::{c_int, c_void};
 trait ReadSyscall {
     extern "C" fn read(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *mut c_void, size_t) -> ssize_t>,
         fd: c_int,
         buf: *mut c_void,
         len: size_t,

@@ -14,8 +14,9 @@ English | [中文](../cn/syscall.md)
 slow syscalls (socket IO, sleep, file IO, see
 [unix](https://github.com/acl-dev/open-coroutine/blob/master/hook/src/syscall/unix.rs)/
 [windows](https://github.com/acl-dev/open-coroutine/blob/master/hook/src/syscall/windows.rs)). Each intercepted call
-is forwarded to `open_coroutine_core::syscall::<name>(fn_ptr, args...)`, where `fn_ptr` is the trampoline to the
-original function.
+is forwarded to `open_coroutine_core::syscall::<name>(args...)`. The original entry point is resolved inside the
+Raw layer through the `REAL_SYSCALLS` registry (populated by the hook with the minhook trampoline / `dlsym`
+result), falling back to the direct import when no hook is installed.
 
 > **Note:** the hook cdylib statically links its own copy of `open-coroutine-core`, so the dispatch chain below runs
 > inside the DLL's core instance — thread-local state is not shared with the executable's core.
@@ -34,7 +35,7 @@ Facade -> Nio   -> Raw              (otherwise)
 | Facade  | coroutine state machine transitions (`Running -> Syscall(Executing)`), enter/exit logging, errno save/restore |
 | Iocp    | submits overlapped I/O through `net::EventLoops` -> `EventLoop` -> `net::operator`, suspends the coroutine, waits for the IOCP completion |
 | Nio     | non-blocking emulation: `set_non_blocking` + event-loop wait + retry loop |
-| Raw     | invokes the real function via `fn_ptr` (minhook trampoline), or the FFI import when no hook is loaded |
+| Raw     | invokes the real function resolved from `REAL_SYSCALLS` (hook-registered original entry point), or the FFI import when no hook is loaded |
 
 The `Iocp` layer exists only on Windows with `feature = "iocp"`, and on master it is
 currently wired **only for `accept`/`WSAAccept`** (`IocpAcceptSyscall` in `accept.rs` →
@@ -48,10 +49,10 @@ platforms the chain degrades to `Facade -> Nio -> Raw`.
 - **Linux `io_uring`**: file and socket syscalls are submitted as SQEs; completions are reaped from the CQ ring.
 - **Windows `IOCP`**: currently only `accept`/`WSAAccept` are submitted as overlapped
   operations (`AcceptEx`) bound to a per-event-loop completion port. There is no
-  overlapped-socket tracking yet, and `Operator::wsarecv`/`wsasend` still call the
-  hooked `WSARecv`/`WSASend` entry points — a known hazard that must be resolved
-  (e.g. via real-function-pointer registry) before the recv/send data plane can be
-  wired. See [BUGS.md](../../../BUGS.md) B3–B6, B9.
+  overlapped-socket tracking yet. `Operator::wsarecv`/`wsasend` submit through the
+  `constants::windows` statics backed by `REAL_SYSCALLS`, so they reach the original
+  `WSARecv`/`WSASend` entry points instead of re-entering the detour. See
+  [BUGS.md](../../../BUGS.md) B3–B6, B9.
 - **NIO fallback**: used for every syscall without an `Iocp` impl, when the
   completion backend is unavailable, or when the caller supplies its own
   `lpoverlapped`/`lpcompletionroutine`.

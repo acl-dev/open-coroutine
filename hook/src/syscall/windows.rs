@@ -28,6 +28,13 @@ macro_rules! impl_hook {
             assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
             std::mem::transmute(ptr)
         });
+        // Publish the trampoline so the Raw layer and internal callers (e.g.
+        // the IOCP operator) reach the real syscall without re-entering
+        // this detour.
+        open_coroutine_core::common::constants::register_real_syscall(
+            open_coroutine_core::common::constants::SyscallName::$syscall,
+            (*$field_name.get().expect("hook init failed")) as usize,
+        );
         #[allow(non_snake_case, suspicious_runtime_symbol_definitions)]
         extern "system" fn $syscall($($arg: $arg_type),*) -> $result {
             let fn_ptr = $field_name.get().unwrap_or_else(|| {
@@ -40,7 +47,7 @@ macro_rules! impl_hook {
                 || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
                 || cfg!(feature = "ci")
             {
-                return open_coroutine_core::syscall::$syscall(Some(fn_ptr), $($arg),*);
+                return open_coroutine_core::syscall::$syscall($($arg),*);
             }
             (fn_ptr)($($arg),*)
         }

@@ -6,9 +6,6 @@ use windows_sys::Win32::Networking::WinSock::{FD_SET, TIMEVAL};
 trait SelectSyscall {
     extern "system" fn select(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(c_int, *mut FD_SET, *mut FD_SET, *mut FD_SET, *mut TIMEVAL) -> c_int,
-        >,
         nfds: c_int,
         readfds: *mut FD_SET,
         writefds: *mut FD_SET,
@@ -46,9 +43,6 @@ struct NioSelectSyscall<I: SelectSyscall> {
 impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
     extern "system" fn select(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(c_int, *mut FD_SET, *mut FD_SET, *mut FD_SET, *mut TIMEVAL) -> c_int,
-        >,
         nfds: c_int,
         readfds: *mut FD_SET,
         writefds: *mut FD_SET,
@@ -84,7 +78,7 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         loop {
             r = self
                 .inner
-                .select(fn_ptr, nfds, readfds, writefds, errorfds, &raw mut o);
+                .select(nfds, readfds, writefds, errorfds, &raw mut o);
             if r != 0 || t == 0 {
                 break;
             }
@@ -112,7 +106,7 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
     }
 }
 
-impl_raw!(RawSelectSyscall, SelectSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawSelectSyscall, SelectSyscall,
     select(
         nfds: c_int,
         readfds: *mut FD_SET,

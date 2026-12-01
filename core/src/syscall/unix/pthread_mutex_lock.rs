@@ -6,7 +6,6 @@ use std::ffi::c_int;
 trait PthreadMutexLockSyscall {
     extern "C" fn pthread_mutex_lock(
         &self,
-        fn_ptr: Option<&extern "C" fn(*mut pthread_mutex_t) -> c_int>,
         lock: *mut pthread_mutex_t,
     ) -> c_int;
 }
@@ -28,11 +27,10 @@ struct NioPthreadMutexLockSyscall<I: PthreadMutexLockSyscall> {
 impl<I: PthreadMutexLockSyscall> PthreadMutexLockSyscall for NioPthreadMutexLockSyscall<I> {
     extern "C" fn pthread_mutex_lock(
         &self,
-        fn_ptr: Option<&extern "C" fn(*mut pthread_mutex_t) -> c_int>,
         lock: *mut pthread_mutex_t,
     ) -> c_int {
         if SchedulableCoroutine::current().is_none() {
-            return self.inner.pthread_mutex_lock(fn_ptr, lock);
+            return self.inner.pthread_mutex_lock(lock);
         }
         loop {
             let r = unsafe { libc::pthread_mutex_trylock(lock) };

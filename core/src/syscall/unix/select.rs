@@ -6,9 +6,6 @@ use std::time::Duration;
 trait SelectSyscall {
     extern "C" fn select(
         &self,
-        fn_ptr: Option<
-            &extern "C" fn(c_int, *mut fd_set, *mut fd_set, *mut fd_set, *mut timeval) -> c_int,
-        >,
         nfds: c_int,
         readfds: *mut fd_set,
         writefds: *mut fd_set,
@@ -46,9 +43,6 @@ struct NioSelectSyscall<I: SelectSyscall> {
 impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
     extern "C" fn select(
         &self,
-        fn_ptr: Option<
-            &extern "C" fn(c_int, *mut fd_set, *mut fd_set, *mut fd_set, *mut timeval) -> c_int,
-        >,
         nfds: c_int,
         readfds: *mut fd_set,
         writefds: *mut fd_set,
@@ -84,7 +78,7 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         loop {
             r = self
                 .inner
-                .select(fn_ptr, nfds, readfds, writefds, errorfds, &raw mut o);
+                .select(nfds, readfds, writefds, errorfds, &raw mut o);
             if r != 0 || t == 0 {
                 break;
             }

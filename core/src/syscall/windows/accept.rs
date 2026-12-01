@@ -5,7 +5,6 @@ use windows_sys::Win32::Networking::WinSock::{SOCKADDR, SOCKET};
 trait AcceptSyscall {
     extern "system" fn accept(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, *mut SOCKADDR, *mut c_int) -> SOCKET>,
         fd: SOCKET,
         address: *mut SOCKADDR,
         address_len: *mut c_int,
@@ -31,7 +30,6 @@ struct IocpAcceptSyscall<I: AcceptSyscall> {
 impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
     extern "system" fn accept(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, *mut SOCKADDR, *mut c_int) -> SOCKET>,
         fd: SOCKET,
         address: *mut SOCKADDR,
         address_len: *mut c_int
@@ -97,7 +95,7 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
             }
             return SOCKET::try_from(syscall_result).expect("overflow");
         }
-        self.inner.accept(fn_ptr, fd, address, address_len)
+        self.inner.accept(fd, address, address_len)
     }
 }
 
@@ -105,6 +103,6 @@ impl_nio_read!(NioAcceptSyscall, AcceptSyscall,
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );
 
-impl_raw!(RawAcceptSyscall, AcceptSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawAcceptSyscall, AcceptSyscall,
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );

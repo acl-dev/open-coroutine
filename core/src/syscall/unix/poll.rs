@@ -6,7 +6,6 @@ use std::time::Duration;
 trait PollSyscall {
     extern "C" fn poll(
         &self,
-        fn_ptr: Option<&extern "C" fn(*mut pollfd, nfds_t, c_int) -> c_int>,
         fds: *mut pollfd,
         nfds: nfds_t,
         timeout: c_int,
@@ -30,7 +29,6 @@ struct NioPollSyscall<I: PollSyscall> {
 impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
     extern "C" fn poll(
         &self,
-        fn_ptr: Option<&extern "C" fn(*mut pollfd, nfds_t, c_int) -> c_int>,
         fds: *mut pollfd,
         nfds: nfds_t,
         timeout: c_int,
@@ -40,7 +38,7 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         let mut r;
         // just check poll every x ms
         loop {
-            r = self.inner.poll(fn_ptr, fds, nfds, 0);
+            r = self.inner.poll(fds, nfds, 0);
             if r != 0 || t == 0 {
                 break;
             }

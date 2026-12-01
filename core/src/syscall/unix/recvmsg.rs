@@ -8,7 +8,6 @@ use std::io::{Error, ErrorKind};
 trait RecvmsgSyscall {
     extern "C" fn recvmsg(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *mut msghdr, c_int) -> ssize_t>,
         fd: c_int,
         msg: *mut msghdr,
         flags: c_int,
@@ -37,7 +36,6 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
     #[allow(clippy::too_many_lines)]
     extern "C" fn recvmsg(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *mut msghdr, c_int) -> ssize_t>,
         fd: c_int,
         msg: *mut msghdr,
         flags: c_int,
@@ -101,7 +99,7 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
                     msg_controllen: msghdr.msg_controllen,
                     msg_flags: msghdr.msg_flags,
                 };
-                r = self.inner.recvmsg(fn_ptr, fd, &raw mut arg, flags);
+                r = self.inner.recvmsg(fd, &raw mut arg, flags);
                 if r == 0 {
                     std::mem::forget(vec);
                     if blocking {

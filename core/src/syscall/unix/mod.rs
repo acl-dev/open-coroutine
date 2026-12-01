@@ -9,7 +9,6 @@ macro_rules! impl_syscall {
     ) => {
         #[must_use]
         pub extern "C" fn $syscall(
-            fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
@@ -22,7 +21,7 @@ macro_rules! impl_syscall {
                         once_cell::sync::Lazy::new(Default::default);
                 }
             }
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
     (
@@ -31,12 +30,11 @@ macro_rules! impl_syscall {
     ) => {
         #[must_use]
         pub extern "C" fn $syscall(
-            fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
                 once_cell::sync::Lazy::new(Default::default);
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
     (
@@ -45,12 +43,11 @@ macro_rules! impl_syscall {
     ) => {
         #[must_use]
         pub extern "C" fn $syscall(
-            fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$struct_name >> =
                 once_cell::sync::Lazy::new(Default::default);
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
 }
@@ -62,7 +59,6 @@ macro_rules! impl_syscall2 {
     ) => {
         #[must_use]
         pub extern "C" fn $syscall(
-            fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
@@ -75,7 +71,7 @@ macro_rules! impl_syscall2 {
                         once_cell::sync::Lazy::new(Default::default);
                 }
             }
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
 }
@@ -94,7 +90,6 @@ macro_rules! impl_facade {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
                 $($arg: $arg_type),*
             ) -> $result {
                 let syscall = $crate::common::constants::SyscallName::$syscall;
@@ -107,7 +102,7 @@ macro_rules! impl_facade {
                         );
                     }
                 }
-                let r = self.inner.$syscall(fn_ptr, $($arg, )*);
+                let r = self.inner.$syscall($($arg, )*);
                 if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
                     if co.running().is_err() {
                         $crate::error!("{} change to running state failed !", co.name());
@@ -136,7 +131,6 @@ macro_rules! impl_io_uring {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
                 $($arg: $arg_type),*
             ) -> $result {
                 use $crate::common::constants::{CoroutineState, SyscallState};
@@ -188,7 +182,7 @@ macro_rules! impl_io_uring {
                     }
                     return syscall_result;
                 }
-                self.inner.$syscall(fn_ptr, $($arg, )*)
+                self.inner.$syscall($($arg, )*)
             }
         }
     }
@@ -210,7 +204,6 @@ macro_rules! impl_io_uring_read {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "C" fn($fd_type, $($arg_type),*) -> $result>,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -274,7 +267,7 @@ macro_rules! impl_io_uring_read {
                     }
                     return syscall_result;
                 }
-                self.inner.$syscall(fn_ptr, $fd, $($arg, )*)
+                self.inner.$syscall($fd, $($arg, )*)
             }
         }
     }
@@ -296,7 +289,6 @@ macro_rules! impl_io_uring_write {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "C" fn($fd_type, $($arg_type),*) -> $result>,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -360,7 +352,7 @@ macro_rules! impl_io_uring_write {
                     }
                     return syscall_result;
                 }
-                self.inner.$syscall(fn_ptr, $fd,  $($arg, )*)
+                self.inner.$syscall($fd,  $($arg, )*)
             }
         }
     }
@@ -380,12 +372,11 @@ macro_rules! impl_nio_read {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "C" fn($fd_type, $($arg_type),*) -> $result>,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
                 if !$crate::syscall::is_socket($fd) {
-                    return self.inner.$syscall(fn_ptr, $fd, $($arg, )*);
+                    return self.inner.$syscall($fd, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
@@ -395,7 +386,7 @@ macro_rules! impl_nio_read {
                 let mut left_time = $crate::syscall::recv_time_limit($fd);
                 let mut r = -1;
                 while left_time > 0 {
-                    r = self.inner.$syscall(fn_ptr, $fd, $($arg, )*);
+                    r = self.inner.$syscall($fd, $($arg, )*);
                     if r != -1 {
                         $crate::syscall::reset_errno();
                         break;
@@ -446,21 +437,13 @@ macro_rules! impl_nio_read_buf {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "C" fn(
-                        $fd_type,
-                        $buf_type,
-                        $len_type
-                        $(, $($arg_type),*)?
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $buf: $buf_type,
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
                 if !$crate::syscall::is_socket($fd) {
-                    return self.inner.$syscall(fn_ptr, $fd, $buf, $len, $($($arg, )*)?);
+                    return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
@@ -472,7 +455,6 @@ macro_rules! impl_nio_read_buf {
                 let mut r = -1;
                 while received < $len && left_time > 0 {
                     r = self.inner.$syscall(
-                        fn_ptr,
                         $fd,
                         ($buf as usize + received) as *mut std::ffi::c_void,
                         $len - received,
@@ -533,21 +515,13 @@ macro_rules! impl_nio_read_iovec {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "C" fn(
-                        $fd_type,
-                        $iov_type,
-                        $iovcnt_type,
-                        $($arg_type),*
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $iov: $iov_type,
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
                 if !$crate::syscall::is_socket($fd) {
-                    return self.inner.$syscall(fn_ptr, $fd, $iov, $iovcnt, $($arg, )*);
+                    return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
@@ -587,7 +561,6 @@ macro_rules! impl_nio_read_iovec {
                             };
                         }
                         r = self.inner.$syscall(
-                            fn_ptr,
                             $fd,
                             arg.as_ptr(),
                             std::ffi::c_int::try_from(arg.len()).unwrap_or_else(|_| {
@@ -671,21 +644,13 @@ macro_rules! impl_nio_write_buf {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "C" fn(
-                        $fd_type,
-                        $buf_type,
-                        $len_type
-                        $(, $($arg_type),*)?
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $buf: $buf_type,
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
                 if !$crate::syscall::is_socket($fd) {
-                    return self.inner.$syscall(fn_ptr, $fd, $buf, $len, $($($arg, )*)?);
+                    return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
@@ -697,7 +662,6 @@ macro_rules! impl_nio_write_buf {
                 let mut r = -1;
                 while sent < $len && left_time > 0 {
                     r = self.inner.$syscall(
-                        fn_ptr,
                         $fd,
                         ($buf as usize + sent) as *const std::ffi::c_void,
                         $len - sent,
@@ -758,21 +722,13 @@ macro_rules! impl_nio_write_iovec {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "C" fn(
-                        $fd_type,
-                        $iov_type,
-                        $iovcnt_type,
-                        $($arg_type),*
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $iov: $iov_type,
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
                 if !$crate::syscall::is_socket($fd) {
-                    return self.inner.$syscall(fn_ptr, $fd, $iov, $iovcnt, $($arg, )*);
+                    return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
@@ -811,7 +767,6 @@ macro_rules! impl_nio_write_iovec {
                             };
                         }
                         r = self.inner.$syscall(
-                            fn_ptr,
                             $fd,
                             arg.as_ptr(),
                             std::ffi::c_int::try_from(arg.len()).unwrap_or_else(|_| {
@@ -881,14 +836,12 @@ macro_rules! impl_raw {
         impl $trait_name for $struct_name {
             extern "C" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "C" fn($($arg_type),*) -> $result>,
                 $($arg: $arg_type),*
             ) -> $result {
-                if let Some(f) = fn_ptr {
-                    (f)($($arg),*)
-                } else {
-                    unsafe { libc::$syscall($($arg),*) }
-                }
+                // Invoke the original entry point resolved once in
+                // `constants::unix` — registry, `dlsym(RTLD_NEXT)`, then the
+                // plain `libc::` symbol when no hook is installed.
+                unsafe { (*$crate::common::constants::unix::$syscall)($($arg),*) }
             }
         }
     }

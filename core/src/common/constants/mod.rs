@@ -1,4 +1,5 @@
 use crate::impl_display_by_debug;
+use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ impl_display_by_debug!(PoolState);
 /// Enums used to describe syscall
 #[allow(non_camel_case_types, missing_docs)]
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum SyscallName {
     #[cfg(windows)]
     Sleep,
@@ -206,3 +207,33 @@ pub enum CoroutineState<Y, R> {
 }
 
 impl_display_by_debug!(CoroutineState<Y, R>);
+
+/// Original (unhooked) syscall entry points, keyed by [`SyscallName`].
+///
+/// `open-coroutine-hook` registers each trampoline (`minhook` on Windows,
+/// `dlsym(RTLD_NEXT)` on unix) here; the per-syscall statics in `unix` and
+/// `windows` resolve through it so callers never re-enter the detour.
+static REAL_SYSCALLS: Lazy<DashMap<SyscallName, usize>> = Lazy::new(DashMap::new);
+
+/// Registers the original entry point for `name`.
+///
+/// Called by `open-coroutine-hook` for every hook it installs.
+#[doc(hidden)]
+#[allow(clippy::missing_const_for_fn)]
+pub fn register_real_syscall(name: SyscallName, ptr: usize) {
+    _ = REAL_SYSCALLS.insert(name, ptr);
+}
+
+/// Resolved original entry points for syscalls interposed by
+/// `open-coroutine-hook` on unix. Each item is a `Lazy` fn pointer resolved
+/// once — the hook registry first, then `dlsym(RTLD_NEXT)`, then the plain
+/// `libc::` symbol when no hook is installed.
+#[cfg(unix)]
+pub mod unix;
+
+/// Resolved original entry points for APIs patched by `open-coroutine-hook`
+/// on Windows. Each item is a `Lazy` fn pointer resolved once — the minhook
+/// trampoline registered by the hook first, then the direct `windows_sys`
+/// import when no hook is installed.
+#[cfg(windows)]
+pub mod windows;

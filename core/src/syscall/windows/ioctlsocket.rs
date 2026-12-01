@@ -8,7 +8,6 @@ use windows_sys::Win32::Networking::WinSock::SOCKET;
 trait IoctlsocketSyscall {
     extern "system" fn ioctlsocket(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, c_int, *mut c_uint) -> c_int>,
         fd: SOCKET,
         cmd: c_int,
         argp: *mut c_uint,
@@ -28,7 +27,6 @@ struct IoctlsocketSyscallFacade<I: IoctlsocketSyscall> {
 impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
     extern "system" fn ioctlsocket(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, c_int, *mut c_uint) -> c_int>,
         fd: SOCKET,
         cmd: c_int,
         argp: *mut c_uint,
@@ -38,7 +36,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         if let Some(co) = SchedulableCoroutine::current() {
             _ = co.syscall((), syscall, SyscallState::Executing);
         }
-        let r = self.inner.ioctlsocket(fn_ptr, fd, cmd, argp);
+        let r = self.inner.ioctlsocket(fd, cmd, argp);
         if let Some(co) = SchedulableCoroutine::current()
             && let CoroutineState::Syscall((), SyscallName::ioctlsocket, SyscallState::Executing) =
                 co.state()
@@ -60,12 +58,11 @@ struct NioIoctlsocketSyscall<I: IoctlsocketSyscall> {
 impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
     extern "system" fn ioctlsocket(
         &self,
-        fn_ptr: Option<&extern "system" fn(SOCKET, c_int, *mut c_uint) -> c_int>,
         fd: SOCKET,
         cmd: c_int,
         argp: *mut c_uint,
     ) -> c_int {
-        let r = self.inner.ioctlsocket(fn_ptr, fd, cmd, argp);
+        let r = self.inner.ioctlsocket(fd, cmd, argp);
         if 0 == r {
             if 0 == unsafe { *argp } {
                 _ = NON_BLOCKING.remove(&fd);
@@ -77,6 +74,6 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
     }
 }
 
-impl_raw!(RawIoctlsocketSyscall, IoctlsocketSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawIoctlsocketSyscall, IoctlsocketSyscall,
     ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
 );

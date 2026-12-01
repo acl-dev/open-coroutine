@@ -12,7 +12,6 @@ macro_rules! impl_syscall {
     ) => {
         #[must_use]
         pub extern "system" fn $syscall(
-            fn_ptr: Option<&extern "system" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
@@ -25,7 +24,7 @@ macro_rules! impl_syscall {
                         once_cell::sync::Lazy::new(Default::default);
                 }
             }
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
     (
@@ -34,12 +33,11 @@ macro_rules! impl_syscall {
     ) => {
         #[must_use]
         pub extern "system" fn $syscall(
-            fn_ptr: Option<&extern "system" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
                 once_cell::sync::Lazy::new(Default::default);
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
     (
@@ -48,12 +46,11 @@ macro_rules! impl_syscall {
     ) => {
         #[must_use]
         pub extern "system" fn $syscall(
-            fn_ptr: Option<&extern "system" fn($($arg_type),*) -> $result>,
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$struct_name >> =
                 once_cell::sync::Lazy::new(Default::default);
-            CHAIN.$syscall(fn_ptr, $($arg, )*)
+            CHAIN.$syscall($($arg, )*)
         }
     };
 }
@@ -72,7 +69,6 @@ macro_rules! impl_facade {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "system" fn($($arg_type),*) -> $result>,
                 $($arg: $arg_type),*
             ) -> $result {
                 let syscall = $crate::common::constants::SyscallName::$syscall;
@@ -85,7 +81,7 @@ macro_rules! impl_facade {
                         );
                     }
                 }
-                let r = self.inner.$syscall(fn_ptr, $($arg, )*);
+                let r = self.inner.$syscall($($arg, )*);
                 // Save errno immediately—logging and coroutine bookkeeping
                 // call Win32 APIs (e.g. CreateFileW) that clobber GetLastError().
                 let saved_errno = std::io::Error::last_os_error();
@@ -124,7 +120,6 @@ macro_rules! impl_iocp {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "system" fn($($arg_type),*) -> $result>,
                 $($arg: $arg_type),*
             ) -> $result {
                 use $crate::common::constants::{CoroutineState, SyscallState};
@@ -172,7 +167,7 @@ macro_rules! impl_iocp {
                     }
                     return <$result>::try_from(syscall_result).expect("overflow");
                 }
-                self.inner.$syscall(fn_ptr, $($arg, )*)
+                self.inner.$syscall($($arg, )*)
             }
         }
     }
@@ -195,7 +190,6 @@ macro_rules! impl_iocp_read {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "system" fn($fd_type, $($arg_type),*) -> $result>,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -244,7 +238,7 @@ macro_rules! impl_iocp_read {
                     }
                     return <$result>::try_from(syscall_result).expect("overflow");
                 }
-                self.inner.$syscall(fn_ptr, $fd, $($arg, )*)
+                self.inner.$syscall($fd, $($arg, )*)
             }
         }
     }
@@ -267,7 +261,6 @@ macro_rules! impl_iocp_write {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "system" fn($fd_type, $($arg_type),*) -> $result>,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -316,7 +309,7 @@ macro_rules! impl_iocp_write {
                     }
                     return <$result>::try_from(syscall_result).expect("overflow");
                 }
-                self.inner.$syscall(fn_ptr, $fd, $($arg, )*)
+                self.inner.$syscall($fd, $($arg, )*)
             }
         }
     }
@@ -336,7 +329,6 @@ macro_rules! impl_nio_read {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "system" fn($fd_type, $($arg_type),*) -> $result>,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -348,7 +340,7 @@ macro_rules! impl_nio_read {
                 let mut left_time = $crate::syscall::recv_time_limit($fd);
                 let mut r = windows_sys::Win32::Networking::WinSock::INVALID_SOCKET;
                 while left_time > 0 {
-                    r = self.inner.$syscall(fn_ptr, $fd, $($arg, )*);
+                    r = self.inner.$syscall($fd, $($arg, )*);
                     if r != windows_sys::Win32::Networking::WinSock::INVALID_SOCKET {
                         $crate::syscall::reset_errno();
                         break;
@@ -407,14 +399,6 @@ macro_rules! impl_nio_read_buf {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "system" fn(
-                        $fd_type,
-                        $buf_type,
-                        $len_type
-                        $(, $($arg_type),*)?
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $buf: $buf_type,
                 $len: $len_type
@@ -430,7 +414,6 @@ macro_rules! impl_nio_read_buf {
                 let mut r = windows_sys::Win32::Networking::WinSock::SOCKET_ERROR;
                 while received < $len && left_time > 0 {
                     r = self.inner.$syscall(
-                        fn_ptr,
                         $fd,
                         ($buf as usize + usize::try_from(received).expect("overflow")) as windows_sys::core::PSTR,
                         $len - received,
@@ -501,15 +484,6 @@ macro_rules! impl_nio_read_iovec {
             #[allow(clippy::too_many_lines)]
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "system" fn(
-                        $fd_type,
-                        $iov_type,
-                        $iovcnt_type,
-                        $recvd_type,
-                        $($arg_type),*
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $iov: $iov_type,
                 $iovcnt: $iovcnt_type,
@@ -554,7 +528,6 @@ macro_rules! impl_nio_read_iovec {
                             };
                         }
                         r = self.inner.$syscall(
-                            fn_ptr,
                             $fd,
                             arg.as_ptr(),
                             std::ffi::c_uint::try_from(arg.len()).unwrap_or_else(|_| {
@@ -650,14 +623,6 @@ macro_rules! impl_nio_write_buf {
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "system" fn(
-                        $fd_type,
-                        $buf_type,
-                        $len_type
-                        $(, $($arg_type),*)?
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $buf: $buf_type,
                 $len: $len_type
@@ -673,7 +638,6 @@ macro_rules! impl_nio_write_buf {
                 let mut r = windows_sys::Win32::Networking::WinSock::SOCKET_ERROR;
                 while sent < $len && left_time > 0 {
                     r = self.inner.$syscall(
-                        fn_ptr,
                         $fd,
                         ($buf as usize + usize::try_from(sent).expect("overflow")) as windows_sys::core::PSTR,
                         $len - sent,
@@ -743,15 +707,6 @@ macro_rules! impl_nio_write_iovec {
             #[allow(clippy::too_many_lines)]
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<
-                    &extern "system" fn(
-                        $fd_type,
-                        $iov_type,
-                        $iovcnt_type,
-                        $sent_type,
-                        $($arg_type),*
-                    ) -> $result
-                >,
                 $fd: $fd_type,
                 $iov: $iov_type,
                 $iovcnt: $iovcnt_type,
@@ -795,7 +750,6 @@ macro_rules! impl_nio_write_iovec {
                             };
                         }
                         r = self.inner.$syscall(
-                            fn_ptr,
                             $fd,
                             arg.as_ptr(),
                             std::ffi::c_uint::try_from(arg.len()).unwrap_or_else(|_| {
@@ -874,7 +828,7 @@ macro_rules! impl_nio_write_iovec {
 
 macro_rules! impl_raw {
     (
-        $struct_name: ident, $trait_name: ident, $($mod_name: ident)::*,
+        $struct_name: ident, $trait_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*) -> $result: ty
     ) => {
         #[repr(C)]
@@ -884,14 +838,12 @@ macro_rules! impl_raw {
         impl $trait_name for $struct_name {
             extern "system" fn $syscall(
                 &self,
-                fn_ptr: Option<&extern "system" fn($($arg_type),*) -> $result>,
                 $($arg: $arg_type),*
             ) -> $result {
-                if let Some(f) = fn_ptr {
-                    (f)($($arg),*)
-                } else {
-                    unsafe { $($mod_name)::*::$syscall($($arg),*) }
-                }
+                // Invoke the original entry point resolved once in
+                // `constants::windows` — the minhook trampoline registered by
+                // open-coroutine-hook, or the direct import when unhooked.
+                unsafe { (*$crate::common::constants::windows::$syscall)($($arg),*) }
             }
         }
     }
@@ -951,8 +903,10 @@ extern "system" fn set_non_blocking_flag(fd: SOCKET, on: bool) -> bool {
         return true;
     }
     let mut argp = on.into();
+    // `ioctlsocket` is hooked: go through the registered original entry point
+    // so we do not re-enter the detour while already inside the syscall layer.
     let result = unsafe {
-        windows_sys::Win32::Networking::WinSock::ioctlsocket(
+        (*crate::common::constants::windows::ioctlsocket)(
             fd,
             windows_sys::Win32::Networking::WinSock::FIONBIO,
             &raw mut argp,

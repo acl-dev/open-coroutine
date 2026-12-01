@@ -6,7 +6,6 @@ use std::time::Duration;
 trait UsleepSyscall {
     extern "C" fn usleep(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_uint) -> c_int>,
         microseconds: c_uint,
     ) -> c_int;
 }
@@ -26,7 +25,6 @@ struct NioUsleepSyscall {}
 impl UsleepSyscall for NioUsleepSyscall {
     extern "C" fn usleep(
         &self,
-        _: Option<&extern "C" fn(c_uint) -> c_int>,
         microseconds: c_uint,
     ) -> c_int {
         let time = match u64::from(microseconds).checked_mul(1_000) {

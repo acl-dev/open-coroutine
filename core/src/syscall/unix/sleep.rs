@@ -6,7 +6,6 @@ use std::time::Duration;
 trait SleepSyscall {
     extern "C" fn sleep(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_uint) -> c_uint>,
         secs: c_uint,
     ) -> c_uint;
 }
@@ -22,7 +21,6 @@ struct NioSleepSyscall {}
 impl SleepSyscall for NioSleepSyscall {
     extern "C" fn sleep(
         &self,
-        _: Option<&extern "C" fn(c_uint) -> c_uint>,
         secs: c_uint,
     ) -> c_uint {
         let time = Duration::from_secs(u64::from(secs));

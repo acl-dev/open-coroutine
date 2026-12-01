@@ -4,7 +4,6 @@ use std::ffi::c_int;
 trait PreadvSyscall {
     extern "C" fn preadv(
         &self,
-        fn_ptr: Option<&extern "C" fn(c_int, *const iovec, c_int, off_t) -> ssize_t>,
         fd: c_int,
         iov: *const iovec,
         iovcnt: c_int,

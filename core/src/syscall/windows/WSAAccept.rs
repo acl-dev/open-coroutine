@@ -4,15 +4,6 @@ use windows_sys::Win32::Networking::WinSock::{LPCONDITIONPROC, SOCKADDR, SOCKET}
 trait WSAAcceptSyscall {
     extern "system" fn WSAAccept(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(
-                SOCKET,
-                *mut SOCKADDR,
-                *mut c_int,
-                LPCONDITIONPROC,
-                usize
-            ) -> SOCKET
-        >,
         fd: SOCKET,
         address: *mut SOCKADDR,
         address_len: *mut c_int,
@@ -51,7 +42,7 @@ impl_nio_read!(NioWSAAcceptSyscall, WSAAcceptSyscall,
     ) -> SOCKET
 );
 
-impl_raw!(RawWSAAcceptSyscall, WSAAcceptSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawWSAAcceptSyscall, WSAAcceptSyscall,
     WSAAccept(
         fd: SOCKET,
         address: *mut SOCKADDR,

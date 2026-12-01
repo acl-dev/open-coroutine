@@ -6,16 +6,6 @@ use windows_sys::Win32::Networking::WinSock::{
 trait WSASocketWSyscall {
     extern "system" fn WSASocketW(
         &self,
-        fn_ptr: Option<
-            &extern "system" fn(
-                c_int,
-                WINSOCK_SOCKET_TYPE,
-                IPPROTO,
-                *const WSAPROTOCOL_INFOW,
-                c_uint,
-                c_uint,
-            ) -> SOCKET,
-        >,
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,
         protocol: IPPROTO,
@@ -47,7 +37,7 @@ impl_facade!(WSASocketWSyscallFacade, WSASocketWSyscall,
     ) -> SOCKET
 );
 
-impl_raw!(RawWSASocketWSyscall, WSASocketWSyscall, windows_sys::Win32::Networking::WinSock,
+impl_raw!(RawWSASocketWSyscall, WSASocketWSyscall,
     WSASocketW(
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,
