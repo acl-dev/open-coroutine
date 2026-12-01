@@ -1,6 +1,6 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, PoolState, SyscallName, SyscallState, SLICE};
+use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
 use crate::net::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
 use crate::{error, impl_current_for, impl_display_by_debug, info};
@@ -226,17 +226,17 @@ impl<'e> EventLoop<'e> {
         let mut left_time = timeout;
         if let Some(time) = left_time {
             let timestamp = crate::common::get_timeout_time(time);
-            if let Some(co) = SchedulableCoroutine::current() {
-                if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state() {
-                    let new_state = SyscallState::Suspend(timestamp);
-                    if co.syscall((), syscall, new_state).is_err() {
-                        error!(
-                            "{} change to syscall {} {} failed !",
-                            co.name(),
-                            syscall,
-                            new_state
-                        );
-                    }
+            if let Some(co) = SchedulableCoroutine::current()
+                && let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
+            {
+                let new_state = SyscallState::Suspend(timestamp);
+                if co.syscall((), syscall, new_state).is_err() {
+                    error!(
+                        "{} change to syscall {} {} failed !",
+                        co.name(),
+                        syscall,
+                        new_state
+                    );
                 }
             }
             if let Some(suspender) = crate::scheduler::SchedulableSuspender::current() {
@@ -244,22 +244,21 @@ impl<'e> EventLoop<'e> {
                 //回来的时候等待的时间已经到了
                 left_time = Some(Duration::ZERO);
             }
-            if let Some(co) = SchedulableCoroutine::current() {
-                if let CoroutineState::Syscall(
+            if let Some(co) = SchedulableCoroutine::current()
+                && let CoroutineState::Syscall(
                     (),
                     syscall,
                     SyscallState::Callback | SyscallState::Timeout,
                 ) = co.state()
-                {
-                    let new_state = SyscallState::Executing;
-                    if co.syscall((), syscall, new_state).is_err() {
-                        error!(
-                            "{} change to syscall {} {} failed !",
-                            co.name(),
-                            syscall,
-                            new_state
-                        );
-                    }
+            {
+                let new_state = SyscallState::Executing;
+                if co.syscall((), syscall, new_state).is_err() {
+                    error!(
+                        "{} change to syscall {} {} failed !",
+                        co.name(),
+                        syscall,
+                        new_state
+                    );
                 }
             }
         }

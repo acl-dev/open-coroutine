@@ -1,0 +1,6 @@
+# Doctest binaries run from a temp dir outside target/, so the staged
+# open_coroutine_hook dylib is not on the default loader path. ci.sh exports
+# LD_LIBRARY_PATH/DYLD_LIBRARY_PATH with the profile deps dirs; cross does
+# not forward arbitrary env vars into the container unless listed here.
+[build.env]
+passthrough = ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"]

@@ -1,8 +1,8 @@
 use corosensei::stack::{DefaultStack, Stack};
 use open_coroutine_core::co;
 use open_coroutine_core::common::constants::CoroutineState;
-use open_coroutine_core::coroutine::suspender::Suspender;
 use open_coroutine_core::coroutine::Coroutine;
+use open_coroutine_core::coroutine::suspender::Suspender;
 
 #[test]
 fn coroutine_basic() -> std::io::Result<()> {

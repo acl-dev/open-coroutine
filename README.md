@@ -138,7 +138,9 @@ fn main() {
 
 ## 🛠 Build & Test
 
-open-coroutine requires the **nightly** Rust toolchain.
+open-coroutine builds on **stable** Rust (edition 2024, MSRV 1.89) — no
+nightly features are used. The commands below pin `+nightly` to match the CI
+lint/format toolchain; plain `cargo` works as well.
 
 ```sh
 # format check

@@ -39,14 +39,12 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
             _ = co.syscall((), syscall, SyscallState::Executing);
         }
         let r = self.inner.ioctlsocket(fn_ptr, fd, cmd, argp);
-        if let Some(co) = SchedulableCoroutine::current() {
-            if let CoroutineState::Syscall((), SyscallName::ioctlsocket, SyscallState::Executing) =
+        if let Some(co) = SchedulableCoroutine::current()
+            && let CoroutineState::Syscall((), SyscallName::ioctlsocket, SyscallState::Executing) =
                 co.state()
-            {
-                if co.running().is_err() {
-                    error!("{} change to running state failed !", co.name());
-                }
-            }
+            && co.running().is_err()
+        {
+            error!("{} change to running state failed !", co.name());
         }
         info!("exit syscall {}", syscall);
         r

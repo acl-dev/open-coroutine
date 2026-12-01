@@ -1,5 +1,5 @@
 use crate::net::operator::Operator;
-use io_uring::{opcode, squeue, types, IoUring, SubmissionQueue};
+use io_uring::{IoUring, SubmissionQueue, opcode, squeue, types};
 use slab::Slab;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};

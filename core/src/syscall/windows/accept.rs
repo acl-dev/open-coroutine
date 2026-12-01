@@ -41,24 +41,23 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
         use windows_sys::Win32::Networking::WinSock::{INVALID_SOCKET, getsockopt, SOL_SOCKET, SO_PROTOCOL_INFO, WSAPROTOCOL_INFOW};
 
         if let Ok(arc) = crate::net::EventLoops::accept(fd, address, address_len) {
-            if let Some(co) = SchedulableCoroutine::current() {
-                if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
-                {
-                    let new_state = SyscallState::Suspend(crate::syscall::recv_time_limit(fd));
-                    if co.syscall((), syscall, new_state).is_err() {
-                        crate::error!(
-                            "{} change to syscall {} {} failed !",
-                            co.name(), syscall, new_state
-                        );
-                    }
+            if let Some(co) = SchedulableCoroutine::current()
+                && let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
+            {
+                let new_state = SyscallState::Suspend(crate::syscall::recv_time_limit(fd));
+                if co.syscall((), syscall, new_state).is_err() {
+                    crate::error!(
+                        "{} change to syscall {} {} failed !",
+                        co.name(), syscall, new_state
+                    );
                 }
             }
             if let Some(suspender) = SchedulableSuspender::current() {
                 suspender.suspend();
                 //回来的时候，系统调用已经执行完了
             }
-            if let Some(co) = SchedulableCoroutine::current() {
-            if let CoroutineState::Syscall((), syscall, SyscallState::Callback) = co.state()
+            if let Some(co) = SchedulableCoroutine::current()
+                && let CoroutineState::Syscall((), syscall, SyscallState::Callback) = co.state()
             {
                 let new_state = SyscallState::Executing;
                 if co.syscall((), syscall, new_state).is_err() {
@@ -67,7 +66,6 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
                         co.name(), syscall, new_state
                     );
                 }
-            }
             }
             let (lock, cvar) = &*arc;
             let syscall_result = cvar

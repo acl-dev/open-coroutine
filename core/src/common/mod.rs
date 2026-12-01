@@ -92,7 +92,7 @@ pub mod work_steal;
 pub mod ordered_work_steal;
 
 #[cfg(target_os = "linux")]
-extern "C" {
+unsafe extern "C" {
     fn linux_version_code() -> c_int;
 }
 

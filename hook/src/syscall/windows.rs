@@ -1,6 +1,5 @@
 use std::ffi::{c_int, c_longlong, c_uint, c_void};
 use std::io::Error;
-use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 use windows_sys::Win32::Foundation::{HANDLE, TRUE};
 use windows_sys::Win32::Networking::WinSock::{
     FD_SET, IPPROTO, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
@@ -12,8 +11,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_CREATION_DISPOSITION, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
     SET_FILE_POINTER_MOVE_METHOD,
 };
-use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
 use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
+use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 
 // check https://www.rustwiki.org.cn/en/reference/introduction.html for help information
 #[allow(unused_macros)]
@@ -47,7 +47,7 @@ macro_rules! impl_hook {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(non_snake_case, clippy::missing_safety_doc)]
 pub unsafe extern "system" fn DllMain(
     _module: *mut c_void,
@@ -58,10 +58,10 @@ pub unsafe extern "system" fn DllMain(
     // operations as possible should be performed within `DllMain`.
     if call_reason == DLL_PROCESS_ATTACH {
         // Called when the DLL is attached to the process.
-        BOOL::from(attach().is_ok())
+        BOOL::from(unsafe { attach() }.is_ok())
     } else if call_reason == DLL_PROCESS_DETACH {
         // Called when the DLL is detached to the process.
-        BOOL::from(minhook::MinHook::disable_all_hooks().is_ok())
+        BOOL::from(unsafe { minhook::MinHook::disable_all_hooks() }.is_ok())
     } else {
         TRUE
     }
@@ -214,5 +214,6 @@ unsafe fn attach() -> std::io::Result<()> {
     // impl_hook!("api-ms-win-core-synch-l1-2-0.dll", WAITONADDRESS, WaitOnAddress(address: *const c_void, compareaddress: *const c_void, addresssize: usize, dwmilliseconds: c_uint) -> BOOL);
 
     // Enable the hook
-    minhook::MinHook::enable_all_hooks().map_err(|_| Error::other("init all hooks failed !"))
+    unsafe { minhook::MinHook::enable_all_hooks() }
+        .map_err(|_| Error::other("init all hooks failed !"))
 }

@@ -133,7 +133,7 @@ fn main() {
 
 ## 🛠 构建与测试
 
-open-coroutine需要**nightly**版本的Rust工具链。
+open-coroutine可在**stable**版本的Rust工具链上构建（edition 2024，MSRV 1.89）——未使用任何nightly特性。以下命令固定使用`+nightly`以与CI的lint/format工具链保持一致，直接使用`cargo`同样可行。
 
 ```sh
 # 格式检查

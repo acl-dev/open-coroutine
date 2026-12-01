@@ -9,7 +9,7 @@ use std::ffi::{c_char, c_int, c_uint, c_void};
 macro_rules! impl_hook {
     ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
         #[allow(suspicious_runtime_symbol_definitions)]
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {

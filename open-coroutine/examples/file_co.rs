@@ -1,4 +1,4 @@
-use open_coroutine::{task, JoinHandle};
+use open_coroutine::{JoinHandle, task};
 use std::fs::File;
 use std::io::{Error, IoSlice, IoSliceMut, Read, Result, Seek, SeekFrom, Write};
 use std::time::Duration;

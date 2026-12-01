@@ -2,9 +2,9 @@ use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, SyscallState};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
+use crate::coroutine::Coroutine;
 use crate::coroutine::listener::Listener;
 use crate::coroutine::suspender::Suspender;
-use crate::coroutine::Coroutine;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
 #[cfg(unix)]
@@ -372,15 +372,15 @@ impl<'s> Scheduler<'s> {
             if now() < item.timestamp {
                 break;
             }
-            if let Some(item) = self.syscall_suspend.pop() {
-                if let Some((_, co)) = self.syscall.remove(&item.co_id) {
-                    match co.state() {
-                        CoroutineState::Syscall(val, syscall, SyscallState::Suspend(_)) => {
-                            co.syscall(val, syscall, SyscallState::Timeout)?;
-                            self.ready.push(co);
-                        }
-                        _ => unreachable!("check_ready should never execute to here"),
+            if let Some(item) = self.syscall_suspend.pop()
+                && let Some((_, co)) = self.syscall.remove(&item.co_id)
+            {
+                match co.state() {
+                    CoroutineState::Syscall(val, syscall, SyscallState::Suspend(_)) => {
+                        co.syscall(val, syscall, SyscallState::Timeout)?;
+                        self.ready.push(co);
                     }
+                    _ => unreachable!("check_ready should never execute to here"),
                 }
             }
         }

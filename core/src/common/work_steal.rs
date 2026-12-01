@@ -278,10 +278,10 @@ impl<'l, T: Debug> LocalQueue<'l, T> {
     /// ```
     pub fn pop(&self) -> Option<T> {
         //每从本地弹出61次，就从全局队列弹出
-        if self.tick().is_multiple_of(61) {
-            if let Some(val) = self.shared.pop() {
-                return Some(val);
-            }
+        if self.tick().is_multiple_of(61)
+            && let Some(val) = self.shared.pop()
+        {
+            return Some(val);
         }
         //从本地队列弹出元素
         if let Some(val) = self.queue.pop() {

@@ -1,12 +1,12 @@
 use crate::common::constants::CoroutineState;
+use crate::coroutine::StackInfo;
 use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::coroutine::suspender::Suspender;
-use crate::coroutine::StackInfo;
 use crate::{catch, warn};
+use corosensei::CoroutineResult;
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::trap::TrapHandlerRegs;
-use corosensei::CoroutineResult;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::VecDeque;
 use std::ffi::c_longlong;
@@ -201,6 +201,7 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
             }
         } else if #[cfg(windows)] {
             unsafe extern "system" fn trap_handler(exception_info: *mut EXCEPTION_POINTERS) -> i32 {
+                unsafe {
                 match (*(*exception_info).ExceptionRecord).ExceptionCode {
                     EXCEPTION_ACCESS_VIOLATION | EXCEPTION_STACK_OVERFLOW => {}
                     _ => return 0, // EXCEPTION_CONTINUE_SEARCH
@@ -251,6 +252,7 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
                 // EXCEPTION_CONTINUE_EXECUTION is -1. Not to be confused with
                 // ExceptionContinueExecution which has a value of 0.
                 -1
+                }
             }
         }
     }

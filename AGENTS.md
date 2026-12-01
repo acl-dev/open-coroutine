@@ -4,7 +4,16 @@ Guidance for AI agents working in this repository.
 
 ## Toolchain & verification
 
-- Rust **nightly** is required for development (`cargo +nightly ...`); the workspace uses unstable features.
+- The workspace builds on **stable** Rust (verified: `cargo +stable check
+  --workspace --all-features`, `cargo +stable test --workspace --no-run`);
+  no `#![feature]` gates exist. Nightly is used locally to reproduce and
+  fix CI failures — CI itself runs both stable and nightly channels.
+- Workspace is **edition 2024** with `rust-version = "1.89"` (MSRV; the floor
+  is set by dependency MSRVs — educe/enum-ordinalize/uuid need 1.89 — not by
+  language features, which only need 1.88). Edition
+  2024 specifics: `unsafe extern` blocks, `#[unsafe(no_mangle)]`,
+  `unsafe_op_in_unsafe_fn` (deny via `warnings`), let-chains (`collapsible_if`
+  fires on nested `if let` — merge with `&&`).
 - **Self-test before declaring work done.** Never hand off unverified changes;
   run the relevant tests yourself and report actual results.
 - Standard local verification:

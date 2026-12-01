@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::windows::io::AsRawSocket;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use windows_sys::Win32::Networking::WinSock::{closesocket, recv, send, SOCKET};
+use windows_sys::Win32::Networking::WinSock::{SOCKET, closesocket, recv, send};
 
 #[derive(Clone, Debug)]
 enum Token {
