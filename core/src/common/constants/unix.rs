@@ -14,10 +14,10 @@ macro_rules! impl_real_syscall {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
         pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*) -> $result> =
             Lazy::new(|| {
-                let ptr = $crate::common::constants::REAL_SYSCALLS
-                    .get(&$crate::common::constants::SyscallName::$name)
-                    .map(|ptr| *ptr)
-                    .or_else(|| unsafe {
+                let ptr = $crate::common::constants::real_syscall_ptr(
+                    $crate::common::constants::SyscallName::$name,
+                )
+                .or_else(|| unsafe {
                         let name: &str =
                             $crate::common::constants::SyscallName::$name.into();
                         let symbol = std::ffi::CString::new(name)
