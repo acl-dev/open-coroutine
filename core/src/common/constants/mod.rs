@@ -1,6 +1,7 @@
 use crate::impl_display_by_debug;
-use dashmap::DashMap;
 use once_cell::sync::Lazy;
+use std::collections::BTreeMap;
+use std::sync::RwLock;
 use std::time::Duration;
 
 /// Recommended stack size for coroutines.
@@ -46,7 +47,7 @@ impl_display_by_debug!(PoolState);
 /// Enums used to describe syscall
 #[allow(non_camel_case_types, missing_docs)]
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum SyscallName {
     #[cfg(windows)]
     Sleep,
@@ -213,7 +214,20 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// `open-coroutine-hook` registers each trampoline (`minhook` on Windows,
 /// `dlsym(RTLD_NEXT)` on unix) here; the per-syscall statics in `unix` and
 /// `windows` resolve through it so callers never re-enter the detour.
-static REAL_SYSCALLS: Lazy<DashMap<SyscallName, usize>> = Lazy::new(DashMap::new);
+///
+/// This must stay const-initialized: registration runs inside the hook's
+/// per-syscall `Lazy` initializers, and lookups run inside the `unix`/
+/// `windows` statics' initializers — both can be reached while a hooked
+/// symbol is mid-resolution. A lazily-initialized map whose constructor
+/// calls back into hooked symbols self-deadlocks (e.g. `DashMap::new` calls
+/// `available_parallelism`, which reads cgroup files via `read()` on Linux,
+/// re-entering the `read` hook's `Lazy` init on the same thread).
+static REAL_SYSCALLS: RwLock<BTreeMap<SyscallName, usize>> = RwLock::new(BTreeMap::new());
+
+/// Looks up the original entry point registered for `name`.
+pub(crate) fn real_syscall_ptr(name: SyscallName) -> Option<usize> {
+    REAL_SYSCALLS.read().unwrap().get(&name).copied()
+}
 
 /// Registers the original entry point for `name`.
 ///
@@ -221,7 +235,7 @@ static REAL_SYSCALLS: Lazy<DashMap<SyscallName, usize>> = Lazy::new(DashMap::new
 #[doc(hidden)]
 #[allow(clippy::missing_const_for_fn)]
 pub fn register_real_syscall(name: SyscallName, ptr: usize) {
-    _ = REAL_SYSCALLS.insert(name, ptr);
+    _ = REAL_SYSCALLS.write().unwrap().insert(name, ptr);
 }
 
 /// Resolved original entry points for syscalls interposed by

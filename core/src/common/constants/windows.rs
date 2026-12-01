@@ -28,10 +28,9 @@ macro_rules! impl_real_syscall {
         #[doc = concat!("Original `", stringify!($($mod_name)::*), "::", stringify!($name), "` entry point.")]
         pub static $name: Lazy<unsafe extern "system" fn($($arg_type),*) -> $result> =
             Lazy::new(|| {
-                match $crate::common::constants::REAL_SYSCALLS
-                    .get(&$crate::common::constants::SyscallName::$name)
-                    .map(|ptr| *ptr)
-                {
+                match $crate::common::constants::real_syscall_ptr(
+                    $crate::common::constants::SyscallName::$name,
+                ) {
                     Some(ptr) => unsafe {
                         std::mem::transmute::<
                             usize,
