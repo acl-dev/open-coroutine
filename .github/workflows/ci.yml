@@ -76,6 +76,10 @@ jobs:
         run: sh .github/workflows/ci.sh
       - name: Run preemptive tests
         # if: ${{ !contains(matrix.target, 'loongarch64') }}
+        # x86_64-apple-darwin runs under Rosetta 2 on macos-latest (no Intel
+        # runners remain); signal-driven coroutine suspend crashes there —
+        # BUGS.md B11.
+        if: ${{ matrix.target != 'x86_64-apple-darwin' }}
         env:
           CHANNEL: ${{ matrix.channel }}
           CROSS: ${{ !startsWith(matrix.target, 'x86_64') && contains(matrix.target, 'linux') && '1' || '0' }}
@@ -175,6 +179,9 @@ jobs:
           PROJECT_DIR: ${{ github.workspace }}
         run: sh .github/workflows/ci.sh
       - name: Run preemptive tests
+        # x86_64-apple-darwin runs under Rosetta 2 on macos-latest; the
+        # signal-driven suspend crashes there — BUGS.md B11.
+        if: ${{ matrix.target != 'x86_64-apple-darwin' }}
         env:
           CHANNEL: msrv
           CROSS: "0"
