@@ -1,6 +1,6 @@
 use crate::net::EventLoops;
 use libc::{fd_set, timeval};
-use std::ffi::{c_int, c_uint};
+use std::ffi::c_int;
 use std::time::Duration;
 
 trait SelectSyscall {
@@ -49,13 +49,16 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         errorfds: *mut fd_set,
         timeout: *mut timeval,
     ) -> c_int {
+        // timeval is in microseconds; keep `t` in micros so the slice
+        // backoff below is not inflated by 1000x.
         let mut t = if timeout.is_null() {
-            c_uint::MAX
+            u64::MAX
         } else {
             unsafe {
-                c_uint::try_from((*timeout).tv_sec).expect("overflow")
+                u64::try_from((*timeout).tv_sec)
+                    .expect("overflow")
                     .saturating_mul(1_000_000)
-                    .saturating_add(c_uint::try_from((*timeout).tv_usec).expect("overflow"))
+                    .saturating_add(u64::try_from((*timeout).tv_usec).expect("overflow"))
             }
         };
         let mut o = timeval {
@@ -82,9 +85,10 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
             if r != 0 || t == 0 {
                 break;
             }
-            _ = EventLoops::wait_event(Some(Duration::from_millis(u64::from(t.min(x)))));
-            if t != c_uint::MAX {
-                t = t.saturating_sub(x);
+            let wait_micros = t.min(x * 1_000);
+            _ = EventLoops::wait_event(Some(Duration::from_micros(wait_micros)));
+            if t != u64::MAX {
+                t = t.saturating_sub(wait_micros);
             }
             if x < 16 {
                 x <<= 1;
