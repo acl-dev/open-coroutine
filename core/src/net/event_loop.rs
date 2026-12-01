@@ -154,7 +154,9 @@ impl<'e> EventLoop<'e> {
         unsafe {
             cfg_if::cfg_if! {
                 if #[cfg(windows)] {
-                    let thread_id = windows_sys::Win32::System::Threading::GetCurrentThread();
+                    // GetCurrentThread returns a pseudo-handle shared by all
+                    // threads; GetCurrentThreadId is unique per thread.
+                    let thread_id = windows_sys::Win32::System::Threading::GetCurrentThreadId();
                 } else {
                     let thread_id = libc::pthread_self();
                 }
