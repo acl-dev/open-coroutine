@@ -14,6 +14,7 @@
 - [ ] **惊群/抢占粒度**（E）：过期节点集中 `pthread_kill` → 批量 resume 惊群；10ms 量子对延迟敏感任务偏粗。
 - [ ] **pthread_mutex_trylock 轮询开销**：每次 EBUSY 走完整 interpose+facade+MonitorListener submit/remove 链路（SLICE=10ms/轮），重竞争下开销可观——与嵌套 syscall 修复一并处理。
 - [ ] **PR#444 Windows WaitOnAddress 透传残留**：协程内 INFINITE 等待会冻住 event loop 线程，同线程互斥 std::Mutex 竞争即死锁——注释"µs 级可接受"偏乐观，可在 PR 中加强说明。
+- [ ] **hook dispatch 上下文感知豁免**（`hook/src/syscall/{unix,windows}.rs` 判定入口 + `core/src/syscall/`）：解锁 poll/epoll_wait/pthread_mutex_lock/unlock/WaitOnAddress 等当前 unhook 项的前置基础。机制：hook 入口判定"当前是否处于 scheduler/event loop 自身的等待路径"（unix 侧是 mio poller 的 poll/epoll_wait，Windows 侧是 IOCP operator/同步原语的内部等待），是则直接走 `REAL_SYSCALLS` 原始指针放行、不进入协程 dispatch。难点：协程就跑在 event loop 线程上，"event loop 等待窗口"与"协程执行窗口"同线程交错，需用 TLS 标记精确包住 selector/operator 的等待调用；且 mio/std/parking_lot 等第三方按名调用不经过我们的代码，`REAL_SYSCALLS` registry 对其不可见，豁免只能发生在 dispatch 判定处。退出条件：上述 syscall 可 hook 且 event loop 不自死锁，unix+windows 双端测试通过。
 
 ## 二、PR #444 评审遗留
 
