@@ -193,9 +193,11 @@ impl<'o> Operator<'o> {
         Ok((cq.len(), cq, timeout.map(|t| t.saturating_sub(cost))))
     }
 
-    #[allow(warnings)]
-    pub(crate) fn async_cancel(&self, user_data: u64) -> std::io::Result<()> {
-        todo!("CancelIoEx")
+    pub(crate) fn async_cancel(&self, _user_data: u64) -> std::io::Result<()> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "IOCP async_cancel is not implemented",
+        ))
     }
 
     pub(crate) fn accept(
