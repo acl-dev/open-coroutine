@@ -13,6 +13,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CODECOV_TOKEN: 86ae569f-70d3-4c7b-833e-6e8fc97ea9f3
+  # CoroutinePool tests share process-global state; parallel runs flake
+  # (same reason ci.sh sets this).
+  RUST_TEST_THREADS: 1
+  RUST_BACKTRACE: 1
 
 jobs:
   coverage:
