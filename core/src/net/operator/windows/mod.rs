@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Networking::WinSock::{
     AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
-    SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR,
+    SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
     SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAENETDOWN,
     WSAGetLastError, WSAPROTOCOL_INFOW, getsockopt,
 };
@@ -38,6 +38,11 @@ pub(crate) struct Overlapped {
     syscall_name: SyscallName,
     socket: SOCKET,
     pub result: c_longlong,
+    /// Owned buffer for `AcceptEx` local/remote address output.
+    /// Sized for IPv6 (`2 * (sizeof(SOCKADDR_IN6) + 16)`).
+    /// Must stay alive until the IOCP completion is dequeued.
+    #[educe(Debug(ignore))]
+    accept_buf: [u8; 128],
 }
 
 impl Default for Overlapped {
@@ -261,24 +266,25 @@ impl<'o> Operator<'o> {
             if INVALID_SOCKET == socket {
                 return Err(Error::other(format!("add {syscall_name} operation failed")));
             }
-            let size = size_of::<SOCKADDR_IN>()
-                .saturating_add(16)
+            // AcceptEx requires each address buffer to hold at least
+            // sizeof(SOCKADDR_IN6) + 16 bytes; the output buffer must fit both
+            // the local and remote addresses.
+            let addr_len: u32 = (size_of::<SOCKADDR_IN6>() + 16)
                 .try_into()
-                .expect("size overflow");
+                .expect("addr_len overflow");
             let overlapped: &'o mut Overlapped = Box::leak(Box::default());
             overlapped.from_fd = fd;
             overlapped.token = user_data;
             overlapped.syscall_name = syscall_name;
             overlapped.socket = socket;
             overlapped.result = -c_longlong::from(WSAENETDOWN);
-            let mut buf: Vec<u8> = Vec::with_capacity(size as usize * 2);
             while AcceptEx(
                 fd,
                 socket,
-                buf.as_mut_ptr().cast(),
+                overlapped.accept_buf.as_mut_ptr().cast(),
                 0,
-                size,
-                size,
+                addr_len,
+                addr_len,
                 std::ptr::null_mut(),
                 std::ptr::from_mut(overlapped).cast(),
             ) == FALSE
