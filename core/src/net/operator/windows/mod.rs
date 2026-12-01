@@ -1,6 +1,8 @@
 use crate::common::constants::{SyscallName, windows};
 use crate::common::{get_timeout_time, now};
 use crate::impl_display_by_debug;
+use dashmap::DashSet;
+use once_cell::sync::Lazy;
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::io::{Error, ErrorKind};
 use std::marker::PhantomData;
@@ -12,8 +14,8 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Networking::WinSock::{
     AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
     SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
-    SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAENETDOWN,
-    WSAGetLastError, WSAPROTOCOL_INFOW, closesocket, getsockopt,
+    SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAEINVAL,
+    WSAENETDOWN, WSAGetLastError, WSAPROTOCOL_INFOW, closesocket, getsockopt,
 };
 use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
 use windows_sys::Win32::System::IO::{
@@ -38,6 +40,13 @@ pub(crate) struct Overlapped {
     syscall_name: SyscallName,
     socket: SOCKET,
     pub result: c_longlong,
+    /// Owned `WSABUF` storage for single-buffer `recv`/`send` operations.
+    /// Must stay alive until the IOCP completion is dequeued.
+    #[educe(Debug(ignore))]
+    wsabuf: WSABUF,
+    /// Owned `lpflags` storage for `recv`/`send` operations.
+    #[educe(Debug(ignore))]
+    flags: c_uint,
     /// Owned buffer for `AcceptEx` local/remote address output.
     /// Sized for IPv6 (`2 * (sizeof(SOCKADDR_IN6) + 16)`).
     /// Must stay alive until the IOCP completion is dequeued.
@@ -52,6 +61,18 @@ impl Default for Overlapped {
 }
 
 impl_display_by_debug!(Overlapped);
+
+/// Sockets that support overlapped I/O: created through `socket`/`WSASocketW`
+/// with `WSA_FLAG_OVERLAPPED`, or accepted via `AcceptEx`. Overlapped
+/// operations submitted for any other socket are rejected so the caller can
+/// fall back to the NIO path.
+pub(crate) static OVERLAPPED_SOCKETS: Lazy<DashSet<SOCKET>> = Lazy::new(DashSet::new);
+
+/// Sockets already associated with an open-coroutine IOCP port. A socket can
+/// only be bound to one completion port; this distinguishes "already bound to
+/// us" (duplicate bind, safe to proceed) from "bound elsewhere" such as the
+/// mio selector's port (completions would be delivered where we never look).
+static BOUND_SOCKETS: Lazy<DashSet<SOCKET>> = Lazy::new(DashSet::new);
 
 #[repr(C)]
 #[derive(Debug)]
@@ -89,14 +110,23 @@ impl<'o> Operator<'o> {
     fn add_handle(&self, handle: HANDLE) -> std::io::Result<()> {
         unsafe {
             let ret = CreateIoCompletionPort(handle, self.iocp, self.cpu, 0);
-            if ret.is_null()
-                && ERROR_INVALID_PARAMETER
-                    == TryInto::<u32>::try_into(WSAGetLastError()).expect("overflow")
-            {
-                // duplicate bind
-                return Ok(());
+            if ret.is_null() {
+                let err = WSAGetLastError();
+                if ERROR_INVALID_PARAMETER == TryInto::<u32>::try_into(err).expect("overflow") {
+                    // duplicate bind: only safe when the socket is already
+                    // bound to one of our IOCP ports.
+                    if BOUND_SOCKETS.contains(&(handle as SOCKET)) {
+                        return Ok(());
+                    }
+                    return Err(Error::new(
+                        ErrorKind::WouldBlock,
+                        "socket is bound to another completion port",
+                    ));
+                }
+                return Err(Error::last_os_error());
             }
             debug_assert_eq!(ret, self.iocp);
+            _ = BOUND_SOCKETS.insert(handle as SOCKET);
             if SetFileCompletionNotificationModes(
                 handle,
                 u8::try_from(FILE_SKIP_SET_EVENT_ON_HANDLE).expect("overflow"),
@@ -166,7 +196,7 @@ impl<'o> Operator<'o> {
                     let mut cqe = Box::from_raw(entry.lpOverlapped.cast::<Overlapped>());
                     // resolve completed read/write tasks
                     cqe.result = match cqe.syscall_name {
-                        SyscallName::accept => {
+                        SyscallName::accept | SyscallName::WSAAccept => {
                             if (*windows::setsockopt)(
                                 cqe.socket,
                                 SOL_SOCKET,
@@ -184,9 +214,14 @@ impl<'o> Operator<'o> {
                         | SyscallName::WSARecv
                         | SyscallName::send
                         | SyscallName::WSASend => entry.dwNumberOfBytesTransferred.into(),
-                        _ => panic!("unsupported"),
+                        // `error!` expands to nothing without the `log` feature,
+                        // leaving `other` unused in that configuration.
+                        #[allow(unused_variables)]
+                        other => {
+                            crate::error!("unsupported IOCP syscall {} completed", other);
+                            -c_longlong::from(WSAEINVAL)
+                        }
                     };
-                    eprintln!("IOCP got:{cqe}");
                     cq.push(*cqe);
                 }
             }
@@ -272,12 +307,10 @@ impl<'o> Operator<'o> {
             let addr_len: u32 = (size_of::<SOCKADDR_IN6>() + 16)
                 .try_into()
                 .expect("addr_len overflow");
-            let overlapped: &'o mut Overlapped = Box::leak(Box::default());
-            overlapped.from_fd = fd;
-            overlapped.token = user_data;
-            overlapped.syscall_name = syscall_name;
+            let overlapped = Self::new_overlapped(user_data, fd, syscall_name);
             overlapped.socket = socket;
             overlapped.result = -c_longlong::from(WSAENETDOWN);
+            _ = OVERLAPPED_SOCKETS.insert(socket);
             let ret = AcceptEx(
                 fd,
                 socket,
@@ -293,16 +326,33 @@ impl<'o> Operator<'o> {
                 if WSA_IO_PENDING != errno {
                     // Reclaim the leaked overlapped and close the pending
                     // socket before reporting the error.
-                    drop(Box::from_raw(std::ptr::from_mut(overlapped)));
+                    Self::reclaim(std::ptr::from_mut(overlapped));
                     _ = closesocket(socket);
+                    _ = OVERLAPPED_SOCKETS.remove(&socket);
                     return Err(Error::other(format!(
                         "add {syscall_name} operation failed with {errno}"
                     )));
                 }
             }
-            eprintln!("add {syscall_name} operation:{overlapped}");
+            // `ret != FALSE` means the accept completed synchronously; a
+            // completion packet is still queued to the IOCP either way.
         }
         Ok(())
+    }
+
+    fn new_overlapped(user_data: u64, fd: SOCKET, syscall_name: SyscallName) -> &'o mut Overlapped {
+        let overlapped: &'o mut Overlapped = Box::leak(Box::default());
+        overlapped.from_fd = fd;
+        overlapped.token = user_data;
+        overlapped.syscall_name = syscall_name;
+        overlapped.result = -c_longlong::from(WSAEINPROGRESS);
+        overlapped
+    }
+
+    /// Reclaim an [`Overlapped`] that was leaked by [`Self::new_overlapped`]
+    /// but whose operation failed before being queued to the IOCP.
+    unsafe fn reclaim(overlapped: *mut Overlapped) {
+        unsafe { drop(Box::from_raw(overlapped)) };
     }
 
     pub(crate) fn recv(
@@ -313,20 +363,42 @@ impl<'o> Operator<'o> {
         len: c_int,
         flags: SEND_RECV_FLAGS,
     ) -> std::io::Result<()> {
-        let buf = [WSABUF {
-            len: len.try_into().expect("len overflow"),
-            buf: buf.cast(),
-        }];
-        self.wsarecv(
-            user_data,
-            fd,
-            buf.as_ptr(),
-            buf.len().try_into().expect("len overflow"),
-            std::ptr::null_mut(),
-            &mut c_uint::try_from(flags).expect("overflow"),
-            None,
-            SyscallName::recv,
-        )
+        if !OVERLAPPED_SOCKETS.contains(&fd) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "socket does not support overlapped I/O",
+            ));
+        }
+        self.add_handle(fd as HANDLE)?;
+        unsafe {
+            let overlapped = Self::new_overlapped(user_data, fd, SyscallName::recv);
+            overlapped.wsabuf = WSABUF {
+                len: len.try_into().expect("len overflow"),
+                buf: buf.cast(),
+            };
+            overlapped.flags = c_uint::try_from(flags).expect("overflow");
+            // The WSABUF and lpflags live inside `overlapped`, which stays
+            // alive until the IOCP completion is dequeued.
+            if (*windows::WSARecv)(
+                fd,
+                std::ptr::from_ref(&overlapped.wsabuf),
+                1,
+                std::ptr::null_mut(),
+                std::ptr::from_mut(&mut overlapped.flags),
+                std::ptr::from_mut(overlapped).cast(),
+                None,
+            ) == SOCKET_ERROR
+            {
+                let errno = WSAGetLastError();
+                if WSA_IO_PENDING != errno {
+                    Self::reclaim(std::ptr::from_mut(overlapped));
+                    return Err(Error::other(format!(
+                        "add recv operation failed with {errno}"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn WSARecv(
@@ -369,13 +441,17 @@ impl<'o> Operator<'o> {
         lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
         syscall_name: SyscallName,
     ) -> std::io::Result<()> {
+        if !OVERLAPPED_SOCKETS.contains(&fd) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "socket does not support overlapped I/O",
+            ));
+        }
         self.add_handle(fd as HANDLE)?;
         unsafe {
-            let overlapped: &'o mut Overlapped = Box::leak(Box::default());
-            overlapped.from_fd = fd;
-            overlapped.token = user_data;
-            overlapped.syscall_name = syscall_name;
-            overlapped.result = -c_longlong::from(WSAEINPROGRESS);
+            let overlapped = Self::new_overlapped(user_data, fd, syscall_name);
+            // `buf`, `lpnumberofbytesrecvd` and `lpflags` are caller-owned and
+            // must outlive the operation, matching the WSARecv contract.
             if (*windows::WSARecv)(
                 fd,
                 buf,
@@ -388,12 +464,12 @@ impl<'o> Operator<'o> {
             {
                 let errno = WSAGetLastError();
                 if WSA_IO_PENDING != errno {
+                    Self::reclaim(std::ptr::from_mut(overlapped));
                     return Err(Error::other(format!(
                         "add {syscall_name} operation failed with {errno}"
                     )));
                 }
             }
-            eprintln!("add {syscall_name} operation:{overlapped}");
         }
         Ok(())
     }
@@ -406,20 +482,42 @@ impl<'o> Operator<'o> {
         len: c_int,
         flags: SEND_RECV_FLAGS,
     ) -> std::io::Result<()> {
-        let buf = [WSABUF {
-            len: len.try_into().expect("len overflow"),
-            buf: buf.cast_mut(),
-        }];
-        self.wsasend(
-            user_data,
-            fd,
-            buf.as_ptr(),
-            buf.len().try_into().expect("len overflow"),
-            std::ptr::null_mut(),
-            c_uint::try_from(flags).expect("overflow"),
-            None,
-            SyscallName::send,
-        )
+        if !OVERLAPPED_SOCKETS.contains(&fd) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "socket does not support overlapped I/O",
+            ));
+        }
+        self.add_handle(fd as HANDLE)?;
+        unsafe {
+            let overlapped = Self::new_overlapped(user_data, fd, SyscallName::send);
+            overlapped.wsabuf = WSABUF {
+                len: len.try_into().expect("len overflow"),
+                buf: buf.cast_mut(),
+            };
+            overlapped.flags = c_uint::try_from(flags).expect("overflow");
+            // The WSABUF and dwflags live inside `overlapped`, which stays
+            // alive until the IOCP completion is dequeued.
+            if (*windows::WSASend)(
+                fd,
+                std::ptr::from_ref(&overlapped.wsabuf),
+                1,
+                std::ptr::null_mut(),
+                overlapped.flags,
+                std::ptr::from_mut(overlapped).cast(),
+                None,
+            ) == SOCKET_ERROR
+            {
+                let errno = WSAGetLastError();
+                if WSA_IO_PENDING != errno {
+                    Self::reclaim(std::ptr::from_mut(overlapped));
+                    return Err(Error::other(format!(
+                        "add send operation failed with {errno}"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn WSASend(
@@ -462,13 +560,17 @@ impl<'o> Operator<'o> {
         lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
         syscall_name: SyscallName,
     ) -> std::io::Result<()> {
+        if !OVERLAPPED_SOCKETS.contains(&fd) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "socket does not support overlapped I/O",
+            ));
+        }
         self.add_handle(fd as HANDLE)?;
         unsafe {
-            let overlapped: &'o mut Overlapped = Box::leak(Box::default());
-            overlapped.from_fd = fd;
-            overlapped.token = user_data;
-            overlapped.syscall_name = syscall_name;
-            overlapped.result = -c_longlong::from(WSAEINPROGRESS);
+            let overlapped = Self::new_overlapped(user_data, fd, syscall_name);
+            // `buf` and `lpnumberofbytesrecvd` are caller-owned and must
+            // outlive the operation, matching the WSASend contract.
             if (*windows::WSASend)(
                 fd,
                 buf,
@@ -481,12 +583,12 @@ impl<'o> Operator<'o> {
             {
                 let errno = WSAGetLastError();
                 if WSA_IO_PENDING != errno {
+                    Self::reclaim(std::ptr::from_mut(overlapped));
                     return Err(Error::other(format!(
                         "add {syscall_name} operation failed with {errno}"
                     )));
                 }
             }
-            eprintln!("add {syscall_name} operation:{overlapped}");
         }
         Ok(())
     }

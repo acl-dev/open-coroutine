@@ -31,7 +31,8 @@ cfg_if::cfg_if! {
         use std::ffi::{c_longlong, c_uint};
         use windows_sys::core::{PCSTR, PSTR};
         use windows_sys::Win32::Networking::WinSock::{
-            LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR, SOCKET, WSABUF,
+            LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR,
+            SOCKET, WSABUF,
         };
         use windows_sys::Win32::System::IO::OVERLAPPED;
     }
@@ -501,12 +502,18 @@ macro_rules! impl_io_uring {
                 $($arg: $arg_type),*
             ) -> std::io::Result<Arc<(Mutex<Option<c_longlong>>, Condvar)>> {
                 let token = EventLoop::token(SyscallName::$syscall);
-                self.operator.$syscall(token, $($arg, )*)?;
+                // Register the wait entry before submitting: a completion can
+                // be consumed by the adapt loop as soon as the operation is
+                // in, and a missing entry would drop the result on the floor.
                 let arc = Arc::new((Mutex::new(None), Condvar::new()));
                 assert!(
                     self.syscall_wait_table.insert(token, arc.clone()).is_none(),
                     "The previous token was not retrieved in a timely manner"
                 );
+                if let Err(e) = self.operator.$syscall(token, $($arg, )*) {
+                    _ = self.syscall_wait_table.remove(&token);
+                    return Err(e);
+                }
                 Ok(arc)
             }
         }
@@ -572,12 +579,18 @@ macro_rules! impl_iocp {
                 $($arg: $arg_type),*
             ) -> std::io::Result<Arc<(Mutex<Option<c_longlong>>, Condvar)>> {
                 let token = EventLoop::token(SyscallName::$syscall);
-                self.operator.$syscall(token, $($arg, )*)?;
+                // Register the wait entry before submitting: a completion can
+                // be consumed by the adapt loop as soon as the operation is
+                // in, and a missing entry would drop the result on the floor.
                 let arc = Arc::new((Mutex::new(None), Condvar::new()));
                 assert!(
                     self.syscall_wait_table.insert(token, arc.clone()).is_none(),
                     "The previous token was not retrieved in a timely manner"
                 );
+                if let Err(e) = self.operator.$syscall(token, $($arg, )*) {
+                    _ = self.syscall_wait_table.remove(&token);
+                    return Err(e);
+                }
                 Ok(arc)
             }
         }
@@ -585,6 +598,15 @@ macro_rules! impl_iocp {
 }
 
 impl_iocp!(accept(fd: SOCKET, addr: *mut SOCKADDR, len: *mut c_int) -> c_int);
+impl_iocp!(
+    WSAAccept(
+        fd: SOCKET,
+        address: *mut SOCKADDR,
+        address_len: *mut c_int,
+        lpfncondition: LPCONDITIONPROC,
+        dwcallbackdata: usize,
+    ) -> c_int
+);
 impl_iocp!(recv(fd: SOCKET, buf: PSTR, len: c_int, flags: SEND_RECV_FLAGS) -> c_int);
 impl_iocp!(
     WSARecv(
