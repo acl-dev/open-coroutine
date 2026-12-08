@@ -1,7 +1,7 @@
 # TODO.md — open-coroutine 待办（中文）
 
 > 本文件记录待办事项，跟随项目走。bug 级已知问题另见 `BUGS.md`（英文台账）。
-> 最后更新：2026-11-28
+> 最后更新：2026-12-09
 
 ## 一、核心缺陷（优先级最高）
 
@@ -41,6 +41,18 @@
 - 最小侵入试验田：Local backend 的 `pread_exact` 真 syscall 路径，不动 tokio bridge
 - 切入点是"一线程一等待"的税，不是推销协程概念
 
-## 四、已完成
+## 四、锁与日志演进（B 方向，系统性需求，待排期）
+
+> 方向定为 **B**：框架自建锁 / 日志模块，从结构上避免「透明 interpose 自身内部原语」导致递归；但**仍然 hook `pthread_mutex_lock` / `pthread_mutex_unlock` / `pthread_mutex_trylock`**，作为 std/第三方无法改写调用的兼容层。这是一项庞大且系统性的工程，分阶段落地。
+
+- [ ] **协程锁模块（高性能 + 跨线程兜底）**：新增框架自有锁 API（对标 coost `co::mutex` / acl `acl_fiber_mutex_*`）。同线程竞争走纯原子 CAS + 协程等待队列（零系统调用、零 hook 重入、零线程阻塞），这是性能主路径。**只有 owner 与 waiter 确实跨线程时**才降级为真正的线程阻塞/唤醒（`pthread_mutex` / futex / `WaitOnAddress`）作为兜底。等待表需同时记录「协程 id + event loop 线程」与「纯线程」身份，避免把同线程协程误判为跨线程而走慢路径。
+- [ ] **保留透明 `pthread_mutex_lock/unlock/trylock` interpose**：作为兼容层覆盖标准库/第三方按名调用。框架自身（日志、调度器、等待表、EventLoop 内部）必须走自有锁或 `constants::*` 真实 fn_ptr，不得再进入 interpose 递归；`common::reentrancy::with_guard/is_guarded` 作为最后防线。
+- [ ] **自有日志库（排在 B9 完成之后）**：日志接入依赖文件 IO 数据面；等 **B9 的 io_uring / IOCP 文件 IO 彻底支持后**，再考虑对接/自建日志库（自有 sink + 自有锁，必要时可重入，参考 acl `acl_mylog.c::init_log_mutex` 的 `PTHREAD_MUTEX_RECURSIVE`）。在此之前继续用 `tracing` + 防重入 guard。
+- [ ] **日志分级 / debug 探针特性**：现状是打日志非常随意，很多探针日志在真实使用中并不需要。新增 `debug` feature（默认关闭），开启后分级输出：
+  - **全局探针**（facade / syscall / event-loop 等系统级轨迹）；
+  - **co 级探针**（单个协程的生命周期 / 状态迁移轨迹，可按协程开关）。
+  分级建议：`off / global / global + co`（支持 env 过滤），生产默认 `off`，避免日志本身成为性能开销与递归来源。
+
+## 五、已完成
 
 - [x] `remaining_stack` 修复：SP 反查 StackInfo + `saturating_sub`（`core/src/coroutine/mod.rs` + `korosensei.rs` 线程侧同款），`cargo test -p open-coroutine-core` 全绿
