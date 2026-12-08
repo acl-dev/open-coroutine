@@ -1,5 +1,4 @@
 use crate::common::get_timeout_time;
-use crate::impl_current_for;
 use std::time::Duration;
 
 thread_local! {
@@ -102,13 +101,18 @@ impl<Param> Suspender<'_, Param, ()> {
     }
 }
 
-impl_current_for!(SUSPENDER, Suspender<'s, Param, Yield>);
-
 #[cfg(feature = "korosensei")]
 pub use korosensei::Suspender;
 #[cfg(feature = "korosensei")]
 mod korosensei {
     use corosensei::Yielder;
+    use std::collections::VecDeque;
+
+    thread_local! {
+        #[allow(clippy::missing_const_for_thread_local)]
+        static SUSPENDER: crossbeam_utils::atomic::AtomicCell<VecDeque<*const std::ffi::c_void>> =
+            const { crossbeam_utils::atomic::AtomicCell::new(VecDeque::new()) };
+    }
 
     /// Ths suspender implemented for coroutine.
     #[repr(C)]
@@ -121,6 +125,68 @@ mod korosensei {
     impl<'s, Param, Yield> Suspender<'s, Param, Yield> {
         pub(crate) fn new(inner: &'s Yielder<Param, Yield>) -> Self {
             Self { inner }
+        }
+
+        /// Init the current.
+        ///
+        /// Stores the `Yielder` pointer instead of `&self`: the suspender is a
+        /// stack local inside the coroutine whose fields are only read from the
+        /// SIGVTALRM handler, invisible to the compiler, so `&self` could be
+        /// stored pointing at an uninitialized slot.
+        pub(crate) fn init_current(current: &Self) {
+            SUSPENDER.with(|s| unsafe {
+                s.as_ptr()
+                    .as_mut()
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "thread:{} init SUSPENDER current failed",
+                            std::thread::current().name().unwrap_or("unknown")
+                        )
+                    })
+                    .push_front(
+                        std::ptr::from_ref::<Yielder<Param, Yield>>(current.inner)
+                            .cast::<std::ffi::c_void>(),
+                    );
+            });
+        }
+
+        /// Get the current if has.
+        #[must_use]
+        #[allow(unreachable_pub)]
+        pub fn current<'current>() -> Option<Suspender<'current, Param, Yield>> {
+            SUSPENDER
+                .try_with(|s| unsafe {
+                    s.as_ptr()
+                        .as_ref()
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "thread:{} get SUSPENDER current failed",
+                                std::thread::current().name().unwrap_or("unknown")
+                            )
+                        })
+                        .front()
+                        .map(|ptr| Suspender {
+                            inner: &*(*ptr).cast::<Yielder<Param, Yield>>(),
+                        })
+                })
+                .ok()
+                .flatten()
+        }
+
+        /// Clean the current.
+        pub(crate) fn clean_current() {
+            _ = SUSPENDER.try_with(|s| unsafe {
+                _ = s
+                    .as_ptr()
+                    .as_mut()
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "thread:{} clean SUSPENDER current failed",
+                            std::thread::current().name().unwrap_or("unknown")
+                        )
+                    })
+                    .pop_front();
+            });
         }
 
         /// Suspend the execution of current coroutine with an arg.

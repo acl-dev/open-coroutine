@@ -16,9 +16,9 @@ triggers:
 
 - 改动触及 `core/`、`hook/`、`open-coroutine/` 后，需要 Linux（io_uring）或
   Windows（iocp）运行时验证时。
-- macOS 宿主只能跑 `aarch64-apple-darwin`（及 Rosetta 下
-  `x86_64-apple-darwin`，仅 `ci.sh` 不跑 preemptive——BUGS.md B11）的
-  `ci`/`preemptive,ci` 矩阵；unix/windows 后端一律进 VM。
+- macOS 宿主跑 `aarch64-apple-darwin` 的 `ci.sh` + `ci-preemptive.sh`
+  （Rosetta 下 `x86_64-apple-darwin` 也可跑，B11 已修复，CI 已恢复
+  preemptive）；unix/windows 后端一律进 VM。
 
 > **三环境必须串行跑**：macOS 宿主、Fedora VM、Windows VM 的自测一次只跑
 > 一个，**一个完全跑完（日志出现 `ALL DONE`）再启动下一个**。三个 cargo
@@ -30,14 +30,16 @@ triggers:
 
 ## 脚本（随仓库走）
 
-三个自测脚本就放在本目录，复刻 `.github/workflows/ci.sh` +
-`ci-preemptive.sh` 的矩阵（`RUST_TEST_THREADS=1`，debug+release）：
+自测直接复用 CI 的真实脚本，不再手工复刻矩阵：
 
-| 脚本 | 运行位置 | 覆盖 |
+| 入口 | 位置 | 实际执行 |
 |---|---|---|
-| `oc-macos-selftest.sh` | macOS 宿主直接跑 | `core`+`open-coroutine`：`ci`、`preemptive,ci` × debug/release |
-| `oc-fedora-selftest.sh` | Fedora VM 内（parallels 用户） | 上述 + `io_uring,ci`、`io_uring,preemptive,ci`（`--no-default-features`） |
-| `oc-windows-selftest.cmd` | Windows 11 VM 内（dragon-zhang 用户） | 上述 + `iocp,ci`、`iocp,preemptive,ci`（`--no-default-features`） |
+| `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，nightly；`RUSTUP_TOOLCHAIN=stable` 可切 stable） |
+| `oc-fedora-selftest.sh` | 本目录，Fedora VM 内（parallels 用户） | 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring） |
+| `oc-windows-selftest.cmd` | 本目录，Windows 11 VM 内 | `.github/workflows/ci.cmd` + `ci-preemptive.cmd`（Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
+
+`.github/workflows/ci.yml` 里 Windows job 也走 `ci.cmd`/`ci-preemptive.cmd`
+（`shell: cmd`），unix job 仍走 `.sh`——两边矩阵行一致。
 
 调用方式：
 
@@ -51,16 +53,18 @@ prlctl exec "Fedora 36 ARM64" \
   "su - parallels -c 'bash /media/psf/Home/Desktop/projects/open-coroutine/agents/skills/oc-selftest-macos/oc-fedora-selftest.sh'"
 # 日志: VM 内 /home/parallels/oc-fedora-selftest.log
 
-# Windows 11 VM
+# Windows 11 VM（日志分两个文件：oc-windows-ci.log / oc-windows-ci-preemptive.log）
 prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
   "Z:\Desktop\projects\open-coroutine\agents\skills\oc-selftest-macos\oc-windows-selftest.cmd"
-# 日志: VM 内 C:\Users\dragon-zhang\oc-windows-selftest.log
-# 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "type C:\Users\dragon-zhang\oc-windows-selftest.log"
+# 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "type C:\Users\dragon-zhang\oc-windows-ci.log"
 ```
 
 注意：Linux guest 的 exec 是 `bash -c` 包装；**io_uring 行在 CI 只跑
-x86_64-linux**，Fedora 是 aarch64——属于额外覆盖，结果有价值但与 CI 不严格
-对应。
+x86_64-linux**，Fedora 是 aarch64——`oc-fedora-selftest.sh` 在跑完
+`ci.sh`/`ci-preemptive.sh` 后额外补跑 io_uring 行，结果有价值但与 CI
+不严格对应。Windows guest 未必装 Git for Windows（无 `sh.exe`），所以
+Windows 侧用 `.github/workflows/` 下的 `ci.cmd`/`ci-preemptive.cmd`，
+是 `ci.sh`/`ci-preemptive.sh` 的 cmd 移植，行序与开关一致。
 
 ## prlctl exec 用法要点（已踩过的坑）
 
@@ -129,11 +133,12 @@ prlctl list -i "<vm>"              # 详情
 
 ## 已观察到的现象（未确诊，勿当结论）
 
-- **macOS aarch64 `coroutine_cancel` 在 master（d536e6b）release 下确定性
-  失败**（3/3 复现，stable+nightly 都挂）：`coroutine.resume()` 返回
-  `Error("invalid memory reference")` 而非 `Cancelled`。debug 通过、
-  release 挂；preemptive,ci 不受影响（该测试 cfg 排除 preemptive/linux/
-  x86_64，只在 aarch64-macos 跑）。疑似 master 真实 bug，待立项。
+- **macOS aarch64 `coroutine_cancel` release 失败——已修复（BUGS.md B13，
+  与 B11 同根因）**：`Suspender::init_current` 把协程栈上 suspender 局部
+  变量的地址存进 TLS deque，但 `inner` 字段的唯一读者是信号处理器，
+  LLVM 不可见 → 死 store 消除 → deque 指向未初始化栈槽。修复后 deque
+  直接存 `&Yielder` 指针值。x86_64-apple-darwin（Rosetta）同根因复现
+  过同一崩溃，B11 的 Rosetta 假设已排除。
 - **Windows `preemptive` 测试在 master 上 debug+release 都挂**
   （`Running->Error("invalid memory reference")` + `stop timeout`，
   preemptive.rs:57 panic）——正是 BUGS.md B1 的复现，非新问题。
