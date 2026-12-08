@@ -14,7 +14,6 @@ mod unix_probe {
     use open_coroutine_core::config::Config;
     use open_coroutine_core::net::EventLoops;
     use open_coroutine_core::syscall::connect;
-    use std::ffi::c_int;
     use std::os::fd::RawFd;
     use std::thread::sleep;
     use std::time::Duration;
@@ -27,7 +26,7 @@ mod unix_probe {
             let s: RawFd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, libc::IPPROTO_TCP);
             assert!(s >= 0, "socket failed");
             let mut addr: libc::sockaddr_in = std::mem::zeroed();
-            addr.sin_family = libc::AF_INET as u16;
+            addr.sin_family = libc::AF_INET as _;
             addr.sin_port = 80u16.to_be();
             // 192.0.2.123 — dropped by iptables OUTPUT rule.
             addr.sin_addr = libc::in_addr {
