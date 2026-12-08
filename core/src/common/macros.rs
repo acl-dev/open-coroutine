@@ -6,7 +6,7 @@
 macro_rules! trace {
     ($( $args:expr ),*) => {
         #[cfg(all(debug_assertions, feature = "log"))]
-        tracing::trace!( $( $args ),* );
+        $crate::common::reentrancy::with_guard(|| tracing::trace!( $( $args ),* ));
     }
 }
 
@@ -16,7 +16,7 @@ macro_rules! trace {
 macro_rules! info {
     ($( $args:expr ),*) => {
         #[cfg(feature = "log")]
-        tracing::info!( $( $args ),* );
+        $crate::common::reentrancy::with_guard(|| tracing::info!( $( $args ),* ));
     }
 }
 
@@ -26,7 +26,7 @@ macro_rules! info {
 macro_rules! warn {
     ($( $args:expr ),*) => {
         #[cfg(feature = "log")]
-        tracing::warn!( $( $args ),* );
+        $crate::common::reentrancy::with_guard(|| tracing::warn!( $( $args ),* ));
     }
 }
 
@@ -36,7 +36,7 @@ macro_rules! warn {
 macro_rules! error {
     ($( $args:expr ),*) => {
         #[cfg(feature = "log")]
-        tracing::error!( $( $args ),* );
+        $crate::common::reentrancy::with_guard(|| tracing::error!( $( $args ),* ));
     }
 }
 

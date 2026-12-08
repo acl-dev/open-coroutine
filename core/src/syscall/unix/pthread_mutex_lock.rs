@@ -33,7 +33,11 @@ impl<I: PthreadMutexLockSyscall> PthreadMutexLockSyscall for NioPthreadMutexLock
             return self.inner.pthread_mutex_lock(lock);
         }
         loop {
-            let r = unsafe { libc::pthread_mutex_trylock(lock) };
+            // Call the resolved real entry point. `libc::pthread_mutex_trylock`
+            // would re-enter the interposed trylock hook, corrupting the
+            // coroutine's syscall state (it replaces the outer `lock` syscall
+            // with `trylock`) and logging a spurious state-transition error.
+            let r = unsafe { (*crate::common::constants::unix::pthread_mutex_trylock)(lock) };
             if 0 == r
                 || r != libc::EBUSY
                 || EventLoops::wait_event(Some(crate::common::constants::SLICE)).is_err()
