@@ -1,6 +1,6 @@
 use libc::{
-    fd_set, iovec, mode_t, msghdr, off_t, pthread_cond_t, pthread_mutex_t, size_t, sockaddr,
-    socklen_t, ssize_t, timespec, timeval,
+    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t, size_t,
+    sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -209,8 +209,10 @@ impl_hook!(
     ) -> c_int
 );
 
-// NOTE: unhook poll due to mio's poller
-// impl_hook!(POLL, poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
+impl_hook!(
+    POLL,
+    poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
+);
 
 // NOTE: unhook pthread_mutex_lock/pthread_mutex_unlock due to stack overflow or bug
 // impl_hook!(PTHREAD_MUTEX_LOCK, pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
