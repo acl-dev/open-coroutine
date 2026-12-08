@@ -1,0 +1,149 @@
+---
+name: oc-selftest-macos
+description: open-coroutine 仓库的自测流程（macOS 开发机专用）—— Parallels Desktop 虚拟机命令行验证 Linux/Windows 运行时
+triggers:
+  - user
+  - model
+---
+
+# open-coroutine 自测流程（macOS 开发机专用）
+
+> 本 skill 记录 **macOS + Parallels Desktop** 环境下用 `prlctl` 命令行驱动
+> Fedora（Linux/aarch64）和 Windows 11 虚拟机跑测试的流程。Windows 开发机的
+> 流程见 `oc-selftest`；纯 macOS 无法验证 unix/windows 后端，只能走这里或 CI。
+
+## 何时用
+
+- 改动触及 `core/`、`hook/`、`open-coroutine/` 后，需要 Linux（io_uring）或
+  Windows（iocp）运行时验证时。
+- macOS 宿主只能跑 `aarch64-apple-darwin`（及 Rosetta 下
+  `x86_64-apple-darwin`，仅 `ci.sh` 不跑 preemptive——BUGS.md B11）的
+  `ci`/`preemptive,ci` 矩阵；unix/windows 后端一律进 VM。
+
+> **三环境必须串行跑**：macOS 宿主、Fedora VM、Windows VM 的自测一次只跑
+> 一个，**一个完全跑完（日志出现 `ALL DONE`）再启动下一个**。三个 cargo
+> 全量编译+测试并发会把 MacBook Pro 打满。脚本本身已是顺序执行矩阵，
+> 但三个环境的脚本不要同时在后台跑。
+>
+> **同时只允许一台虚拟机运行**：测完 Fedora 立刻 `prlctl stop` 再启动
+> Windows，反之亦然——两台 VM 并发同样会把机器压垮。闲置的 VM 也要关。
+
+## 脚本（随仓库走）
+
+三个自测脚本就放在本目录，复刻 `.github/workflows/ci.sh` +
+`ci-preemptive.sh` 的矩阵（`RUST_TEST_THREADS=1`，debug+release）：
+
+| 脚本 | 运行位置 | 覆盖 |
+|---|---|---|
+| `oc-macos-selftest.sh` | macOS 宿主直接跑 | `core`+`open-coroutine`：`ci`、`preemptive,ci` × debug/release |
+| `oc-fedora-selftest.sh` | Fedora VM 内（parallels 用户） | 上述 + `io_uring,ci`、`io_uring,preemptive,ci`（`--no-default-features`） |
+| `oc-windows-selftest.cmd` | Windows 11 VM 内（dragon-zhang 用户） | 上述 + `iocp,ci`、`iocp,preemptive,ci`（`--no-default-features`） |
+
+调用方式：
+
+```bash
+# macOS 宿主
+./agents/skills/oc-selftest-macos/oc-macos-selftest.sh
+# 日志: ${TMPDIR}/oc-macos-selftest.log
+
+# Fedora VM（先 prlctl start；脚本在 repo 里，prl_fs 直接可见）
+prlctl exec "Fedora 36 ARM64" \
+  "su - parallels -c 'bash /media/psf/Home/Desktop/projects/open-coroutine/agents/skills/oc-selftest-macos/oc-fedora-selftest.sh'"
+# 日志: VM 内 /home/parallels/oc-fedora-selftest.log
+
+# Windows 11 VM
+prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
+  "Z:\Desktop\projects\open-coroutine\agents\skills\oc-selftest-macos\oc-windows-selftest.cmd"
+# 日志: VM 内 C:\Users\dragon-zhang\oc-windows-selftest.log
+# 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "type C:\Users\dragon-zhang\oc-windows-selftest.log"
+```
+
+注意：Linux guest 的 exec 是 `bash -c` 包装；**io_uring 行在 CI 只跑
+x86_64-linux**，Fedora 是 aarch64——属于额外覆盖，结果有价值但与 CI 不严格
+对应。
+
+## prlctl exec 用法要点（已踩过的坑）
+
+```bash
+prlctl list -a                     # VM 清单：Fedora 36 ARM64 / Windows 11
+prlctl start "Fedora 36 ARM64"     # 启动
+prlctl stop "Fedora 36 ARM64"      # 关机；卡死加 --kill
+prlctl list -i "<vm>"              # 详情
+```
+
+- **参数是分开的 argv，不是字符串拼接**：`prlctl exec VM "cmd.exe" "/c" "echo hi"`。
+  把整串塞进一个引号参数会让 guest 把它当成可执行文件名 → rc=2 无输出。
+- **选项放 VM 名之后**：`prlctl exec "Windows 11" --current-user ...`；
+  放前面会报 "VM could not be found"。
+- **默认以 SYSTEM 执行**（Windows）/ root（Linux）。Windows 要用
+  `--current-user` 跑到已登录用户（dragon-zhang），否则访问不到
+  Z: 映射盘和用户 PATH 里的 cargo。
+- **Windows guest 没有 shell 内建命令**：`echo`/`dir`/`whoami` 直接 exec 会
+  失败（它们是 cmd builtin 不是 exe）。要走 `"C:\Windows\System32\cmd.exe" "/c" "..."`；
+  exe 要写全路径或依赖 PATH。
+- **Linux guest 是 `bash -c` 包装**：复合命令传单个参数
+  `"bash -c '...'"` 或直接 `'su - parallels -c "..."'`；多个裸参数会被空格
+  拼接导致引号边界丢失（`bash -c 'a; b'` 只会执行 `a`）。
+- exec 同步等待命令结束；长任务放后台 shell（exec timeout=0）再轮询日志文件。
+
+## Fedora 36 ARM64（Linux/io_uring 验证）
+
+- 内核 5.18 aarch64，io_uring 可用。
+- 工具链在 **`parallels` 用户**下（exec 默认 root，root 无 cargo）：
+  rustup `stable` 1.100.1（**默认**）+ `nightly` 1.102.0 + 旧 `1.81.0`。
+  2026-12-08 已升级：`rustup toolchain install stable` +
+  `rustup toolchain install nightly` + `rustup default stable`。
+- **不要升级系统、不要 dnf 装新东西**——这台 VM 是之前调通的环境。
+  gcc 12 / clang / make / pkg-config 齐全，guest 能上外网。
+- 仓库经 prl_fs 挂载：`/media/psf/Home/Desktop/projects/open-coroutine`
+  （= Mac 家目录），macOS 侧改动即时可见，**无需像 WSL 那样 cp 同步**。
+  注意 prl_fs 对宿主机**新建文件**的目录项缓存较慢——脚本等新文件直接放
+  repo 子目录里访问正常，别放 Mac 家目录根下。
+- `CARGO_TARGET_DIR=/home/parallels/oc-target` 把产物留在本地磁盘
+  （prl_fs 上编译很慢）；env 必须写在 `su - parallels -c` 的命令串里面，
+  login shell 会重置外层环境。
+- 挂死诊断：`prlctl exec "Fedora 36 ARM64" "su - parallels -c 'ps aux | grep open_coroutine'"`，
+  gdb 走 `sudo`/`su -`。
+
+## Windows 11（IOCP 验证）
+
+- **guest 是 Windows 11 ARM64**（`PROCESSOR_ARCHITECTURE=ARM64`），但
+  rustup/工具链全是 `x86_64-pc-windows-msvc`，靠 Windows Prism 模拟运行
+  ——构建比原生慢，矩阵耗时按小时级预期。若以后装
+  `aarch64-pc-windows-msvc` 工具链可提速，但 CI 目标是 x86_64，
+  兼容性覆盖更全的还是 x86_64。
+- 用户 `dragon-zhang`（DRAGON-ZHANF7AD），exec 须加 `--current-user`。
+- 工具链（2026-12-08 已升级）：`stable-x86_64-pc-windows-msvc` 1.100.1、
+  `nightly-x86_64-pc-windows-msvc` 1.102.0、旧 `1.80.0`。
+  - **rustup 新版把 x86_64 工具链视为 non-host**（机器是 ARM64）：
+    `toolchain install` 要加 `--force-non-host`；`rustup default` 直接拒绝。
+    本仓库目录下已用 `rustup override set stable-x86_64-pc-windows-msvc`
+    固定 stable（override 按目录生效，含子目录和 build.rs 的嵌套 cargo）。
+    切回 nightly：`rustup override unset`（在 repo 目录里执行）。
+- 仓库映射：`Z:` = `\\Mac\Home` → `Z:\Desktop\projects\open-coroutine`，
+  同样即时可见。产物目录 `CARGO_TARGET_DIR=C:\Users\dragon-zhang\oc-target`
+  放本地磁盘（.cmd 脚本已内置）。
+- **中断正在跑的 .cmd**：直接把 .cmd 文件截断即可——cmd.exe 按行读批处理，
+  读到 EOF 就退出（已验证）。再 `taskkill /F /IM cargo.exe /IM rustc.exe`
+  清残留。
+
+## 已观察到的现象（未确诊，勿当结论）
+
+- **macOS aarch64 `coroutine_cancel` 在 master（d536e6b）release 下确定性
+  失败**（3/3 复现，stable+nightly 都挂）：`coroutine.resume()` 返回
+  `Error("invalid memory reference")` 而非 `Cancelled`。debug 通过、
+  release 挂；preemptive,ci 不受影响（该测试 cfg 排除 preemptive/linux/
+  x86_64，只在 aarch64-macos 跑）。疑似 master 真实 bug，待立项。
+- **Windows `preemptive` 测试在 master 上 debug+release 都挂**
+  （`Running->Error("invalid memory reference")` + `stop timeout`，
+  preemptive.rs:57 panic）——正是 BUGS.md B1 的复现，非新问题。
+  core 包的 preemptive,ci 反而全过，挂的只是 open-coroutine 包的
+  `tests/preemptive.rs`。
+- **Fedora `sleep_not_co` 偶发失败**：`now()` 是 `SystemTime`（墙钟），
+  Parallels 时间同步把时钟往回拨时 `end - start` 下溢——debug 下
+  `attempt to subtract with overflow` panic，release 下回绕后侥幸通过。
+  重跑即过，属测试对环境敏感，非代码回归。
+- Fedora VM（iocp20261205 分支时代）`socket_co` 在 `ci` 与
+  `io_uring,ci` 下都 60s 超时——**那是另一分支的代码，不能算 master 结论**。
+- root 用户下残留被中断的 rustup 安装（`/root/.cargo`、`/root/.rustup`
+  可能不完整）——无害，parallels 用户工具链不受影响。

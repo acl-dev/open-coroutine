@@ -55,6 +55,9 @@ cancel path itself uses `DashMap`/`DashSet` and is thread-safe.
 > Linux-side runtime tests via WSL. Invoke it before self-testing changes
 > that touch `core/`, `hook/`, or `open-coroutine/`. It is specific to the
 > Windows dev machine; on other machines use the CI workflow directly.
+> On the macOS dev machine, `agents/skills/oc-selftest-macos/SKILL.md`
+> documents driving the Parallels Fedora/Windows VMs via `prlctl` for
+> Linux/Windows runtime verification.
 
 ## Working rules (ported from ModularComponents6 conventions)
 
