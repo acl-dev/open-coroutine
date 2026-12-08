@@ -2,6 +2,8 @@ use crate::common::CondvarBlocker;
 use polling::{Event, PollMode};
 use std::ffi::c_int;
 use std::ops::{Deref, DerefMut};
+use std::os::windows::io::{BorrowedSocket, RawSocket};
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -63,6 +65,7 @@ pub(crate) struct Poller {
     waiting: AtomicBool,
     blocker: CondvarBlocker,
     inner: polling::Poller,
+    events_buffer: Mutex<polling::Events>,
 }
 
 impl Poller {
@@ -71,7 +74,22 @@ impl Poller {
             waiting: AtomicBool::new(false),
             blocker: CondvarBlocker::default(),
             inner: polling::Poller::new()?,
+            events_buffer: Mutex::new(polling::Events::new()),
         })
+    }
+
+    fn poll_mode(&self) -> PollMode {
+        if self.supports_edge() {
+            PollMode::Edge
+        } else {
+            PollMode::Level
+        }
+    }
+
+    fn borrow_socket(fd: c_int) -> BorrowedSocket<'static> {
+        let raw = RawSocket::from(u32::try_from(fd).expect("overflow"));
+        // the fd is a socket still registered with the poller, so it outlives the call
+        unsafe { BorrowedSocket::borrow_raw(raw) }
     }
 }
 
@@ -99,55 +117,23 @@ impl super::Selector<Event, Event, Events> for Poller {
     }
 
     fn do_select(&self, events: &mut Events, timeout: Option<Duration>) -> std::io::Result<()> {
-        self.wait(events, timeout).map(|_| ())
+        let mut buffer = self.events_buffer.lock().expect("events buffer poisoned");
+        buffer.clear();
+        _ = self.wait(&mut buffer, timeout)?;
+        events.extend(buffer.iter());
+        Ok(())
     }
 
     fn do_register(&self, fd: c_int, _: u64, interests: Event) -> std::io::Result<()> {
-        cfg_if::cfg_if! {
-            if #[cfg(windows)] {
-                let source = std::os::windows::io::RawSocket::from(u32::try_from(fd).expect("overflow"));
-            } else {
-                let source = fd;
-            }
-        }
-        self.add_with_mode(
-            source,
-            interests,
-            if self.supports_edge() {
-                PollMode::Edge
-            } else {
-                PollMode::Level
-            },
-        )
+        let source = RawSocket::from(u32::try_from(fd).expect("overflow"));
+        unsafe { self.add_with_mode(source, interests, self.poll_mode()) }
     }
 
     fn do_reregister(&self, fd: c_int, _: u64, interests: Event) -> std::io::Result<()> {
-        cfg_if::cfg_if! {
-            if #[cfg(windows)] {
-                let source = std::os::windows::io::RawSocket::from(u32::try_from(fd).expect("overflow"));
-            } else {
-                let source = fd;
-            }
-        }
-        self.modify_with_mode(
-            source,
-            interests,
-            if self.supports_edge() {
-                PollMode::Edge
-            } else {
-                PollMode::Level
-            },
-        )
+        self.modify_with_mode(Self::borrow_socket(fd), interests, self.poll_mode())
     }
 
     fn do_deregister(&self, fd: c_int, _: u64) -> std::io::Result<()> {
-        cfg_if::cfg_if! {
-            if #[cfg(windows)] {
-                let source = std::os::windows::io::RawSocket::from(u32::try_from(fd).expect("overflow"));
-            } else {
-                let source = fd;
-            }
-        }
-        self.delete(source)
+        self.delete(Self::borrow_socket(fd))
     }
 }
