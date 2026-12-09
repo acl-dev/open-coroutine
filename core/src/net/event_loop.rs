@@ -3,7 +3,7 @@ use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
 use crate::net::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
-use crate::{error, impl_current_for, impl_display_by_debug, info};
+use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
 use dashmap::DashSet;
 use once_cell::sync::Lazy;
 use rand::RngExt;
@@ -91,11 +91,12 @@ impl DerefMut for EventLoop<'_> {
 
 impl Default for EventLoop<'_> {
     fn default() -> Self {
-        let max_cpu_index = num_cpus::get();
-        let random_cpu_index = rand::rng().random_range(0..max_cpu_index);
+        // 随机是因为一般这个方法仅用于测试
+        let cores = crate::common::constants::core_ids();
+        let core = cores[rand::rng().random_range(0..cores.len())];
         Self::new(
-            format!("open-coroutine-event-loop-{random_cpu_index}"),
-            random_cpu_index,
+            format!("open-coroutine-event-loop-{}", core.id),
+            core.id,
             crate::common::constants::DEFAULT_STACK_SIZE,
             0,
             65536,
@@ -385,12 +386,21 @@ impl<'e> EventLoop<'e> {
                         _ = started.fetch_add(1, Ordering::Release);
                         cvar.notify_one();
                     }
-                    // thread per core
-                    info!(
-                        "{} has started, bind to CPU:{}",
-                        consumer.name(),
-                        core_affinity::set_for_current(core_affinity::CoreId { id: consumer.cpu })
-                    );
+                    // thread per core; a failed bind leaves the thread
+                    // floating, so surface it instead of only logging `false`.
+                    if core_affinity::set_for_current(core_affinity::CoreId { id: consumer.cpu }) {
+                        info!(
+                            "{} has started, bind to CPU:{}",
+                            consumer.name(),
+                            consumer.cpu
+                        );
+                    } else {
+                        warn!(
+                            "{} has started, but failed to bind to CPU:{}",
+                            consumer.name(),
+                            consumer.cpu
+                        );
+                    }
                     Self::init_current(consumer);
                     while PoolState::Running == consumer.state()
                         || !consumer.is_local_empty()
