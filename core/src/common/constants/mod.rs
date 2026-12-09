@@ -26,8 +26,37 @@ pub const SLICE: Duration = Duration::from_millis(10);
 /// Get the cpu count
 #[must_use]
 pub fn cpu_count() -> usize {
-    static CPU_COUNT: Lazy<usize> = Lazy::new(num_cpus::get);
+    static CPU_COUNT: Lazy<usize> = Lazy::new(|| {
+        // Prefer the affinity-aware enumeration: `num_cpus::get` counts
+        // online CPUs and ignores cgroup quotas / process affinity masks.
+        #[cfg(feature = "net")]
+        {
+            if let Some(ids) = core_affinity::get_core_ids().filter(|ids| !ids.is_empty()) {
+                return ids.len();
+            }
+        }
+        num_cpus::get()
+    });
     *CPU_COUNT
+}
+
+/// Core IDs this process may run on.
+///
+/// `core_affinity::get_core_ids` reflects the sched / process affinity mask,
+/// so the list can be non-contiguous (e.g. cpuset `8-15` in a container) —
+/// callers must index into this list, never assume ids `0..n`. Falls back to
+/// synthetic `0..cpu_count()` ids where enumeration is unsupported;
+/// `set_for_current` then fails and the caller only logs a warning.
+#[cfg(feature = "net")]
+#[must_use]
+pub fn core_ids() -> Vec<core_affinity::CoreId> {
+    core_affinity::get_core_ids()
+        .filter(|ids| !ids.is_empty())
+        .unwrap_or_else(|| {
+            (0..cpu_count())
+                .map(|id| core_affinity::CoreId { id })
+                .collect()
+        })
 }
 
 /// Enums used to describe pool state
