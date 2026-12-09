@@ -10,6 +10,10 @@ pub mod ci;
 /// Constants.
 pub mod constants;
 
+/// Per-thread re-entrancy guard.
+#[doc(hidden)]
+pub mod reentrancy;
+
 /// Check <https://www.rustwiki.org.cn/en/reference/introduction.html> for help information.
 pub(crate) mod macros;
 

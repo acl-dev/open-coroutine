@@ -14,11 +14,15 @@ trait ConnectSyscall {
     ) -> c_int;
 }
 
-impl_syscall!(ConnectSyscallFacade, NioConnectSyscall, RawConnectSyscall,
+impl_syscall!(ConnectSyscallFacade, IocpConnectSyscall, NioConnectSyscall, RawConnectSyscall,
     connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
 );
 
 impl_facade!(ConnectSyscallFacade, ConnectSyscall,
+    connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
+);
+
+impl_iocp_write!(IocpConnectSyscall, ConnectSyscall,
     connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
 );
 

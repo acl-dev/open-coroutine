@@ -60,6 +60,30 @@ impl_real_syscall!(
     ) -> HANDLE
 );
 impl_real_syscall!(
+    windows_sys::Win32::Foundation,
+    CloseHandle(hobject: HANDLE) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Storage::FileSystem,
+    ReadFile(
+        hfile: HANDLE,
+        lpbuffer: *mut u8,
+        nnumberofbytestoread: u32,
+        lpnumberofbytesread: *mut u32,
+        lpoverlapped: *mut OVERLAPPED,
+    ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Storage::FileSystem,
+    WriteFile(
+        hfile: HANDLE,
+        lpbuffer: *const u8,
+        nnumberofbytestowrite: u32,
+        lpnumberofbyteswritten: *mut u32,
+        lpoverlapped: *mut OVERLAPPED,
+    ) -> BOOL
+);
+impl_real_syscall!(
     windows_sys::Win32::Storage::FileSystem,
     SetFilePointerEx(
         hfile: HANDLE,
@@ -81,6 +105,10 @@ impl_real_syscall!(
         lpfncondition: LPCONDITIONPROC,
         dwcallbackdata: usize,
     ) -> SOCKET
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    closesocket(s: SOCKET) -> i32
 );
 impl_real_syscall!(
     windows_sys::Win32::Networking::WinSock,

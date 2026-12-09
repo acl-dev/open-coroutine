@@ -72,6 +72,15 @@ macro_rules! impl_facade {
                 $($arg: $arg_type),*
             ) -> $result {
                 let syscall = $crate::common::constants::SyscallName::$syscall;
+                // A dispatch re-entered from inside a re-entrancy guard
+                // (e.g. the log appender closing its fd while another
+                // syscall is still `Executing` on this coroutine) must not
+                // touch coroutine state: the exit `running()` would
+                // resurrect the coroutine and corrupt the in-flight
+                // syscall's state machine.
+                if $crate::common::reentrancy::is_guarded() {
+                    return self.inner.$syscall($($arg, )*);
+                }
                 $crate::info!("enter syscall {}", syscall);
                 if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
                     let new_state = $crate::common::constants::SyscallState::Executing;
@@ -897,6 +906,7 @@ macro_rules! impl_raw {
 syscall_mod!(
     Sleep;
     WSAAccept;
+    closesocket;
     WSARecv;
     WSASend;
     WSASocketW;
@@ -912,6 +922,8 @@ syscall_mod!(
     connect;
     select;
     CreateFileW;
+    ReadFile;
+    WriteFile;
     SetFilePointerEx;
     WaitOnAddress
 );

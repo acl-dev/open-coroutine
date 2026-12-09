@@ -21,6 +21,7 @@ cfg_if::cfg_if! {
 cfg_if::cfg_if! {
     if #[cfg(all(windows, feature = "iocp"))] {
         use std::ffi::c_uint;
+        use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::core::{PCSTR, PSTR};
         use windows_sys::Win32::Networking::WinSock::{
             LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR,
@@ -295,6 +296,10 @@ impl_io_uring!(close(fd: c_int) -> c_int);
 impl_io_uring!(recv(fd: c_int, buf: *mut c_void, len: size_t, flags: c_int) -> ssize_t);
 impl_io_uring!(read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t);
 impl_io_uring!(pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_io_uring!(
+    pread64(fd: c_int, buf: *mut c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_io_uring!(readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
 impl_io_uring!(preadv(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_io_uring!(recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t);
@@ -311,6 +316,10 @@ impl_io_uring!(
 );
 impl_io_uring!(write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t);
 impl_io_uring!(pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_io_uring!(
+    pwrite64(fd: c_int, buf: *const c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_io_uring!(writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
 impl_io_uring!(pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_io_uring!(sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t);
@@ -350,6 +359,7 @@ macro_rules! impl_iocp {
 }
 
 impl_iocp!(accept(fd: SOCKET, addr: *mut SOCKADDR, len: *mut c_int) -> c_int);
+impl_iocp!(connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int);
 impl_iocp!(
     WSAAccept(
         fd: SOCKET,
@@ -371,6 +381,8 @@ impl_iocp!(
         lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
     ) -> c_int
 );
+impl_iocp!(ReadFile(hfile: HANDLE, buf: *mut u8, len: u32) -> BOOL);
+impl_iocp!(WriteFile(hfile: HANDLE, buf: *const u8, len: u32) -> BOOL);
 impl_iocp!(send(fd: SOCKET, buf: PCSTR, len: c_int, flags: SEND_RECV_FLAGS) -> c_int);
 impl_iocp!(
     WSASend(
@@ -383,3 +395,16 @@ impl_iocp!(
         lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
     ) -> c_int
 );
+
+/// Drops IOCP tracking state for a file handle that was just closed.
+///
+/// Called from the hook DLL's `CloseHandle` detour, which deliberately
+/// bypasses the syscall dispatch chain: `CloseHandle` runs during thread
+/// and TLS teardown where coroutine TLS is already destroyed, and dispatch
+/// would panic across the FFI boundary. Only touches `Lazy` statics, which
+/// are safe to access at any point in the process lifetime.
+#[cfg(all(windows, feature = "iocp"))]
+#[doc(hidden)]
+pub fn forget_overlapped_handle(hobject: usize) {
+    _ = operator::OVERLAPPED_HANDLES.remove(&hobject);
+}
