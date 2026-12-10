@@ -40,19 +40,33 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
             return RawWriteSyscall::default().write(fd, buf, len);
         }
         let syscall = crate::common::constants::SyscallName::write;
-        crate::info!("enter syscall {}", syscall);
-        if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
-            let new_state = crate::common::constants::SyscallState::Executing;
-            if co.syscall((), syscall, new_state).is_err() {
-                crate::error!("{} change to syscall {} {} failed !",
-                    co.name(), syscall, new_state
-                );
-            }
+        // A guarded write comes from framework internals (the logging backend),
+        // which must not be intercepted at all: submitting it to io_uring would
+        // suspend the coroutine in the middle of another dispatch. Bypass every
+        // layer here, not just the facade's state machine.
+        if crate::common::reentrancy::is_guarded() {
+            return RawWriteSyscall::default().write(fd, buf, len);
         }
+        // Otherwise keep the same ownership rules as `impl_facade!`: a nested
+        // write must not overwrite or clear the outer syscall's state.
+        let Some(co) = crate::scheduler::SchedulableCoroutine::current() else {
+            return self.inner.write(fd, buf, len);
+        };
+        crate::info!("enter syscall {}", syscall);
+        let owned = if crate::common::constants::CoroutineState::Running == co.state() {
+            let new_state = crate::common::constants::SyscallState::Executing;
+            co.syscall((), syscall, new_state)
+                .inspect_err(|_| {
+                    crate::error!("{} change to syscall {} {} failed !",
+                        co.name(), syscall, new_state
+                    );
+                })
+                .is_ok()
+        } else {
+            false
+        };
         let r = self.inner.write(fd, buf, len);
-        if let Some(co) = crate::scheduler::SchedulableCoroutine::current()
-            && co.running().is_err()
-        {
+        if owned && co.running().is_err() {
             crate::error!("{} change to running state failed !", co.name());
         }
         crate::info!("exit syscall {} {:?} {}", syscall, r, std::io::Error::last_os_error());

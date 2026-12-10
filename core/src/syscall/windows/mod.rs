@@ -81,23 +81,40 @@ macro_rules! impl_facade {
                 if $crate::common::reentrancy::is_guarded() {
                     return self.inner.$syscall($($arg, )*);
                 }
+                // Syscall bookkeeping and logging describe coroutine state
+                // transitions. A call from a thread without a coroutine (std,
+                // tracing and other runtime internals, including their
+                // thread-local destructors at thread exit) has no coroutine
+                // state to update. Skipping it also avoids emitting a log
+                // record after the logging backend's own thread-local has been
+                // destroyed, which panics during thread teardown.
+                let Some(co) = $crate::scheduler::SchedulableCoroutine::current() else {
+                    return self.inner.$syscall($($arg, )*);
+                };
                 $crate::info!("enter syscall {}", syscall);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                // Only the outermost syscall owns the coroutine's syscall
+                // state. A nested syscall (e.g. selector internals) must not
+                // overwrite the outer syscall's state, and its exit must not
+                // force the coroutine back to `Running` while the outer
+                // syscall is still executing.
+                let owned = if $crate::common::constants::CoroutineState::Running == co.state() {
                     let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall, new_state).is_err() {
-                        $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall, new_state
-                        );
-                    }
-                }
+                    co.syscall((), syscall, new_state)
+                        .inspect_err(|_| {
+                            $crate::error!("{} change to syscall {} {} failed !",
+                                co.name(), syscall, new_state
+                            );
+                        })
+                        .is_ok()
+                } else {
+                    false
+                };
                 let r = self.inner.$syscall($($arg, )*);
                 // Save errno immediately—logging and coroutine bookkeeping
                 // call Win32 APIs (e.g. CreateFileW) that clobber GetLastError().
                 let saved_errno = std::io::Error::last_os_error();
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    if co.running().is_err() {
-                        $crate::error!("{} change to running state failed !", co.name());
-                    }
+                if owned && co.running().is_err() {
+                    $crate::error!("{} change to running state failed !", co.name());
                 }
                 $crate::info!("exit syscall {} {:?} {}", syscall, r, saved_errno);
                 // Restore errno so callers see the correct error.

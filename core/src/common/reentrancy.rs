@@ -27,12 +27,13 @@ impl Drop for ReentrantGuard {
     }
 }
 
-/// Runs `f` inside the current thread's re-entrancy guard.
+/// Runs `f` inside the current thread's re-entrancy guard and returns its
+/// result.
 #[doc(hidden)]
-pub fn with_guard<F: FnOnce()>(f: F) {
+pub fn with_guard<F: FnOnce() -> R, R>(f: F) -> R {
     _ = DEPTH.try_with(|depth| depth.set(depth.get().saturating_add(1)));
     let _guard = ReentrantGuard;
-    f();
+    f()
 }
 
 /// Returns `true` while the current thread is inside a re-entrancy guard.

@@ -28,14 +28,21 @@ pub(crate) fn support_io_uring() -> bool {
     *SUPPORT
 }
 
+// `IoUring::new` creates a ring whose fd is closed on drop via `libc::close`.
+// The probe is initialized lazily from inside a syscall dispatch, so that
+// framework-internal close would re-enter the interposed `close` while the
+// coroutine is still `Executing` and corrupt the outer syscall's state. The
+// guard makes the hook call the real symbol for this internal close.
 static PROBE: Lazy<Probe> = Lazy::new(|| {
-    let mut probe = Probe::new();
-    if let Ok(io_uring) = IoUring::new(2)
-        && let Ok(()) = io_uring.submitter().register_probe(&mut probe)
-    {
-        return probe;
-    }
-    panic!("probe init failed !")
+    crate::common::reentrancy::with_guard(|| {
+        let mut probe = Probe::new();
+        if let Ok(io_uring) = IoUring::new(2)
+            && let Ok(()) = io_uring.submitter().register_probe(&mut probe)
+        {
+            return probe;
+        }
+        panic!("probe init failed !")
+    })
 });
 
 // check https://www.rustwiki.org.cn/en/reference/introduction.html for help information

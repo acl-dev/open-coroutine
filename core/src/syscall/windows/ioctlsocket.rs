@@ -32,16 +32,28 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         argp: *mut c_uint,
     ) -> c_int {
         let syscall = SyscallName::ioctlsocket;
-        info!("enter syscall {}", syscall);
-        if let Some(co) = SchedulableCoroutine::current() {
-            _ = co.syscall((), syscall, SyscallState::Executing);
+        // Keep the same ownership rules as `impl_facade!`: a nested
+        // ioctlsocket must not overwrite or clear the outer syscall's state.
+        if crate::common::reentrancy::is_guarded() {
+            return self.inner.ioctlsocket(fd, cmd, argp);
         }
+        let Some(co) = SchedulableCoroutine::current() else {
+            return self.inner.ioctlsocket(fd, cmd, argp);
+        };
+        info!("enter syscall {}", syscall);
+        let owned = if CoroutineState::Running == co.state() {
+            co.syscall((), syscall, SyscallState::Executing)
+                .inspect_err(|_| {
+                    error!("{} change to syscall {} {:?} failed !",
+                        co.name(), syscall, SyscallState::Executing
+                    );
+                })
+                .is_ok()
+        } else {
+            false
+        };
         let r = self.inner.ioctlsocket(fd, cmd, argp);
-        if let Some(co) = SchedulableCoroutine::current()
-            && let CoroutineState::Syscall((), SyscallName::ioctlsocket, SyscallState::Executing) =
-                co.state()
-            && co.running().is_err()
-        {
+        if owned && co.running().is_err() {
             error!("{} change to running state failed !", co.name());
         }
         info!("exit syscall {}", syscall);
