@@ -93,20 +93,39 @@ macro_rules! impl_facade {
                 $($arg: $arg_type),*
             ) -> $result {
                 let syscall = $crate::common::constants::SyscallName::$syscall;
+                // Syscall bookkeeping and logging describe coroutine state
+                // transitions. A call from a thread without a coroutine (std,
+                // tracing and other runtime internals, including their
+                // thread-local destructors at thread exit) has no coroutine
+                // state to update. Skipping it also avoids emitting a log
+                // record after the logging backend's own thread-local has been
+                // destroyed, which panics during thread teardown.
+                let Some(co) = $crate::scheduler::SchedulableCoroutine::current() else {
+                    return self.inner.$syscall($($arg, )*);
+                };
                 $crate::info!("enter syscall {}", syscall);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                // Only the outermost syscall owns the coroutine's syscall
+                // state. A nested syscall (e.g. the event loop selector locking
+                // an internal mutex while a coroutine waits in `nanosleep`)
+                // must not overwrite the outer syscall's state, and its exit
+                // must not force the coroutine back to `Running` while the
+                // outer syscall is still executing.
+                let owned = if $crate::common::constants::CoroutineState::Running == co.state() {
                     let new_state = $crate::common::constants::SyscallState::Executing;
                     if co.syscall((), syscall, new_state).is_err() {
                         $crate::error!("{} change to syscall {} {} failed !",
                             co.name(), syscall, new_state
                         );
+                        false
+                    } else {
+                        true
                     }
-                }
+                } else {
+                    false
+                };
                 let r = self.inner.$syscall($($arg, )*);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    if co.running().is_err() {
-                        $crate::error!("{} change to running state failed !", co.name());
-                    }
+                if owned && co.running().is_err() {
+                    $crate::error!("{} change to running state failed !", co.name());
                 }
                 $crate::info!("exit syscall {} {:?} {}", syscall, r, std::io::Error::last_os_error());
                 r

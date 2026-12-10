@@ -30,9 +30,14 @@ macro_rules! impl_hook {
                 std::mem::transmute(ptr)
             });
             let fn_ptr = once_cell::sync::Lazy::force(&$field_name);
-            if $crate::hook()
-                || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
-                || cfg!(feature = "ci")
+            // Framework code under a re-entrancy guard must reach the real
+            // syscall: a log record locks stdout (a pthread mutex), and
+            // re-entering the coroutine dispatch there would emit another log
+            // record and recurse until the stack overflows.
+            if !open_coroutine_core::common::reentrancy::is_guarded()
+                && ($crate::hook()
+                    || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
+                    || cfg!(feature = "ci"))
             {
                 return open_coroutine_core::syscall::$syscall($($arg, )*);
             }
@@ -228,6 +233,11 @@ impl_hook!(
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
 
-// NOTE: unhook pthread_mutex_lock/pthread_mutex_unlock due to stack overflow or bug
-// impl_hook!(PTHREAD_MUTEX_LOCK, pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
-// impl_hook!(PTHREAD_MUTEX_UNLOCK, pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
+impl_hook!(
+    PTHREAD_MUTEX_LOCK,
+    pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_MUTEX_UNLOCK,
+    pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
+);
