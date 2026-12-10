@@ -101,11 +101,14 @@ impl EventLoops {
     ) -> std::io::Result<Self> {
         let shared_stop = Arc::new((Mutex::new(AtomicUsize::new(0)), Condvar::new()));
         let mut loops = VecDeque::new();
+        // `cpu` is the affinity target, not a loop index: enumerated core IDs
+        // can be non-contiguous (container cpusets), so index into the list.
+        let cores = crate::common::constants::core_ids();
         for i in 0..event_loop_size {
             loops.push_back(
                 EventLoop::new(
                     format!("open-coroutine-event-loop-{i}"),
-                    i,
+                    cores[i % cores.len()].id,
                     stack_size,
                     min_size,
                     max_size,
@@ -200,7 +203,9 @@ impl EventLoops {
         if let Some(event_loop) = EventLoop::current() {
             event_loop.del_event(fd)?;
         } else {
-            let instance = INSTANCE.get().expect("EventLoops not init !");
+            let instance = INSTANCE
+                .get()
+                .ok_or_else(|| Error::other("EventLoops not init !"))?;
             for event_loop in &instance.loops {
                 event_loop.del_event(fd)?;
             }
@@ -214,7 +219,9 @@ impl EventLoops {
         if let Some(event_loop) = EventLoop::current() {
             event_loop.del_read_event(fd)?;
         } else {
-            let instance = INSTANCE.get().expect("EventLoops not init !");
+            let instance = INSTANCE
+                .get()
+                .ok_or_else(|| Error::other("EventLoops not init !"))?;
             for event_loop in &instance.loops {
                 event_loop.del_read_event(fd)?;
             }
@@ -228,7 +235,9 @@ impl EventLoops {
         if let Some(event_loop) = EventLoop::current() {
             event_loop.del_write_event(fd)?;
         } else {
-            let instance = INSTANCE.get().expect("EventLoops not init !");
+            let instance = INSTANCE
+                .get()
+                .ok_or_else(|| Error::other("EventLoops not init !"))?;
             for event_loop in &instance.loops {
                 event_loop.del_write_event(fd)?;
             }
@@ -286,6 +295,10 @@ impl_io_uring!(close(fd: c_int) -> c_int);
 impl_io_uring!(recv(fd: c_int, buf: *mut c_void, len: size_t, flags: c_int) -> ssize_t);
 impl_io_uring!(read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t);
 impl_io_uring!(pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_io_uring!(
+    pread64(fd: c_int, buf: *mut c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_io_uring!(readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
 impl_io_uring!(preadv(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_io_uring!(recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t);
@@ -302,6 +315,10 @@ impl_io_uring!(
 );
 impl_io_uring!(write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t);
 impl_io_uring!(pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_io_uring!(
+    pwrite64(fd: c_int, buf: *const c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_io_uring!(writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
 impl_io_uring!(pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_io_uring!(sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t);

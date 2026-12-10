@@ -84,6 +84,10 @@ impl_real_syscall!(
 );
 impl_real_syscall!(
     windows_sys::Win32::Networking::WinSock,
+    closesocket(s: SOCKET) -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
     connect(fd: SOCKET, address: *const SOCKADDR, len: i32) -> i32
 );
 impl_real_syscall!(

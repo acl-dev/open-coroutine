@@ -122,6 +122,7 @@ unsafe fn attach() -> std::io::Result<()> {
         CONNECT,
         connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
     );
+    impl_hook!("ws2_32.dll", CLOSESOCKET, closesocket(s: SOCKET) -> c_int);
     impl_hook!(
         "ws2_32.dll",
         IOCTLSOCKET,

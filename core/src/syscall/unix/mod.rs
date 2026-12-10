@@ -871,6 +871,11 @@ syscall_mod!(
     accept4;
     renameat2;
 );
+#[cfg(any(target_os = "linux", target_os = "android"))]
+syscall_mod!(
+    pread64;
+    pwrite64;
+);
 syscall_mod!(
     accept;
     close;
