@@ -897,6 +897,7 @@ macro_rules! impl_raw {
 syscall_mod!(
     Sleep;
     WSAAccept;
+    closesocket;
     WSARecv;
     WSASend;
     WSASocketW;

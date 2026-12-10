@@ -484,6 +484,11 @@ impl Operator<'_> {
                 buf.cast::<u8>(),
                 count.try_into().expect("count overflow")
             )
+            // offset -1 = use and advance the file position, matching read(2);
+            // the crate default of 0 would read at absolute offset 0 (pread
+            // semantics) and corrupt sequential file IO. Sockets/pipes ignore
+            // the offset entirely.
+            .offset(u64::MAX)
             .build()
             .user_data(user_data)
         )
@@ -512,6 +517,29 @@ impl Operator<'_> {
         )
     }
 
+    pub(crate) fn pread64(
+        &self,
+        user_data: u64,
+        fd: c_int,
+        buf: *mut c_void,
+        count: size_t,
+        offset: libc::off64_t,
+    ) -> std::io::Result<()> {
+        support!(
+            self,
+            SUPPORT_READ,
+            Read,
+            Read::new(
+                Fd(fd),
+                buf.cast::<u8>(),
+                count.try_into().expect("count overflow")
+            )
+            .offset(u64::try_from(offset).expect("offset overflow"))
+            .build()
+            .user_data(user_data)
+        )
+    }
+
     pub(crate) fn readv(
         &self,
         user_data: u64,
@@ -524,6 +552,8 @@ impl Operator<'_> {
             SUPPORT_READV,
             Readv,
             Readv::new(Fd(fd), iov, iovcnt.try_into().expect("iovcnt overflow"))
+                // see `read`: -1 keeps current-position semantics on files
+                .offset(u64::MAX)
                 .build()
                 .user_data(user_data)
         )
@@ -632,6 +662,8 @@ impl Operator<'_> {
                 buf.cast::<u8>(),
                 count.try_into().expect("count overflow")
             )
+            // see `read`: -1 keeps current-position semantics on files
+            .offset(u64::MAX)
             .build()
             .user_data(user_data)
         )
@@ -660,6 +692,29 @@ impl Operator<'_> {
         )
     }
 
+    pub(crate) fn pwrite64(
+        &self,
+        user_data: u64,
+        fd: c_int,
+        buf: *const c_void,
+        count: size_t,
+        offset: libc::off64_t,
+    ) -> std::io::Result<()> {
+        support!(
+            self,
+            SUPPORT_WRITE,
+            Write,
+            Write::new(
+                Fd(fd),
+                buf.cast::<u8>(),
+                count.try_into().expect("count overflow")
+            )
+            .offset(u64::try_from(offset).expect("offset overflow"))
+            .build()
+            .user_data(user_data)
+        )
+    }
+
     pub(crate) fn writev(
         &self,
         user_data: u64,
@@ -672,6 +727,8 @@ impl Operator<'_> {
             SUPPORT_WRITEV,
             Writev,
             Writev::new(Fd(fd), iov, iovcnt.try_into().expect("iovcnt overflow"))
+                // see `read`: -1 keeps current-position semantics on files
+                .offset(u64::MAX)
                 .build()
                 .user_data(user_data)
         )
