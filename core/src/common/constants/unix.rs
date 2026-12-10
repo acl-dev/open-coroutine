@@ -85,6 +85,10 @@ impl_real_syscall!(
 );
 impl_real_syscall!(read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t);
 impl_real_syscall!(pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(
+    pread64(fd: c_int, buf: *mut c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_real_syscall!(readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
 impl_real_syscall!(preadv(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_real_syscall!(recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t);
@@ -101,6 +105,10 @@ impl_real_syscall!(
 );
 impl_real_syscall!(write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t);
 impl_real_syscall!(pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(
+    pwrite64(fd: c_int, buf: *const c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_real_syscall!(writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
 impl_real_syscall!(pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_real_syscall!(sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t);

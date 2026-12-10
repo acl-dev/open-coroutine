@@ -113,6 +113,8 @@ pub enum SyscallName {
     recvfrom,
     read,
     pread,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pread64,
     readv,
     preadv,
     recvmsg,
@@ -123,6 +125,8 @@ pub enum SyscallName {
     WSAAccept,
     shutdown,
     close,
+    #[cfg(windows)]
+    closesocket,
     socket,
     #[cfg(windows)]
     WSASocketW,
@@ -134,6 +138,8 @@ pub enum SyscallName {
     sendto,
     write,
     pwrite,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pwrite64,
     writev,
     pwritev,
     sendmsg,
@@ -154,6 +160,12 @@ pub enum SyscallName {
     pthread_mutex_unlock,
     #[cfg(windows)]
     CreateFileW,
+    #[cfg(windows)]
+    ReadFile,
+    #[cfg(windows)]
+    WriteFile,
+    #[cfg(windows)]
+    CloseHandle,
     #[cfg(windows)]
     SetFilePointerEx,
     #[cfg(windows)]

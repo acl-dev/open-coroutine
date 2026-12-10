@@ -116,6 +116,15 @@ impl_hook!(
     PREAD,
     pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t
 );
+// Rust std calls `pread64`/`pwrite64` (not `pread`/`pwrite`) for
+// `FileExt::read_at`/`write_at` on Linux — verified via `nm -D` on the test
+// binaries. They get their own dispatch because `off64_t` stays 64-bit even
+// on 32-bit targets where `off_t` is 32-bit.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    PREAD64,
+    pread64(fd: c_int, buf: *mut c_void, count: size_t, offset: libc::off64_t) -> ssize_t
+);
 impl_hook!(
     READV,
     readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t
@@ -150,6 +159,11 @@ impl_hook!(
 impl_hook!(
     PWRITE,
     pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t
+);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    PWRITE64,
+    pwrite64(fd: c_int, buf: *const c_void, count: size_t, offset: libc::off64_t) -> ssize_t
 );
 impl_hook!(
     WRITEV,
