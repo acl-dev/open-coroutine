@@ -32,7 +32,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         argp: *mut c_uint,
     ) -> c_int {
         let syscall = SyscallName::ioctlsocket;
-        info!("enter syscall {}", syscall);
+        info!("enter syscall {syscall}");
         if let Some(co) = SchedulableCoroutine::current() {
             _ = co.syscall((), syscall, SyscallState::Executing);
         }
@@ -44,7 +44,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         {
             error!("{} change to running state failed !", co.name());
         }
-        info!("exit syscall {}", syscall);
+        info!("exit syscall {syscall}");
         r
     }
 }

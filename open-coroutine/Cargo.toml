@@ -42,7 +42,7 @@ cfg-if.workspace = true
 libc.workspace = true
 
 [features]
-default = ["open-coroutine-hook/default", "open-coroutine-core/default"]
+default = ["log", "open-coroutine-hook/default", "open-coroutine-core/default"]
 
 # Print some help log.
 # Enable for default.

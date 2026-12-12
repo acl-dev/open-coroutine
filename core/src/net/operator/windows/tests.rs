@@ -186,14 +186,7 @@ fn crate_server2(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> a
 #[test]
 fn framework() -> anyhow::Result<()> {
     #[cfg(feature = "log")]
-    let _ = tracing_subscriber::fmt()
-        .with_thread_names(true)
-        .with_line_number(true)
-        .with_timer(tracing_subscriber::fmt::time::OffsetTime::new(
-            time::UtcOffset::from_hms(8, 0, 0).expect("create UtcOffset failed !"),
-            time::format_description::well_known::Rfc2822,
-        ))
-        .try_init();
+    crate::common::log::init_default().expect("init log failed");
     let server_started = Arc::new((Mutex::new(None), Condvar::new()));
     let clone = server_started.clone();
     let handle = std::thread::spawn(move || crate_server2(clone));

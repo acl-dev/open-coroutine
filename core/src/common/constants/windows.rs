@@ -37,7 +37,10 @@ macro_rules! impl_real_syscall {
                             unsafe extern "system" fn($($arg_type),*) -> $result,
                         >(ptr)
                     },
-                    None => $($mod_name)::*::$name,
+                    None => {
+                        $($mod_name)::*::$name
+                            as unsafe extern "system" fn($($arg_type),*) -> $result
+                    }
                 }
             });
     };
@@ -67,6 +70,30 @@ impl_real_syscall!(
         lpnewfilepointer: *mut i64,
         dwmovemethod: SET_FILE_POINTER_MOVE_METHOD,
     ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Storage::FileSystem,
+    WriteFile(
+        hfile: HANDLE,
+        lpbuffer: *const u8,
+        nnumberofbytestowrite: u32,
+        lpnumberofbyteswritten: *mut u32,
+        lpoverlapped: *mut OVERLAPPED,
+    ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Storage::FileSystem,
+    ReadFile(
+        hfile: HANDLE,
+        lpbuffer: *mut u8,
+        nnumberofbytestoread: u32,
+        lpnumberofbytesread: *mut u32,
+        lpoverlapped: *mut OVERLAPPED,
+    ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Foundation,
+    CloseHandle(hobject: HANDLE) -> BOOL
 );
 impl_real_syscall!(
     windows_sys::Win32::Networking::WinSock,

@@ -75,6 +75,27 @@ pub(crate) fn hook() -> bool {
 )]
 pub mod syscall;
 
+/// Configures the framework logger before [`open_coroutine_init`].
+///
+/// Calling this after the framework started only updates the level.
+///
+/// # Safety
+///
+/// `config` must point to a valid [`LogConfigC`] whose string fields are
+/// valid for the duration of the call.
+#[cfg(feature = "log")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn open_coroutine_log_init(
+    config: *const open_coroutine_core::common::log::LogConfigC,
+) -> c_int {
+    let Some(config) = (unsafe { config.as_ref() }) else {
+        return -1;
+    };
+    let config = unsafe { config.to_config() };
+    open_coroutine_core::common::log::set_config(config);
+    0
+}
+
 /// Start the framework.
 #[unsafe(no_mangle)]
 pub extern "C" fn open_coroutine_init(config: Config) -> c_int {

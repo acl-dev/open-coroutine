@@ -112,6 +112,9 @@ impl Monitor {
     fn start(&self) -> std::io::Result<()> {
         #[cfg(unix)]
         extern "C" fn sigurg_handler(_: libc::c_int) {
+            if crate::common::preempt::is_disabled() {
+                return;
+            }
             if let Ok(mut set) = SigSet::thread_get_mask() {
                 //只抢占处于Running状态的协程。
                 //MonitorListener的设计理念是不对Syscall状态的协程发送信号。
@@ -143,13 +146,17 @@ impl Monitor {
         match self.state.get() {
             MonitorState::Created => {
                 self.state.set(MonitorState::Running);
-                // install panic hook
-                std::panic::set_hook(Box::new(|panic_hook_info| {
+                // Install the panic hook, chaining to whatever was installed
+                // before (the logger's hook, or the default). The actual
+                // record and backtrace are emitted by that previous hook so
+                // they are not written twice.
+                let previous_hook = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |panic_hook_info| {
                     let syscall = crate::common::constants::SyscallName::panicking;
                     if let Some(co) = SchedulableCoroutine::current() {
                         let new_state = crate::common::constants::SyscallState::Executing;
                         if co.syscall((), syscall, new_state).is_err() {
-                            error!(
+                            eprintln!(
                                 "{} change to syscall {} {} failed !",
                                 co.name(),
                                 syscall,
@@ -157,20 +164,12 @@ impl Monitor {
                             );
                         }
                     }
-                    eprintln!(
-                        "panic hooked in open-coroutine, thread '{}' {}",
-                        std::thread::current().name().unwrap_or("unknown"),
-                        panic_hook_info
-                    );
-                    eprintln!(
-                        "stack backtrace:\n{}",
-                        std::backtrace::Backtrace::force_capture()
-                    );
                     if let Some(co) = SchedulableCoroutine::current()
                         && co.running().is_err()
                     {
-                        error!("{} change to running state failed !", co.name());
+                        eprintln!("{} change to running state failed !", co.name());
                     }
+                    previous_hook(panic_hook_info);
                 }));
                 #[cfg(unix)]
                 {
@@ -235,10 +234,7 @@ impl Monitor {
                             // pthread_t is integer- or pointer-typed per target;
                             // round-trip through *mut () to stay non-trivial.
                             if pthread_kill(thread as *mut () as Pthread, Signal::SIGURG).is_err() {
-                                error!(
-                                    "Attempt to preempt scheduling for thread:{} failed !",
-                                    thread
-                                );
+                                error!("Attempt to preempt scheduling for thread:{thread} failed !");
                             }
                         } else if #[cfg(windows)] {
                             // Two-level preemption: the first preempt_thread call
@@ -249,10 +245,7 @@ impl Monitor {
                             if let Ok(thread_id) = u32::try_from(thread)
                                 && !Self::preempt_thread(thread_id)
                             {
-                                error!(
-                                    "Attempt to preempt scheduling for thread:{} failed !",
-                                    thread
-                                );
+                                error!("Attempt to preempt scheduling for thread:{thread} failed !");
                             }
                         }
                     }
@@ -680,6 +673,9 @@ thread_local! {
 
 #[cfg(windows)]
 extern "C" fn do_preempt() {
+    if crate::common::preempt::is_disabled() {
+        return;
+    }
     PREEMPT_PENDING.with(|flag| {
         if flag.get() {
             // Flag was already set from a previous SuspendThread attempt but the

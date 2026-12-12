@@ -294,7 +294,7 @@ impl<'s> Scheduler<'s> {
                 let co_id = coroutine.id;
                 if CANCEL_COROUTINES.contains(&co_id) {
                     _ = CANCEL_COROUTINES.remove(&co_id);
-                    warn!("Cancel coroutine:{} successfully !", co_id);
+                    warn!("Cancel coroutine:{co_id} successfully !");
                     continue;
                 }
                 cfg_if::cfg_if! {

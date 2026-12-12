@@ -47,7 +47,7 @@
 
 - [ ] **协程锁模块（高性能 + 跨线程兜底）**：新增框架自有锁 API（对标 coost `co::mutex` / acl `acl_fiber_mutex_*`）。同线程竞争走纯原子 CAS + 协程等待队列（零系统调用、零 hook 重入、零线程阻塞），这是性能主路径。**只有 owner 与 waiter 确实跨线程时**才降级为真正的线程阻塞/唤醒（`pthread_mutex` / futex / `WaitOnAddress`）作为兜底。等待表需同时记录「协程 id + event loop 线程」与「纯线程」身份，避免把同线程协程误判为跨线程而走慢路径。
 - [ ] **保留透明 `pthread_mutex_lock/unlock/trylock` interpose**：作为兼容层覆盖标准库/第三方按名调用。框架自身（日志、调度器、等待表、EventLoop 内部）必须走自有锁或 `constants::*` 真实 fn_ptr，不得再进入 interpose 递归；`common::reentrancy::with_guard/is_guarded` 作为最后防线。
-- [ ] **自有日志库（排在 B9 完成之后）**：日志接入依赖文件 IO 数据面；等 **B9 的 io_uring / IOCP 文件 IO 彻底支持后**，再考虑对接/自建日志库（自有 sink + 自有锁，必要时可重入，参考 acl `acl_mylog.c::init_log_mutex` 的 `PTHREAD_MUTEX_RECURSIVE`）。在此之前继续用 `tracing` + 防重入 guard。
+- [x] **自有日志库**：已落地 `core/src/common/log/`——专用写线程 + 自有 sink，所有文件/stderr 写入走 `constants::*` 的真实 syscall，运行时不再依赖 `tracing`。对齐 coost：fatal/panic（含栈回溯）、控制台镜像、缓冲上限与有界丢弃、按天/大小轮转、`.log.list` 账本；`log` crate 通过 `set_boxed_logger` 桥接。preemptive 临界区用 `common::preempt::PreemptGuard` 禁用抢占，唤醒走 self-pipe/auto-reset event 而非被 hook 的 `pthread_cond_timedwait`。
 - [ ] **日志分级 / debug 探针特性**：现状是打日志非常随意，很多探针日志在真实使用中并不需要。新增 `debug` feature（默认关闭），开启后分级输出：
   - **全局探针**（facade / syscall / event-loop 等系统级轨迹）；
   - **co 级探针**（单个协程的生命周期 / 状态迁移轨迹，可按协程开关）。

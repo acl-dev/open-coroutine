@@ -1,43 +1,63 @@
 //! Check <https://www.rustwiki.org.cn/en/reference/introduction.html> for help information.
 
-/// Constructs an event at the trace level.
+// Without the `log` feature the standard `log` macros are not re-exported
+// from the crate root. These no-op stand-ins keep call sites free of `cfg`;
+// their arguments are never evaluated.
+
+/// No-op stand-in for `trace!` when the `log` feature is off.
+#[cfg(not(feature = "log"))]
 #[allow(unused_macros)]
 #[macro_export]
 macro_rules! trace {
-    ($( $args:expr ),*) => {
-        #[cfg(all(debug_assertions, feature = "log"))]
-        tracing::trace!( $( $args ),* );
-    }
+    ($($args:tt)*) => {};
 }
 
-/// Constructs an event at the info level.
+/// No-op stand-in for `debug!` when the `log` feature is off.
+#[cfg(not(feature = "log"))]
+#[allow(unused_macros)]
+#[macro_export]
+macro_rules! debug {
+    ($($args:tt)*) => {};
+}
+
+/// No-op stand-in for `info!` when the `log` feature is off.
+#[cfg(not(feature = "log"))]
 #[allow(unused_macros)]
 #[macro_export]
 macro_rules! info {
-    ($( $args:expr ),*) => {
-        #[cfg(feature = "log")]
-        tracing::info!( $( $args ),* );
-    }
+    ($($args:tt)*) => {};
 }
 
-/// Constructs an event at the warn level.
+/// No-op stand-in for `warn!` when the `log` feature is off.
+#[cfg(not(feature = "log"))]
 #[allow(unused_macros)]
 #[macro_export]
 macro_rules! warn {
-    ($( $args:expr ),*) => {
-        #[cfg(feature = "log")]
-        tracing::warn!( $( $args ),* );
-    }
+    ($($args:tt)*) => {};
 }
 
-/// Constructs an event at the error level.
+/// No-op stand-in for `error!` when the `log` feature is off.
+#[cfg(not(feature = "log"))]
 #[allow(unused_macros)]
 #[macro_export]
 macro_rules! error {
-    ($( $args:expr ),*) => {
+    ($($args:tt)*) => {};
+}
+
+/// Writes a fatal record, flushes the logger, and aborts the process.
+#[allow(unused_macros)]
+#[macro_export]
+macro_rules! fatal {
+    ($($args:tt)*) => {{
         #[cfg(feature = "log")]
-        tracing::error!( $( $args ),* );
-    }
+        {
+            $crate::common::log::fatal(format_args!($($args)*), file!(), line!());
+        }
+        #[cfg(not(feature = "log"))]
+        {
+            std::process::abort();
+        }
+    }};
 }
 
 /// Catch panic.

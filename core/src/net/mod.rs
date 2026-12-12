@@ -78,14 +78,9 @@ impl EventLoops {
             )
             .expect("init default EventLoops failed !");
             #[cfg(feature = "log")]
-            let _ = tracing_subscriber::fmt()
-                .with_thread_names(true)
-                .with_line_number(true)
-                .with_timer(tracing_subscriber::fmt::time::OffsetTime::new(
-                    time::UtcOffset::from_hms(8, 0, 0).expect("create UtcOffset failed !"),
-                    time::format_description::well_known::Rfc2822,
-                ))
-                .try_init();
+            if let Err(e) = crate::common::log::init_default() {
+                eprintln!("open-coroutine: log init failed: {e}");
+            }
             info!("open-coroutine init with {config:#?}");
             loops
         });
@@ -267,6 +262,8 @@ impl EventLoops {
             #[cfg(feature = "preemptive")]
             crate::monitor::Monitor::stop();
         }
+        #[cfg(feature = "log")]
+        crate::common::log::shutdown();
         Ok(())
     }
 }
