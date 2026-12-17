@@ -31,6 +31,9 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         cmd: c_int,
         argp: *mut c_uint,
     ) -> c_int {
+        if !crate::syscall::should_dispatch() {
+            return unsafe { (*crate::common::constants::windows::ioctlsocket)(fd, cmd, argp) };
+        }
         let _guard = crate::syscall::DispatchGuard::new();
         let syscall = SyscallName::ioctlsocket;
         info!("enter syscall {}", syscall);

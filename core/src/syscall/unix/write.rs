@@ -36,6 +36,9 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
         buf: *const c_void,
         len: size_t,
     ) -> ssize_t {
+        if !crate::syscall::should_dispatch() {
+            return unsafe { (*crate::common::constants::unix::write)(fd, buf, len) };
+        }
         let _guard = crate::syscall::DispatchGuard::new();
         if fd == libc::STDOUT_FILENO || fd == libc::STDERR_FILENO {
             return RawWriteSyscall::default().write(fd, buf, len);

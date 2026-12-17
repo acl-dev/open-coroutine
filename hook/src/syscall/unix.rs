@@ -13,9 +13,9 @@ macro_rules! impl_hook {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static $field_name: once_cell::sync::Lazy<
+            static $field_name: std::sync::LazyLock<
                 extern "C" fn($($arg_type, )*) -> $result,
-            > = once_cell::sync::Lazy::new(|| unsafe {
+            > = std::sync::LazyLock::new(|| unsafe {
                 let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
                 let symbol = std::ffi::CString::new(String::from(syscall))
                     .unwrap_or_else(|_| panic!("can not transfer \"{syscall}\" to CString"));
@@ -31,7 +31,7 @@ macro_rules! impl_hook {
             });
             // Resolve and publish the real entry point; the dispatch-vs-real
             // decision lives in `open_coroutine_core::syscall`.
-            let _ = once_cell::sync::Lazy::force(&$field_name);
+            let _ = std::sync::LazyLock::force(&$field_name);
             open_coroutine_core::syscall::$syscall($($arg, )*)
         }
     }
