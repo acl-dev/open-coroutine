@@ -31,6 +31,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         cmd: c_int,
         argp: *mut c_uint,
     ) -> c_int {
+        let _guard = crate::syscall::DispatchGuard::new();
         let syscall = SyscallName::ioctlsocket;
         info!("enter syscall {}", syscall);
         if let Some(co) = SchedulableCoroutine::current() {

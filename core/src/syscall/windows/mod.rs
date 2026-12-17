@@ -71,6 +71,7 @@ macro_rules! impl_facade {
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
+                let _guard = $crate::syscall::DispatchGuard::new();
                 let syscall = $crate::common::constants::SyscallName::$syscall;
                 $crate::info!("enter syscall {}", syscall);
                 if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {

@@ -30,9 +30,9 @@ macro_rules! impl_hook {
                 std::mem::transmute(ptr)
             });
             let fn_ptr = once_cell::sync::Lazy::force(&$field_name);
-            if $crate::hook()
-                || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
-                || cfg!(feature = "ci")
+            if (open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
+                || cfg!(feature = "ci"))
+                && open_coroutine_core::syscall::dispatch_depth() == 0
             {
                 return open_coroutine_core::syscall::$syscall($($arg, )*);
             }

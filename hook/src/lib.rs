@@ -50,7 +50,6 @@
 )]
 #![doc = include_str!("../docs/en/hook.md")]
 
-use once_cell::sync::OnceCell;
 use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::config::Config;
 use open_coroutine_core::net::join::JoinHandle;
@@ -58,12 +57,6 @@ use open_coroutine_core::net::{EventLoops, UserFunc};
 use open_coroutine_core::scheduler::SchedulableCoroutine;
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::time::Duration;
-
-static HOOK: OnceCell<bool> = OnceCell::new();
-
-pub(crate) fn hook() -> bool {
-    HOOK.get().is_some_and(|v| *v)
-}
 
 #[allow(
     dead_code,
@@ -79,7 +72,6 @@ pub mod syscall;
 #[unsafe(no_mangle)]
 pub extern "C" fn open_coroutine_init(config: Config) -> c_int {
     EventLoops::init(&config);
-    _ = HOOK.get_or_init(|| config.hook());
     0
 }
 
