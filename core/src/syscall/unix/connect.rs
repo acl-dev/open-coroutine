@@ -66,13 +66,17 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
                 unsafe {
                     let mut address = std::mem::zeroed();
                     let mut address_len = socklen_t::try_from(size_of_val(&address)).expect("overflow");
-                    r = libc::getpeername(fd, &raw mut address, &raw mut address_len);
+                    r = (*crate::common::constants::unix::getpeername)(
+                        fd,
+                        &raw mut address,
+                        &raw mut address_len,
+                    );
                 }
                 let connected = r == 0;
                 let mut err = 0;
                 unsafe {
                     let mut len = socklen_t::try_from(size_of_val(&err)).expect("overflow");
-                    r = libc::getsockopt(
+                    r = (*crate::common::constants::unix::getsockopt)(
                         fd,
                         libc::SOL_SOCKET,
                         libc::SO_ERROR,

@@ -15,7 +15,7 @@ use windows_sys::Win32::Networking::WinSock::{
     AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
     SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
     SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAEINVAL,
-    WSAENETDOWN, WSAGetLastError, WSAPROTOCOL_INFOW, closesocket, getsockopt,
+    WSAENETDOWN, WSAGetLastError, WSAPROTOCOL_INFOW, getsockopt,
 };
 use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
 use windows_sys::Win32::System::IO::{
@@ -327,7 +327,7 @@ impl<'o> Operator<'o> {
                     // Reclaim the leaked overlapped and close the pending
                     // socket before reporting the error.
                     Self::reclaim(std::ptr::from_mut(overlapped));
-                    _ = closesocket(socket);
+                    _ = (*windows::closesocket)(socket);
                     _ = OVERLAPPED_SOCKETS.remove(&socket);
                     return Err(Error::other(format!(
                         "add {syscall_name} operation failed with {errno}"

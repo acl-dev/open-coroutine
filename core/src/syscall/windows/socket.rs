@@ -36,7 +36,7 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
                 // `socket` cannot express `WSA_FLAG_OVERLAPPED`; go through
                 // `WSASocketW` so the socket supports overlapped I/O.
                 let r = unsafe {
-                    windows_sys::Win32::Networking::WinSock::WSASocketW(
+                    (*crate::common::constants::windows::WSASocketW)(
                         domain,
                         ty,
                         protocol,

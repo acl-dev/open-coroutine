@@ -161,7 +161,7 @@ pub fn page_size() -> usize {
                     windows_sys::Win32::System::SystemInformation::GetSystemInfo(&raw mut info);
                     ret = usize::try_from(info.dwPageSize).expect("get page size failed");
                 } else {
-                    ret = usize::try_from(libc::sysconf(libc::_SC_PAGESIZE)).expect("get page size failed");
+                    ret = usize::try_from((*constants::unix::sysconf)(libc::_SC_PAGESIZE)).expect("get page size failed");
                 }
             }
         }

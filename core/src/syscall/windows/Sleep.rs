@@ -1,18 +1,11 @@
 use crate::net::EventLoops;
-use once_cell::sync::Lazy;
 use std::time::Duration;
 
 trait SleepSyscall {
     extern "system" fn Sleep(&self, dw_milliseconds: u32);
 }
 
-pub extern "system" fn Sleep(dw_milliseconds: u32) {
-    if crate::syscall::should_dispatch() {
-        static CHAIN: Lazy<SleepSyscallFacade<NioSleepSyscall>> = Lazy::new(Default::default);
-        return CHAIN.Sleep(dw_milliseconds);
-    }
-    unsafe { (*crate::common::constants::windows::Sleep)(dw_milliseconds) }
-}
+impl_syscall!(SleepSyscallFacade, NioSleepSyscall, Sleep(dw_milliseconds: u32) -> ());
 
 impl_facade!(SleepSyscallFacade, SleepSyscall,
     Sleep(dw_milliseconds: u32) -> ()
