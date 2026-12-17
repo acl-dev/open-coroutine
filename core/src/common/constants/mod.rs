@@ -172,11 +172,17 @@ pub enum SyscallName {
     WaitOnAddress,
     #[cfg(windows)]
     WSAPoll,
+    #[cfg(unix)]
     fcntl,
+    #[cfg(unix)]
     fstat,
+    #[cfg(unix)]
     getpeername,
+    #[cfg(unix)]
     getsockopt,
+    #[cfg(unix)]
     pthread_self,
+    #[cfg(unix)]
     sysconf,
     /// panic!
     panicking,

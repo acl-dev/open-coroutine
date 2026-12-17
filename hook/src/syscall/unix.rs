@@ -1,6 +1,6 @@
 use libc::{
-    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t, size_t,
-    sockaddr, socklen_t, ssize_t, timespec, timeval,
+    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t,
+    pthread_t, size_t, sockaddr, socklen_t, ssize_t, stat, timespec, timeval,
 };
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -232,3 +232,25 @@ impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
 );
+
+impl_hook!(FSTAT, fstat(fd: c_int, buf: *mut stat) -> c_int);
+impl_hook!(
+    GETPEERNAME,
+    getpeername(fd: c_int, addr: *mut sockaddr, addrlen: *mut socklen_t) -> c_int
+);
+impl_hook!(
+    GETSOCKOPT,
+    getsockopt(
+        fd: c_int,
+        level: c_int,
+        name: c_int,
+        optval: *mut c_void,
+        optlen: *mut socklen_t,
+    ) -> c_int
+);
+impl_hook!(PTHREAD_SELF, pthread_self() -> pthread_t);
+// `sysconf` is intentionally NOT hooked: corosensei calls it from
+// `DefaultStack::new`, which runs exactly when the coroutine stack is
+// exhausted (< red_zone). Dispatch there (guard + CoroutineLocal + facade
+// logging) needs more stack than remains and overflows it (SIGSEGV in
+// tracing's format_timestamp, seen in `scalable_stack`).

@@ -900,6 +900,10 @@ syscall_mod!(
     lseek;
     link;
     unlink;
+    fstat;
+    getpeername;
+    getsockopt;
+    pthread_self;
 );
 
 static SEND_TIME_LIMIT: Lazy<DashMap<c_int, u64>> = Lazy::new(Default::default);
