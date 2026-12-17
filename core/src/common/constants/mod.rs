@@ -1,7 +1,6 @@
 use crate::impl_display_by_debug;
 use once_cell::sync::Lazy;
-use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Recommended stack size for coroutines.
@@ -268,6 +267,9 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// `dlsym(RTLD_NEXT)` on unix) here; the per-syscall statics in `unix` and
 /// `windows` resolve through it so callers never re-enter the detour.
 ///
+/// Upper bound for `SyscallName` discriminants across all cfg combinations.
+const REAL_SYSCALLS_LEN: usize = 128;
+
 /// This must stay const-initialized: registration runs inside the hook's
 /// per-syscall `Lazy` initializers, and lookups run inside the `unix`/
 /// `windows` statics' initializers — both can be reached while a hooked
@@ -275,11 +277,16 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// calls back into hooked symbols self-deadlocks (e.g. `DashMap::new` calls
 /// `available_parallelism`, which reads cgroup files via `read()` on Linux,
 /// re-entering the `read` hook's `Lazy` init on the same thread).
-static REAL_SYSCALLS: RwLock<BTreeMap<SyscallName, usize>> = RwLock::new(BTreeMap::new());
+///
+/// `SyscallName` is a fieldless enum, so `name as usize` indexes this table
+/// directly — lock-free, O(1), no hashing. Slots are 0 until registered.
+static REAL_SYSCALLS: [AtomicUsize; REAL_SYSCALLS_LEN] =
+    [const { AtomicUsize::new(0) }; REAL_SYSCALLS_LEN];
 
 /// Looks up the original entry point registered for `name`.
 pub(crate) fn real_syscall_ptr(name: SyscallName) -> Option<usize> {
-    REAL_SYSCALLS.read().unwrap().get(&name).copied()
+    let ptr = REAL_SYSCALLS.get(name as usize)?.load(Ordering::Acquire);
+    (ptr != 0).then_some(ptr)
 }
 
 /// Registers the original entry point for `name`.
@@ -288,7 +295,9 @@ pub(crate) fn real_syscall_ptr(name: SyscallName) -> Option<usize> {
 #[doc(hidden)]
 #[allow(clippy::missing_const_for_fn)]
 pub fn register_real_syscall(name: SyscallName, ptr: usize) {
-    _ = REAL_SYSCALLS.write().unwrap().insert(name, ptr);
+    if let Some(slot) = REAL_SYSCALLS.get(name as usize) {
+        slot.store(ptr, Ordering::Release);
+    }
 }
 
 /// Resolved original entry points for syscalls interposed by
