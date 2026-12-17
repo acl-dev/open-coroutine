@@ -7,8 +7,11 @@ trait SleepSyscall {
 }
 
 pub extern "system" fn Sleep(dw_milliseconds: u32) {
-    static CHAIN: Lazy<SleepSyscallFacade<NioSleepSyscall>> = Lazy::new(Default::default);
-    CHAIN.Sleep(dw_milliseconds);
+    if crate::syscall::should_dispatch() {
+        static CHAIN: Lazy<SleepSyscallFacade<NioSleepSyscall>> = Lazy::new(Default::default);
+        return CHAIN.Sleep(dw_milliseconds);
+    }
+    unsafe { (*crate::common::constants::windows::Sleep)(dw_milliseconds) }
 }
 
 impl_facade!(SleepSyscallFacade, SleepSyscall,

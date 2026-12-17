@@ -35,6 +35,13 @@ pub fn dispatch_depth() -> u32 {
         .map_or(0, Cell::get)
 }
 
+/// Whether an intercepted syscall entry should enter the dispatch chain.
+/// Non-coroutine callers and calls re-entered while a dispatch is already
+/// active on this coroutine go straight to the real entry point.
+pub(crate) fn should_dispatch() -> bool {
+    (SchedulableCoroutine::current().is_some() || cfg!(feature = "ci")) && dispatch_depth() == 0
+}
+
 /// Marks the dynamic extent of a syscall dispatch on the current coroutine.
 /// While the guard is alive, hooked calls made by OC internals (e.g. logging
 /// writes) are routed to the real syscall by the hook layer.

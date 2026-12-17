@@ -11,17 +11,20 @@ macro_rules! impl_syscall {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
-                    static CHAIN: once_cell::sync::Lazy<
-                        $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = once_cell::sync::Lazy::new(Default::default);
-                } else {
-                    static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        once_cell::sync::Lazy::new(Default::default);
+            if $crate::syscall::should_dispatch() {
+                cfg_if::cfg_if! {
+                    if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+                        static CHAIN: once_cell::sync::Lazy<
+                            $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
+                        > = once_cell::sync::Lazy::new(Default::default);
+                    } else {
+                        static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                            once_cell::sync::Lazy::new(Default::default);
+                    }
                 }
+                return CHAIN.$syscall($($arg, )*);
             }
-            CHAIN.$syscall($($arg, )*)
+            unsafe { (*$crate::common::constants::unix::$syscall)($($arg, )*) }
         }
     };
     (
@@ -32,9 +35,12 @@ macro_rules! impl_syscall {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                once_cell::sync::Lazy::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
+            if $crate::syscall::should_dispatch() {
+                static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                    once_cell::sync::Lazy::new(Default::default);
+                return CHAIN.$syscall($($arg, )*);
+            }
+            unsafe { (*$crate::common::constants::unix::$syscall)($($arg, )*) }
         }
     };
     (
@@ -45,9 +51,12 @@ macro_rules! impl_syscall {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$struct_name >> =
-                once_cell::sync::Lazy::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
+            if $crate::syscall::should_dispatch() {
+                static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$struct_name >> =
+                    once_cell::sync::Lazy::new(Default::default);
+                return CHAIN.$syscall($($arg, )*);
+            }
+            unsafe { (*$crate::common::constants::unix::$syscall)($($arg, )*) }
         }
     };
 }
@@ -61,17 +70,20 @@ macro_rules! impl_syscall2 {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
-                    static CHAIN: once_cell::sync::Lazy<
-                        $facade_struct_name<$iocp_struct_name<$raw_struct_name>>
-                    > = once_cell::sync::Lazy::new(Default::default);
-                } else {
-                    static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$raw_struct_name>> =
-                        once_cell::sync::Lazy::new(Default::default);
+            if $crate::syscall::should_dispatch() {
+                cfg_if::cfg_if! {
+                    if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+                        static CHAIN: once_cell::sync::Lazy<
+                            $facade_struct_name<$iocp_struct_name<$raw_struct_name>>
+                        > = once_cell::sync::Lazy::new(Default::default);
+                    } else {
+                        static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$raw_struct_name>> =
+                            once_cell::sync::Lazy::new(Default::default);
+                    }
                 }
+                return CHAIN.$syscall($($arg, )*);
             }
-            CHAIN.$syscall($($arg, )*)
+            unsafe { (*$crate::common::constants::unix::$syscall)($($arg, )*) }
         }
     };
 }
