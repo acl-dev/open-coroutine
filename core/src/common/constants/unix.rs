@@ -124,6 +124,34 @@ impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 impl_real_syscall!(pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
+/// Original `libc::openat` entry point.
+///
+/// `openat` is variadic in C, so it cannot use `impl_real_syscall!` and the
+/// pointer must stay variadic: Apple's arm64 ABI passes variadic arguments on
+/// the stack, so calling the real symbol through a fixed-arity pointer reads
+/// a garbage `mode`.
+pub static openat: Lazy<unsafe extern "C" fn(c_int, *const c_char, c_int, ...) -> c_int> =
+    Lazy::new(|| {
+        let ptr = crate::common::constants::real_syscall_ptr(
+            crate::common::constants::SyscallName::openat,
+        )
+        .or_else(|| unsafe {
+            let name: &str = crate::common::constants::SyscallName::openat.into();
+            let symbol = std::ffi::CString::new(name).expect("syscall name contains NUL");
+            let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+            (!ptr.is_null()).then_some(ptr as usize)
+        });
+        match ptr {
+            Some(ptr) => unsafe {
+                std::mem::transmute::<
+                    usize,
+                    unsafe extern "C" fn(c_int, *const c_char, c_int, ...) -> c_int,
+                >(ptr)
+            },
+            None => libc::openat,
+        }
+    });
+
 impl_real_syscall!(mkdir(path: *const c_char, mode: mode_t) -> c_int);
 impl_real_syscall!(rmdir(path: *const c_char) -> c_int);
 impl_real_syscall!(lseek(fd: c_int, offset: off_t, whence: c_int) -> off_t);
