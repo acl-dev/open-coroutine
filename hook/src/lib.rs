@@ -81,7 +81,8 @@ pub mod syscall;
 ///
 /// # Safety
 ///
-/// `config` must point to a valid [`LogConfigC`] whose string fields are
+/// `config` must point to a valid
+/// [`open_coroutine_core::common::log::LogConfigC`] whose string fields are
 /// valid for the duration of the call.
 #[cfg(feature = "log")]
 #[unsafe(no_mangle)]

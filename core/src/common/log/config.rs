@@ -95,7 +95,7 @@ impl Default for LogConfig {
             max_file_num: DEFAULT_MAX_FILE_NUM,
             max_buffer_size: DEFAULT_MAX_BUFFER_SIZE,
             flush_interval: DEFAULT_FLUSH_INTERVAL,
-            console: false,
+            console: true,
             daily: false,
         }
     }
@@ -229,6 +229,11 @@ impl LogConfigC {
 #[cfg(test)]
 mod tests {
     use super::{Level, LogConfig, LogConfigFfi};
+
+    #[test]
+    fn default_mirrors_records_to_console() {
+        assert!(LogConfig::default().console);
+    }
 
     #[test]
     fn ffi_roundtrip_preserves_fields() {

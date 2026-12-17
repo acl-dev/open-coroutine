@@ -38,7 +38,8 @@ open_coroutine_core::common::log::init(config).expect("init log failed");
 ```
 
 Calling `set_config` before `init` lets `EventLoops::init` start with that
-configuration; after startup only the level can be changed.
+configuration; after startup only the level can be changed. `console` is
+enabled by default, mirroring records to stderr alongside the log file.
 
 ## Fatal, panic and crash
 

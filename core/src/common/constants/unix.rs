@@ -126,7 +126,7 @@ impl_real_syscall!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
 /// Original `libc::openat` entry point.
 ///
-/// `openat` is variadic in C, so it cannot use [`impl_real_syscall!`] and the
+/// `openat` is variadic in C, so it cannot use `impl_real_syscall!` and the
 /// pointer must stay variadic: Apple's arm64 ABI passes variadic arguments on
 /// the stack, so calling the real symbol through a fixed-arity pointer reads
 /// a garbage `mode`.
