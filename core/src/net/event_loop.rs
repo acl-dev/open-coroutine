@@ -144,7 +144,11 @@ impl<'e> EventLoop<'e> {
         CoroutinePool::try_cancel_task(task_id);
     }
 
-    #[allow(trivial_numeric_casts, clippy::cast_possible_truncation)]
+    #[allow(
+        trivial_numeric_casts,
+        clippy::cast_possible_truncation,
+        clippy::unnecessary_cast
+    )]
     fn token(syscall: SyscallName) -> u64 {
         // Coroutine path: consistent hash of (coroutine_name).
         if let Some(co) = SchedulableCoroutine::current() {

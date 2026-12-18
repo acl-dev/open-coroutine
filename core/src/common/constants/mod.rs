@@ -1,7 +1,6 @@
 use crate::impl_display_by_debug;
 use once_cell::sync::Lazy;
-use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Recommended stack size for coroutines.
@@ -217,6 +216,7 @@ pub enum SyscallName {
     GetCurrentThread,
     /// panic!
     panicking,
+    MAX,
 }
 
 impl SyscallName {
@@ -299,27 +299,37 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// `dlsym(RTLD_NEXT)` on unix) here; the per-syscall statics in `unix` and
 /// `windows` resolve through it so callers never re-enter the detour.
 ///
-/// This must stay const-initialized: registration runs inside the hook's
-/// per-syscall `Lazy` initializers, and lookups run inside the `unix`/
-/// `windows` statics' initializers — both can be reached while a hooked
-/// symbol is mid-resolution. A lazily-initialized map whose constructor
-/// calls back into hooked symbols self-deadlocks (e.g. `DashMap::new` calls
-/// `available_parallelism`, which reads cgroup files via `read()` on Linux,
-/// re-entering the `read` hook's `Lazy` init on the same thread).
-static REAL_SYSCALLS: RwLock<BTreeMap<SyscallName, usize>> = RwLock::new(BTreeMap::new());
+/// This must stay const-initialized and lock-free: registration runs inside
+/// the hook's per-syscall `Lazy` initializers, and lookups run inside the
+/// `unix`/`windows` statics' initializers — both can be reached while a
+/// hooked symbol is mid-resolution. A lazily-initialized map whose
+/// constructor calls back into hooked symbols self-deadlocks (e.g.
+/// `DashMap::new` calls `available_parallelism`, which reads cgroup files
+/// via `read()` on Linux, re-entering the `read` hook's `Lazy` init on the
+/// same thread). The flat array is indexed by the `SyscallName` discriminant;
+/// `panicking` is the last variant on every target, so it bounds the length.
+static REAL_SYSCALLS: [AtomicUsize; SyscallName::MAX as usize] =
+    [const { AtomicUsize::new(0) }; SyscallName::MAX as usize];
 
 /// Looks up the original entry point registered for `name`.
 pub(crate) fn real_syscall_ptr(name: SyscallName) -> Option<usize> {
-    REAL_SYSCALLS.read().unwrap().get(&name).copied()
+    let index = name as usize;
+    if index >= REAL_SYSCALLS.len() {
+        return None;
+    }
+    let ptr = REAL_SYSCALLS[index].load(Ordering::Acquire);
+    (ptr != 0).then_some(ptr)
 }
 
 /// Registers the original entry point for `name`.
 ///
 /// Called by `open-coroutine-hook` for every hook it installs.
 #[doc(hidden)]
-#[allow(clippy::missing_const_for_fn)]
 pub fn register_real_syscall(name: SyscallName, ptr: usize) {
-    _ = REAL_SYSCALLS.write().unwrap().insert(name, ptr);
+    let index = name as usize;
+    if index < REAL_SYSCALLS.len() {
+        REAL_SYSCALLS[index].store(ptr, Ordering::Release);
+    }
 }
 
 /// Resolved original entry points for syscalls interposed by
