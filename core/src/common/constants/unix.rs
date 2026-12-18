@@ -10,6 +10,33 @@
 use once_cell::sync::Lazy;
 
 macro_rules! impl_real_syscall {
+    // C-variadic entry points (e.g. `fcntl`): the `...` is matched literally.
+    ($name:ident($($arg:ident : $arg_type:ty),+ , ...) -> $result:ty) => {
+        #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
+        pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*, ...) -> $result> =
+            Lazy::new(|| {
+                let ptr = $crate::common::constants::real_syscall_ptr(
+                    $crate::common::constants::SyscallName::$name,
+                )
+                .or_else(|| unsafe {
+                        let name: &str =
+                            $crate::common::constants::SyscallName::$name.into();
+                        let symbol = std::ffi::CString::new(name)
+                            .expect("syscall name contains NUL");
+                        let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                        (!ptr.is_null()).then_some(ptr as usize)
+                    });
+                match ptr {
+                    Some(ptr) => unsafe {
+                        std::mem::transmute::<
+                            usize,
+                            unsafe extern "C" fn($($arg_type),*, ...) -> $result,
+                        >(ptr)
+                    },
+                    None => libc::$name,
+                }
+            });
+    };
     ($name:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $result:ty) => {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
         pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*) -> $result> =
@@ -177,3 +204,4 @@ impl_real_syscall!(
         flags: c_uint,
     ) -> c_int
 );
+impl_real_syscall!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
