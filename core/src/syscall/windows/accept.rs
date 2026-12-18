@@ -36,7 +36,7 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
     ) -> SOCKET {
         use crate::common::constants::{CoroutineState, SyscallState};
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
-        use windows_sys::Win32::Networking::WinSock::{INVALID_SOCKET, getsockopt, SOL_SOCKET, SO_PROTOCOL_INFO, WSAPROTOCOL_INFOW};
+        use windows_sys::Win32::Networking::WinSock::{INVALID_SOCKET, SOL_SOCKET, SO_PROTOCOL_INFO, WSAPROTOCOL_INFOW};
 
         if let Ok(arc) = crate::net::EventLoops::accept(fd, address, address_len) {
             if let Some(co) = SchedulableCoroutine::current()
@@ -97,7 +97,7 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
                 let mut sock_info_len = size_of::<WSAPROTOCOL_INFOW>()
                     .try_into()
                     .expect("sock_info_len overflow");
-                if getsockopt(
+                if (*crate::common::constants::windows::getsockopt)(
                     fd,
                     SOL_SOCKET,
                     SO_PROTOCOL_INFO,

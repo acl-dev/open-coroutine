@@ -10,6 +10,33 @@
 use once_cell::sync::Lazy;
 
 macro_rules! impl_real_syscall {
+    // C-variadic entry points (e.g. `fcntl`): the `...` is matched literally.
+    ($name:ident($($arg:ident : $arg_type:ty),+ , ...) -> $result:ty) => {
+        #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
+        pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*, ...) -> $result> =
+            Lazy::new(|| {
+                let ptr = $crate::common::constants::real_syscall_ptr(
+                    $crate::common::constants::SyscallName::$name,
+                )
+                .or_else(|| unsafe {
+                        let name: &str =
+                            $crate::common::constants::SyscallName::$name.into();
+                        let symbol = std::ffi::CString::new(name)
+                            .expect("syscall name contains NUL");
+                        let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                        (!ptr.is_null()).then_some(ptr as usize)
+                    });
+                match ptr {
+                    Some(ptr) => unsafe {
+                        std::mem::transmute::<
+                            usize,
+                            unsafe extern "C" fn($($arg_type),*, ...) -> $result,
+                        >(ptr)
+                    },
+                    None => libc::$name,
+                }
+            });
+    };
     ($name:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $result:ty) => {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
         pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*) -> $result> =
@@ -39,8 +66,9 @@ macro_rules! impl_real_syscall {
 }
 
 use libc::{
-    c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
-    pthread_cond_t, pthread_mutex_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
+    c_char, c_int, c_long, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
+    pthread_cond_t, pthread_mutex_t, pthread_t, size_t, sockaddr, socklen_t, ssize_t, stat,
+    timespec, timeval,
 };
 impl_real_syscall!(sleep(secs: c_uint) -> c_uint);
 impl_real_syscall!(usleep(microseconds: c_uint) -> c_int);
@@ -177,3 +205,17 @@ impl_real_syscall!(
         flags: c_uint,
     ) -> c_int
 );
+impl_real_syscall!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+impl_real_syscall!(fstat(fd: c_int, stat: *mut stat) -> c_int);
+impl_real_syscall!(getpeername(fd: c_int, addr: *mut sockaddr, addrlen: *mut socklen_t) -> c_int);
+impl_real_syscall!(
+    getsockopt(
+        fd: c_int,
+        level: c_int,
+        optname: c_int,
+        optval: *mut c_void,
+        optlen: *mut socklen_t,
+    ) -> c_int
+);
+impl_real_syscall!(pthread_self() -> pthread_t);
+impl_real_syscall!(sysconf(name: c_int) -> c_long);

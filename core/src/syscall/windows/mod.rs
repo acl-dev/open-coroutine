@@ -2,7 +2,7 @@ use dashmap::{DashMap, DashSet};
 use once_cell::sync::Lazy;
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{
-    SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
+    SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, SOL_SOCKET, WSAENOTSOCK,
 };
 
 macro_rules! impl_syscall {
@@ -933,7 +933,7 @@ pub extern "system" fn reset_errno() {
 }
 
 pub extern "system" fn set_errno(errno: windows_sys::Win32::Foundation::WIN32_ERROR) {
-    unsafe { windows_sys::Win32::Foundation::SetLastError(errno) }
+    unsafe { (*crate::common::constants::windows::SetLastError)(errno) }
 }
 
 /// # Panics
@@ -989,7 +989,7 @@ pub extern "system" fn send_time_limit(fd: SOCKET) -> u64 {
         let mut ms = 0;
         let mut len = c_int::try_from(size_of_val(&ms)).expect("overflow");
         if unsafe {
-            getsockopt(
+            (*crate::common::constants::windows::getsockopt)(
                 fd,
                 SOL_SOCKET,
                 SO_SNDTIMEO,
@@ -1023,7 +1023,7 @@ pub extern "system" fn recv_time_limit(fd: SOCKET) -> u64 {
             let mut ms = 0;
             let mut len = c_int::try_from(size_of_val(&ms)).expect("overflow");
             if unsafe {
-                getsockopt(
+                (*crate::common::constants::windows::getsockopt)(
                     fd,
                     SOL_SOCKET,
                     SO_RCVTIMEO,

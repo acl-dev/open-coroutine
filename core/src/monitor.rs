@@ -270,12 +270,9 @@ impl Monitor {
 
     #[cfg(windows)]
     fn preempt_thread(thread_id: u32) -> bool {
-        use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Diagnostics::Debug::CONTEXT;
-        use windows_sys::Win32::System::Diagnostics::Debug::{GetThreadContext, SetThreadContext};
         use windows_sys::Win32::System::Threading::{
-            OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_SET_CONTEXT,
-            THREAD_SUSPEND_RESUME,
+            THREAD_GET_CONTEXT, THREAD_SET_CONTEXT, THREAD_SUSPEND_RESUME,
         };
 
         // Windows API requires CONTEXT to be 16-byte aligned for
@@ -291,7 +288,7 @@ impl Monitor {
         }
 
         unsafe {
-            let handle = OpenThread(
+            let handle = (*crate::common::constants::windows::OpenThread)(
                 THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT,
                 0,
                 thread_id,
@@ -300,8 +297,8 @@ impl Monitor {
                 return false;
             }
 
-            if SuspendThread(handle) == u32::MAX {
-                _ = CloseHandle(handle);
+            if (*crate::common::constants::windows::SuspendThread)(handle) == u32::MAX {
+                _ = (*crate::common::constants::windows::CloseHandle)(handle);
                 return false;
             }
 
@@ -323,9 +320,11 @@ impl Monitor {
                 }
             }
 
-            if GetThreadContext(handle, &raw mut *context) == 0 {
-                _ = ResumeThread(handle);
-                _ = CloseHandle(handle);
+            if (*crate::common::constants::windows::GetThreadContext)(handle, &raw mut *context)
+                == 0
+            {
+                _ = (*crate::common::constants::windows::ResumeThread)(handle);
+                _ = (*crate::common::constants::windows::CloseHandle)(handle);
                 return false;
             }
 
@@ -359,14 +358,16 @@ impl Monitor {
                 }
             }
 
-            if SetThreadContext(handle, &raw const *context) == 0 {
-                _ = ResumeThread(handle);
-                _ = CloseHandle(handle);
+            if (*crate::common::constants::windows::SetThreadContext)(handle, &raw const *context)
+                == 0
+            {
+                _ = (*crate::common::constants::windows::ResumeThread)(handle);
+                _ = (*crate::common::constants::windows::CloseHandle)(handle);
                 return false;
             }
 
-            _ = ResumeThread(handle);
-            _ = CloseHandle(handle);
+            _ = (*crate::common::constants::windows::ResumeThread)(handle);
+            _ = (*crate::common::constants::windows::CloseHandle)(handle);
             true
         }
     }
@@ -498,7 +499,7 @@ impl Monitor {
 
     #[cfg(windows)]
     fn current_thread_id() -> usize {
-        (unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }) as usize
+        (unsafe { (*crate::common::constants::windows::GetCurrentThreadId)() }) as usize
     }
 }
 
@@ -807,7 +808,7 @@ mod tests {
             .name("test_preempt".to_string())
             .spawn(move || {
                 tid2.store(
-                    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() },
+                    unsafe { (*crate::common::constants::windows::GetCurrentThreadId)() },
                     Ordering::Release,
                 );
                 let mut coroutine: Coroutine<(), (), ()> = co!(move |_, ()| {

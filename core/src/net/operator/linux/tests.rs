@@ -162,7 +162,7 @@ fn crate_server(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> an
                         bufpool.push(buf_index);
                         _ = token_alloc.remove(token_index as _);
                         println!("shutdown connection");
-                        unsafe { _ = libc::close(fd) };
+                        unsafe { _ = (*crate::common::constants::unix::close)(fd) };
 
                         println!("Server closed");
                         return Ok(());
@@ -356,7 +356,7 @@ fn crate_server2(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> a
                         bufpool.push(buf_index);
                         _ = token_alloc.remove(token_index as _);
                         println!("shutdown connection");
-                        unsafe { _ = libc::close(fd) };
+                        unsafe { _ = (*crate::common::constants::unix::close)(fd) };
 
                         println!("Server closed");
                         return Ok(());

@@ -16,10 +16,10 @@ use std::io::Error;
 
 cfg_if::cfg_if! {
     if #[cfg(unix)] {
-        use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+        use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
     } else if #[cfg(windows)] {
         use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_STACK_OVERFLOW};
-        use windows_sys::Win32::System::Diagnostics::Debug::{AddVectoredExceptionHandler, EXCEPTION_POINTERS};
+        use windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS;
     }
 }
 
@@ -283,7 +283,13 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
             }
             #[cfg(windows)]
             assert!(
-                !unsafe { AddVectoredExceptionHandler(1, Some(Self::trap_handler)).is_null() },
+                !unsafe {
+                    (*crate::common::constants::windows::AddVectoredExceptionHandler)(
+                        1,
+                        Some(Self::trap_handler),
+                    )
+                    .is_null()
+                },
                 "failed to add exception handler: {}",
                 Error::last_os_error()
             );

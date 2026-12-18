@@ -3,7 +3,7 @@ use crate::net::EventLoops;
 use crate::syscall::{is_blocking, reset_errno, set_blocking, set_errno, set_non_blocking, send_time_limit};
 use std::ffi::c_int;
 use std::io::Error;
-use windows_sys::Win32::Networking::WinSock::{getpeername, getsockopt, SO_ERROR, SOCKADDR, SOCKET, SOL_SOCKET, WSAEALREADY, WSAEINPROGRESS, WSAEINTR, WSAETIMEDOUT, WSAEWOULDBLOCK};
+use windows_sys::Win32::Networking::WinSock::{SO_ERROR, SOCKADDR, SOCKET, SOL_SOCKET, WSAEALREADY, WSAEINPROGRESS, WSAEINTR, WSAETIMEDOUT, WSAEWOULDBLOCK};
 
 trait ConnectSyscall {
     extern "system" fn connect(
@@ -64,13 +64,13 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
                 unsafe {
                     let mut address = std::mem::zeroed();
                     let mut address_len = c_int::try_from(size_of_val(&address)).expect("overflow");
-                    r = getpeername(fd, &raw mut address, &raw mut address_len);
+                    r = (*crate::common::constants::windows::getpeername)(fd, &raw mut address, &raw mut address_len);
                 }
                 let connected = r == 0;
                 let mut err = 0;
                 unsafe {
                     let mut len = c_int::try_from(size_of_val(&err)).expect("overflow");
-                    r = getsockopt(
+                    r = (*crate::common::constants::windows::getsockopt)(
                         fd,
                         SOL_SOCKET,
                         SO_ERROR,

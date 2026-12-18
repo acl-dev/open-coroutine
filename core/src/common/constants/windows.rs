@@ -20,7 +20,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_CREATION_DISPOSITION, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
     SET_FILE_POINTER_MOVE_METHOD,
 };
-use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, PVECTORED_EXCEPTION_HANDLER};
+use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_ENTRY};
+use windows_sys::Win32::System::SystemInformation::SYSTEM_INFO;
 use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 
 macro_rules! impl_real_syscall {
@@ -199,4 +201,93 @@ impl_real_syscall!(
         addresssize: usize,
         dwmilliseconds: u32,
     ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    AcceptEx(
+        slistensocket: SOCKET,
+        sacceptsocket: SOCKET,
+        lpoutputbuffer: *mut c_void,
+        dwreceivedatalength: u32,
+        dwlocaladdresslength: u32,
+        dwremoteaddresslength: u32,
+        lpdwbytesreceived: *mut u32,
+        lpoverlapped: *mut OVERLAPPED,
+    ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    WSAGetLastError() -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    getpeername(s: SOCKET, name: *mut SOCKADDR, namelen: *mut i32) -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    getsockopt(s: SOCKET, level: i32, optname: i32, optval: PSTR, optlen: *mut i32) -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::IO,
+    CreateIoCompletionPort(
+        filehandle: HANDLE,
+        existingcompletionport: HANDLE,
+        completionkey: usize,
+        numberofconcurrentthreads: u32,
+    ) -> HANDLE
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::IO,
+    GetQueuedCompletionStatusEx(
+        completionport: HANDLE,
+        lpcompletionportentries: *mut OVERLAPPED_ENTRY,
+        ulcount: u32,
+        ulnumentriesremoved: *mut u32,
+        dwmilliseconds: u32,
+        falertable: BOOL,
+    ) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Storage::FileSystem,
+    SetFileCompletionNotificationModes(filehandle: HANDLE, flags: u8) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::Foundation,
+    SetLastError(dwerrcode: u32) -> ()
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Threading,
+    OpenThread(dwdesiredaccess: u32, binherithandle: BOOL, dwthreadid: u32) -> HANDLE
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Threading,
+    SuspendThread(hthread: HANDLE) -> u32
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Threading,
+    ResumeThread(hthread: HANDLE) -> u32
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    GetThreadContext(hthread: HANDLE, lpcontext: *mut CONTEXT) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    SetThreadContext(hthread: HANDLE, lpcontext: *const CONTEXT) -> BOOL
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    AddVectoredExceptionHandler(first: u32, handler: PVECTORED_EXCEPTION_HANDLER) -> *mut c_void
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::SystemInformation,
+    GetSystemInfo(lpsysteminfo: *mut SYSTEM_INFO) -> ()
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Threading,
+    GetCurrentThreadId() -> u32
+);
+impl_real_syscall!(
+    windows_sys::Win32::System::Threading,
+    GetCurrentThread() -> HANDLE
 );

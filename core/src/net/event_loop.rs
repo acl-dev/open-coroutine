@@ -158,9 +158,9 @@ impl<'e> EventLoop<'e> {
                 if #[cfg(windows)] {
                     // GetCurrentThread returns a pseudo-handle shared by all
                     // threads; GetCurrentThreadId is unique per thread.
-                    let thread_id = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+                    let thread_id = (*crate::common::constants::windows::GetCurrentThreadId)();
                 } else {
-                    let thread_id = libc::pthread_self();
+                    let thread_id = (*crate::common::constants::unix::pthread_self)();
                 }
             }
             let mut hasher = DefaultHasher::new();

@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::windows::io::AsRawSocket;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use windows_sys::Win32::Networking::WinSock::{SOCKET, closesocket, recv, send};
+use windows_sys::Win32::Networking::WinSock::SOCKET;
 
 #[derive(Clone, Debug)]
 enum Token {
@@ -104,9 +104,22 @@ fn crate_server2(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> a
                     *token = Token::Read { fd, buf_index };
                     if first {
                         unsafe {
-                            let len = recv(fd, buf.as_mut_ptr() as _, buf.len() as _, 0);
+                            let len = (*crate::common::constants::windows::recv)(
+                                fd,
+                                buf.as_mut_ptr() as _,
+                                buf.len() as _,
+                                0,
+                            );
                             assert_ne!(0, len);
-                            assert_ne!(0, send(fd, buf.as_ptr() as _, len, 0));
+                            assert_ne!(
+                                0,
+                                (*crate::common::constants::windows::send)(
+                                    fd,
+                                    buf.as_ptr() as _,
+                                    len,
+                                    0
+                                )
+                            );
                         }
                         first = false;
                     }
@@ -119,7 +132,7 @@ fn crate_server2(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> a
                         bufpool.push(buf_index);
                         _ = token_alloc.remove(token_index as _);
                         println!("shutdown connection1");
-                        _ = unsafe { closesocket(fd) };
+                        _ = unsafe { (*crate::common::constants::windows::closesocket)(fd) };
                         println!("Server closed1");
                         return Ok(());
                     } else {
@@ -161,7 +174,7 @@ fn crate_server2(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> a
                             bufpool.push(buf_index);
                             _ = token_alloc.remove(token_index as _);
                             println!("shutdown connection2");
-                            _ = unsafe { closesocket(fd) };
+                            _ = unsafe { (*crate::common::constants::windows::closesocket)(fd) };
                             println!("Server closed2");
                             return Ok(());
                         }

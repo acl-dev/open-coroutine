@@ -966,12 +966,12 @@ pub extern "C" fn set_blocking(fd: c_int) {
 }
 
 extern "C" fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
     }
     unsafe {
-        libc::fcntl(
+        (*crate::common::constants::unix::fcntl)(
             fd,
             libc::F_SETFL,
             if on {
@@ -990,7 +990,7 @@ pub extern "C" fn is_blocking(fd: c_int) -> bool {
 
 #[must_use]
 pub extern "C" fn is_non_blocking(fd: c_int) -> bool {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
     }
@@ -1004,7 +1004,8 @@ pub extern "C" fn is_non_blocking(fd: c_int) -> bool {
 pub extern "C" fn is_socket(fd: c_int) -> bool {
     unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
-        libc::fstat(fd, &raw mut stat) == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
+        (*crate::common::constants::unix::fstat)(fd, &raw mut stat) == 0
+            && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
     }
 }
 
@@ -1014,7 +1015,7 @@ pub extern "C" fn send_time_limit(fd: c_int) -> u64 {
         || unsafe {
             let mut tv: libc::timeval = std::mem::zeroed();
             let mut len = libc::socklen_t::try_from(size_of::<libc::timeval>()).expect("overflow");
-            if libc::getsockopt(
+            if (*crate::common::constants::unix::getsockopt)(
                 fd,
                 libc::SOL_SOCKET,
                 libc::SO_SNDTIMEO,
@@ -1043,7 +1044,7 @@ pub extern "C" fn recv_time_limit(fd: c_int) -> u64 {
         || unsafe {
             let mut tv: libc::timeval = std::mem::zeroed();
             let mut len = libc::socklen_t::try_from(size_of::<libc::timeval>()).expect("overflow");
-            if libc::getsockopt(
+            if (*crate::common::constants::unix::getsockopt)(
                 fd,
                 libc::SOL_SOCKET,
                 libc::SO_RCVTIMEO,

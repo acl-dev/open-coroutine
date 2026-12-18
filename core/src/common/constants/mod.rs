@@ -175,6 +175,46 @@ pub enum SyscallName {
     WaitOnAddress,
     #[cfg(windows)]
     WSAPoll,
+    #[cfg(unix)]
+    fcntl,
+    #[cfg(unix)]
+    fstat,
+    getpeername,
+    getsockopt,
+    #[cfg(unix)]
+    pthread_self,
+    #[cfg(unix)]
+    sysconf,
+    #[cfg(windows)]
+    AcceptEx,
+    #[cfg(windows)]
+    CreateIoCompletionPort,
+    #[cfg(windows)]
+    GetQueuedCompletionStatusEx,
+    #[cfg(windows)]
+    SetFileCompletionNotificationModes,
+    #[cfg(windows)]
+    WSAGetLastError,
+    #[cfg(windows)]
+    SetLastError,
+    #[cfg(windows)]
+    OpenThread,
+    #[cfg(windows)]
+    SuspendThread,
+    #[cfg(windows)]
+    ResumeThread,
+    #[cfg(windows)]
+    GetThreadContext,
+    #[cfg(windows)]
+    SetThreadContext,
+    #[cfg(windows)]
+    AddVectoredExceptionHandler,
+    #[cfg(windows)]
+    GetSystemInfo,
+    #[cfg(windows)]
+    GetCurrentThreadId,
+    #[cfg(windows)]
+    GetCurrentThread,
     /// panic!
     panicking,
 }

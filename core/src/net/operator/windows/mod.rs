@@ -12,15 +12,12 @@ use windows_sys::Win32::Foundation::{
     ERROR_INVALID_PARAMETER, FALSE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Networking::WinSock::{
-    AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
+    INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
     SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
     SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAEINVAL,
-    WSAENETDOWN, WSAGetLastError, WSAPROTOCOL_INFOW, closesocket, getsockopt,
+    WSAENETDOWN, WSAPROTOCOL_INFOW,
 };
-use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
-use windows_sys::Win32::System::IO::{
-    CreateIoCompletionPort, GetQueuedCompletionStatusEx, OVERLAPPED, OVERLAPPED_ENTRY,
-};
+use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_ENTRY};
 use windows_sys::Win32::System::WindowsProgramming::FILE_SKIP_SET_EVENT_ON_HANDLE;
 use windows_sys::core::{PCSTR, PSTR};
 
@@ -85,8 +82,9 @@ pub(crate) struct Operator<'o> {
 
 impl<'o> Operator<'o> {
     pub(crate) fn new(cpu: usize) -> std::io::Result<Self> {
-        let iocp =
-            unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 0) };
+        let iocp = unsafe {
+            (*windows::CreateIoCompletionPort)(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 0)
+        };
         if iocp.is_null() {
             return Err(Error::last_os_error());
         }
@@ -109,9 +107,9 @@ impl<'o> Operator<'o> {
     /// friends.
     fn add_handle(&self, handle: HANDLE) -> std::io::Result<()> {
         unsafe {
-            let ret = CreateIoCompletionPort(handle, self.iocp, self.cpu, 0);
+            let ret = (*windows::CreateIoCompletionPort)(handle, self.iocp, self.cpu, 0);
             if ret.is_null() {
-                let err = WSAGetLastError();
+                let err = (*windows::WSAGetLastError)();
                 if ERROR_INVALID_PARAMETER == TryInto::<u32>::try_into(err).expect("overflow") {
                     // duplicate bind: only safe when the socket is already
                     // bound to one of our IOCP ports.
@@ -127,7 +125,7 @@ impl<'o> Operator<'o> {
             }
             debug_assert_eq!(ret, self.iocp);
             _ = BOUND_SOCKETS.insert(handle as SOCKET);
-            if SetFileCompletionNotificationModes(
+            if (*windows::SetFileCompletionNotificationModes)(
                 handle,
                 u8::try_from(FILE_SKIP_SET_EVENT_ON_HANDLE).expect("overflow"),
             ) == 0
@@ -173,7 +171,7 @@ impl<'o> Operator<'o> {
             let uninit = entries.spare_capacity_mut();
             let mut recv_count = 0;
             unsafe {
-                let ret = GetQueuedCompletionStatusEx(
+                let ret = (*windows::GetQueuedCompletionStatusEx)(
                     self.iocp,
                     uninit.as_mut_ptr().cast(),
                     uninit.len().try_into().expect("overflow"),
@@ -279,7 +277,7 @@ impl<'o> Operator<'o> {
             let mut sock_info_len = size_of::<WSAPROTOCOL_INFOW>()
                 .try_into()
                 .expect("sock_info_len overflow");
-            if getsockopt(
+            if (*windows::getsockopt)(
                 fd,
                 SOL_SOCKET,
                 SO_PROTOCOL_INFO,
@@ -311,7 +309,7 @@ impl<'o> Operator<'o> {
             overlapped.socket = socket;
             overlapped.result = -c_longlong::from(WSAENETDOWN);
             _ = OVERLAPPED_SOCKETS.insert(socket);
-            let ret = AcceptEx(
+            let ret = (*windows::AcceptEx)(
                 fd,
                 socket,
                 overlapped.accept_buf.as_mut_ptr().cast(),
@@ -322,12 +320,12 @@ impl<'o> Operator<'o> {
                 std::ptr::from_mut(overlapped).cast(),
             );
             if ret == FALSE {
-                let errno = WSAGetLastError();
+                let errno = (*windows::WSAGetLastError)();
                 if WSA_IO_PENDING != errno {
                     // Reclaim the leaked overlapped and close the pending
                     // socket before reporting the error.
                     Self::reclaim(std::ptr::from_mut(overlapped));
-                    _ = closesocket(socket);
+                    _ = (*windows::closesocket)(socket);
                     _ = OVERLAPPED_SOCKETS.remove(&socket);
                     return Err(Error::other(format!(
                         "add {syscall_name} operation failed with {errno}"
@@ -389,7 +387,7 @@ impl<'o> Operator<'o> {
                 None,
             ) == SOCKET_ERROR
             {
-                let errno = WSAGetLastError();
+                let errno = (*windows::WSAGetLastError)();
                 if WSA_IO_PENDING != errno {
                     Self::reclaim(std::ptr::from_mut(overlapped));
                     return Err(Error::other(format!(
@@ -462,7 +460,7 @@ impl<'o> Operator<'o> {
                 lpcompletionroutine,
             ) == SOCKET_ERROR
             {
-                let errno = WSAGetLastError();
+                let errno = (*windows::WSAGetLastError)();
                 if WSA_IO_PENDING != errno {
                     Self::reclaim(std::ptr::from_mut(overlapped));
                     return Err(Error::other(format!(
@@ -508,7 +506,7 @@ impl<'o> Operator<'o> {
                 None,
             ) == SOCKET_ERROR
             {
-                let errno = WSAGetLastError();
+                let errno = (*windows::WSAGetLastError)();
                 if WSA_IO_PENDING != errno {
                     Self::reclaim(std::ptr::from_mut(overlapped));
                     return Err(Error::other(format!(
@@ -581,7 +579,7 @@ impl<'o> Operator<'o> {
                 lpcompletionroutine,
             ) == SOCKET_ERROR
             {
-                let errno = WSAGetLastError();
+                let errno = (*windows::WSAGetLastError)();
                 if WSA_IO_PENDING != errno {
                     Self::reclaim(std::ptr::from_mut(overlapped));
                     return Err(Error::other(format!(
