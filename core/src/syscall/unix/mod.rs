@@ -92,6 +92,11 @@ macro_rules! impl_facade {
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
+                if !$crate::syscall::should_dispatch() {
+                    return unsafe {
+                        (*$crate::common::constants::unix::$syscall)($($arg, )*)
+                    };
+                }
                 let syscall = $crate::common::constants::SyscallName::$syscall;
                 $crate::info!("enter syscall {}", syscall);
                 if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
