@@ -20,6 +20,9 @@ pub const TASK_GLOBAL_QUEUE_BEAN: &str = "taskGlobalQueueBean";
 /// Monitor bean name.
 pub const MONITOR_BEAN: &str = "monitorBean";
 
+/// Config bean name.
+pub const CONFIG_BEAN: &str = "configBean";
+
 /// Default time slice.
 pub const SLICE: Duration = Duration::from_millis(10);
 

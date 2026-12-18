@@ -2,6 +2,8 @@ use dashmap::DashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+static INSTANCE: AtomicUsize = AtomicUsize::new(0);
+
 /// Simple bean factory.
 #[repr(C)]
 #[derive(Debug, Default)]
@@ -9,7 +11,6 @@ pub struct BeanFactory<'b>(DashMap<&'b str, usize>);
 
 impl BeanFactory<'_> {
     fn get_instance<'i>() -> &'i BeanFactory<'i> {
-        static INSTANCE: AtomicUsize = AtomicUsize::new(0);
         let mut ret = INSTANCE.load(Ordering::Relaxed);
         if ret == 0 {
             let ptr: &'i mut BeanFactory = Box::leak(Box::default());
@@ -17,6 +18,34 @@ impl BeanFactory<'_> {
             INSTANCE.store(ret, Ordering::Relaxed);
         }
         unsafe { &*(ret as *mut BeanFactory) }
+    }
+
+    /// Get the factory without initializing it; `None` before first use.
+    ///
+    /// Unlike [`Self::get_instance`], this never runs `BeanFactory::default`,
+    /// so it is safe on paths that must not trigger lazy initialization —
+    /// factory init itself calls hooked syscalls (`available_parallelism`
+    /// reads cgroup files via `read`), which would re-enter the dispatch gate.
+    fn peek_instance() -> Option<&'static BeanFactory<'static>> {
+        let ret = INSTANCE.load(Ordering::Relaxed);
+        if ret == 0 {
+            return None;
+        }
+        Some(unsafe { &*(ret as *const BeanFactory<'static>) })
+    }
+
+    /// Get the bean by name without initializing the factory.
+    ///
+    /// Returns `None` when the factory has not been initialized yet; the
+    /// factory is never initialized on this path because lazy init calls
+    /// hooked syscalls (`read` via `available_parallelism`) that would
+    /// re-enter the dispatch gate.
+    #[must_use]
+    pub fn peek_bean<B>(bean_name: &str) -> Option<&B> {
+        Self::peek_instance()?
+            .0
+            .get(bean_name)
+            .map(|ptr| unsafe { &*(*ptr as *mut c_void).cast::<B>() })
     }
 
     /// Init bean if not exists.

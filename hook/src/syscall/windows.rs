@@ -37,19 +37,10 @@ macro_rules! impl_hook {
         );
         #[allow(non_snake_case, suspicious_runtime_symbol_definitions)]
         extern "system" fn $syscall($($arg: $arg_type),*) -> $result {
-            let fn_ptr = $field_name.get().unwrap_or_else(|| {
-                panic!(
-                    "hook {} failed !",
-                    open_coroutine_core::common::constants::SyscallName::$syscall
-                )
-            });
-            if $crate::hook()
-                || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
-                || cfg!(feature = "ci")
-            {
-                return open_coroutine_core::syscall::$syscall($($arg),*);
-            }
-            (fn_ptr)($($arg),*)
+            // The trampoline is resolved eagerly in `attach`; the dispatch
+            // chain (and its facade gate) decides whether this call is
+            // dispatched or bypassed to the real entry point.
+            open_coroutine_core::syscall::$syscall($($arg),*)
         }
     }
 }

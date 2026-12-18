@@ -67,6 +67,10 @@ impl EventLoops {
     /// Init the `EventLoops`.
     pub fn init(config: &Config) {
         _ = INSTANCE.get_or_init(|| {
+            crate::common::beans::BeanFactory::init_bean(
+                crate::common::constants::CONFIG_BEAN,
+                *config,
+            );
             #[cfg(feature = "ci")]
             crate::common::ci::init();
             let loops = Self::new(

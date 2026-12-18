@@ -13,9 +13,9 @@ macro_rules! impl_hook {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static $field_name: once_cell::sync::Lazy<
+            static $field_name: std::sync::LazyLock<
                 extern "C" fn($($arg_type, )*) -> $result,
-            > = once_cell::sync::Lazy::new(|| unsafe {
+            > = std::sync::LazyLock::new(|| unsafe {
                 let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
                 let symbol = std::ffi::CString::new(String::from(syscall))
                     .unwrap_or_else(|_| panic!("can not transfer \"{syscall}\" to CString"));
@@ -29,14 +29,11 @@ macro_rules! impl_hook {
                 );
                 std::mem::transmute(ptr)
             });
-            let fn_ptr = once_cell::sync::Lazy::force(&$field_name);
-            if $crate::hook()
-                || open_coroutine_core::scheduler::SchedulableCoroutine::current().is_some()
-                || cfg!(feature = "ci")
-            {
-                return open_coroutine_core::syscall::$syscall($($arg, )*);
-            }
-            (fn_ptr)($($arg),*)
+            // Resolve and register the real entry point, then hand off to the
+            // dispatch chain unconditionally — the facade layer decides
+            // whether this call is dispatched or bypassed.
+            let _ = std::sync::LazyLock::force(&$field_name);
+            open_coroutine_core::syscall::$syscall($($arg, )*)
         }
     }
 }
