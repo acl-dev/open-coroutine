@@ -37,7 +37,10 @@ macro_rules! impl_real_syscall {
                             unsafe extern "system" fn($($arg_type),*) -> $result,
                         >(ptr)
                     },
-                    None => $($mod_name)::*::$name,
+                    None => {
+                        $($mod_name)::*::$name
+                            as unsafe extern "system" fn($($arg_type),*) -> $result
+                    }
                 }
             });
     };

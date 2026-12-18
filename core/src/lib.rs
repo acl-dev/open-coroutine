@@ -56,6 +56,12 @@
 )]
 #![doc = include_str!("../docs/en/overview.md")]
 
+// The standard `log` facade macros. The logger installed by `common::log`
+// receives them through the `log` crate, so there is a single, well-known
+// macro surface for framework and application code alike.
+#[cfg(feature = "log")]
+pub use log::{debug, error, info, trace, warn};
+
 /// Common traits and impl.
 pub mod common;
 

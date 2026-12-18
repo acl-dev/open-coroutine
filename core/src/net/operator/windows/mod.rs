@@ -214,11 +214,11 @@ impl<'o> Operator<'o> {
                         | SyscallName::WSARecv
                         | SyscallName::send
                         | SyscallName::WSASend => entry.dwNumberOfBytesTransferred.into(),
-                        // `error!` expands to nothing without the `log` feature,
-                        // leaving `other` unused in that configuration.
+                        // Without the `log` feature `error!` is a no-op, so
+                        // `other` would be unused.
                         #[allow(unused_variables)]
                         other => {
-                            crate::error!("unsupported IOCP syscall {} completed", other);
+                            crate::error!("unsupported IOCP syscall {other} completed");
                             -c_longlong::from(WSAEINVAL)
                         }
                     };

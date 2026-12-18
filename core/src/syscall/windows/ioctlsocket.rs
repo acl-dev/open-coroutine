@@ -35,7 +35,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
             return unsafe { (*crate::common::constants::windows::ioctlsocket)(fd, cmd, argp) };
         }
         let syscall = SyscallName::ioctlsocket;
-        info!("enter syscall {}", syscall);
+        info!("enter syscall {syscall}");
         if let Some(co) = SchedulableCoroutine::current() {
             _ = co.syscall((), syscall, SyscallState::Executing);
         }
@@ -47,7 +47,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for IoctlsocketSyscallFacade<I> {
         {
             error!("{} change to running state failed !", co.name());
         }
-        info!("exit syscall {}", syscall);
+        info!("exit syscall {syscall}");
         r
     }
 }

@@ -13,12 +13,8 @@ readme.workspace = true
 exclude.workspace = true
 
 [dependencies]
-tracing = { workspace = true, default-features = false, optional = true }
-tracing-subscriber = { workspace = true, features = [
-    "fmt",
-    "local-time"
-], default-features = false, optional = true }
-time = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
+time = { workspace = true, features = ["local-offset"], optional = true }
 corosensei = { workspace = true, optional = true }
 uuid = { workspace = true, features = [
     "v4",
@@ -61,6 +57,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_SystemInformation",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_WindowsProgramming",
+    "Win32_System_Console",
 ] }
 polling = { workspace = true, optional = true }
 
@@ -80,7 +77,7 @@ default = ["log", "syscall"]
 
 # Print some help log.
 # Enable for default.
-log = ["tracing", "tracing-subscriber", "time"]
+log = ["dep:log", "time"]
 
 # This feature only used in open-coroutine inner, don't use it in your project.
 ci = []

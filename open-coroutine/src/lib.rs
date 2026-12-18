@@ -54,6 +54,10 @@ use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::common::constants::SLICE;
 pub use open_coroutine_core::common::ordered_work_steal::DEFAULT_PRECEDENCE;
 pub use open_coroutine_core::config::Config;
+
+/// Logging configuration.
+#[cfg(feature = "log")]
+pub mod log;
 use open_coroutine_core::net::UserFunc;
 pub use open_coroutine_macros::*;
 use std::cmp::Ordering;

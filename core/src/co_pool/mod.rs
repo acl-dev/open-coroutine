@@ -424,7 +424,7 @@ impl<'p> CoroutinePool<'p> {
             let task_id = task.id();
             if CANCEL_TASKS.contains(&task_id) {
                 _ = CANCEL_TASKS.remove(&task_id);
-                warn!("Cancel task:{} successfully !", task_id);
+                warn!("Cancel task:{task_id} successfully !");
                 return;
             }
             if let Some(co) = SchedulableCoroutine::current() {
@@ -467,27 +467,24 @@ impl<'p> CoroutinePool<'p> {
                     .is_ok()
                 {
                     warn!(
-                        "Attempt to cancel task:{} running on coroutine:{} by thread:{}, cancelling...",
-                        task_id, co_name, pthread
+                        "Attempt to cancel task:{task_id} running on coroutine:{co_name} by thread:{pthread}, cancelling..."
                     );
                 } else {
                     error!(
-                        "Attempt to cancel task:{} running on coroutine:{} by thread:{} failed !",
-                        task_id, co_name, pthread
+                        "Attempt to cancel task:{task_id} running on coroutine:{co_name} by thread:{pthread} failed !"
                     );
                 }
             } else {
                 // 添加到待取消队列
                 Scheduler::try_cancel_coroutine(co_name);
                 warn!(
-                    "Attempt to cancel task:{} running on coroutine:{}, cancelling...",
-                    task_id, co_name
+                    "Attempt to cancel task:{task_id} running on coroutine:{co_name}, cancelling..."
                 );
             }
         } else {
             // 添加到待取消队列
             _ = CANCEL_TASKS.insert(task_id);
-            warn!("Attempt to cancel task:{}, cancelling...", task_id);
+            warn!("Attempt to cancel task:{task_id}, cancelling...");
         }
     }
 

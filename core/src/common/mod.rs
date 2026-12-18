@@ -10,8 +10,16 @@ pub mod ci;
 /// Constants.
 pub mod constants;
 
+/// Process-wide logger.
+#[cfg(feature = "log")]
+#[doc = include_str!("../../docs/en/log.md")]
+pub mod log;
+
 /// Check <https://www.rustwiki.org.cn/en/reference/introduction.html> for help information.
 pub(crate) mod macros;
+
+/// Preemption control for code that must run to completion on the current thread.
+pub(crate) mod preempt;
 
 /// `BeanFactory` impls.
 pub mod beans;
