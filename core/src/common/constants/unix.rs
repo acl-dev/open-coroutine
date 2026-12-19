@@ -7,6 +7,8 @@
 
 #![allow(non_upper_case_globals)]
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use libc::c_long;
 use libc::{
     c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
     pthread_cond_t, pthread_mutex_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
@@ -178,3 +180,10 @@ impl_real_syscall!(
     ) -> c_int
 );
 impl_real_syscall!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+// Original `libc::syscall` entry point — C-variadic like `fcntl`. The
+// interposed detour uses a fixed-arity signature (number + six args, the
+// kernel ABI maximum); this real entry keeps libc's own `fn(c_long, ...)`
+// shape and every caller passes the same six trailing arguments, which the
+// kernel reads only as far as the syscall number declares.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(syscall(number: c_long, ...) -> c_long);

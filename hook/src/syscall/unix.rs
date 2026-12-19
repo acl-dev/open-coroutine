@@ -269,3 +269,10 @@ impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
 );
+
+// `syscall()` is the only route to `SYS_futex` — no `libc::futex` symbol
+// exists — which is how std's `Mutex`/`Condvar` waits reach the hook on
+// Linux/Android. The detour keeps libc's variadic prototype; the core
+// router consumes exactly the slots each `SYS_*` number declares.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(SYSCALL, syscall(number: libc::c_long, ...) -> libc::c_long);
