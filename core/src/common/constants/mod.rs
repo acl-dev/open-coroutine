@@ -176,6 +176,10 @@ pub enum SyscallName {
     WSAPoll,
     #[cfg(unix)]
     fcntl,
+    /// Raw `libc::syscall` entry point — registry key for the generic
+    /// syscall interpose on Linux/Android, not a dispatchable syscall.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    syscall,
     /// panic!
     panicking,
     MAX,

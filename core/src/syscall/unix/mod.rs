@@ -144,13 +144,13 @@ macro_rules! impl_io_uring {
 
                 if let Ok(arc) = $crate::net::EventLoops::$syscall($($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
-                        if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
+                        if let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) = co.state()
                         {
                             let new_state = SyscallState::Suspend(u64::MAX);
-                            if co.syscall((), syscall, new_state).is_err() {
+                            if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
                                     "{} change to syscall {} {} failed !",
-                                    co.name(), syscall, new_state
+                                    co.name(), syscall_name, new_state
                                 );
                             }
                         }
@@ -160,13 +160,13 @@ macro_rules! impl_io_uring {
                         //回来的时候，系统调用已经执行完毕
                     }
                     if let Some(co) = SchedulableCoroutine::current() {
-                        if let CoroutineState::Syscall((), syscall, SyscallState::Callback) = co.state()
+                        if let CoroutineState::Syscall((), syscall_name, SyscallState::Callback) = co.state()
                         {
                             let new_state = SyscallState::Executing;
-                            if co.syscall((), syscall, new_state).is_err() {
+                            if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
                                     "{} change to syscall {} {} failed !",
-                                    co.name(), syscall, new_state
+                                    co.name(), syscall_name, new_state
                                 );
                             }
                         }
@@ -218,16 +218,16 @@ macro_rules! impl_io_uring_read {
 
                 if let Ok(arc) = $crate::net::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
-                        if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
+                        if let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) = co.state()
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
                                     .saturating_add($crate::syscall::recv_time_limit($fd))
                             );
-                            if co.syscall((), syscall, new_state).is_err() {
+                            if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
                                     "{} change to syscall {} {} failed !",
-                                    co.name(), syscall, new_state
+                                    co.name(), syscall_name, new_state
                                 );
                             }
                         }
@@ -237,7 +237,7 @@ macro_rules! impl_io_uring_read {
                         //回来的时候，系统调用已经执行完毕或者超时
                     }
                     if let Some(co) = SchedulableCoroutine::current() {
-                        if let CoroutineState::Syscall((), syscall, syscall_state) = co.state() {
+                        if let CoroutineState::Syscall((), syscall_name, syscall_state) = co.state() {
                             match syscall_state {
                                 SyscallState::Timeout => {
                                     $crate::syscall::set_errno(libc::ETIMEDOUT);
@@ -245,10 +245,10 @@ macro_rules! impl_io_uring_read {
                                 },
                                 SyscallState::Callback => {
                                     let new_state = SyscallState::Executing;
-                                    if co.syscall((), syscall, new_state).is_err() {
+                                    if co.syscall((), syscall_name, new_state).is_err() {
                                         $crate::error!(
                                             "{} change to syscall {} {} failed !",
-                                            co.name(), syscall, new_state
+                                            co.name(), syscall_name, new_state
                                         );
                                     }
                                 },
@@ -303,16 +303,16 @@ macro_rules! impl_io_uring_write {
 
                 if let Ok(arc) = $crate::net::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
-                        if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
+                        if let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) = co.state()
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
                                     .saturating_add($crate::syscall::send_time_limit($fd))
                             );
-                            if co.syscall((), syscall, new_state).is_err() {
+                            if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
                                     "{} change to syscall {} {} failed !",
-                                    co.name(), syscall, new_state
+                                    co.name(), syscall_name, new_state
                                 );
                             }
                         }
@@ -322,7 +322,7 @@ macro_rules! impl_io_uring_write {
                         //回来的时候，系统调用已经执行完毕或者超时
                     }
                     if let Some(co) = SchedulableCoroutine::current() {
-                        if let CoroutineState::Syscall((), syscall, syscall_state) = co.state() {
+                        if let CoroutineState::Syscall((), syscall_name, syscall_state) = co.state() {
                             match syscall_state {
                                 SyscallState::Timeout => {
                                     $crate::syscall::set_errno(libc::ETIMEDOUT);
@@ -330,10 +330,10 @@ macro_rules! impl_io_uring_write {
                                 },
                                 SyscallState::Callback => {
                                     let new_state = SyscallState::Executing;
-                                    if co.syscall((), syscall, new_state).is_err() {
+                                    if co.syscall((), syscall_name, new_state).is_err() {
                                         $crate::error!(
                                             "{} change to syscall {} {} failed !",
-                                            co.name(), syscall, new_state
+                                            co.name(), syscall_name, new_state
                                         );
                                     }
                                 },
@@ -862,6 +862,7 @@ syscall_mod!(
 syscall_mod!(
     pread64;
     pwrite64;
+    syscall;
 );
 syscall_mod!(
     accept;
