@@ -529,9 +529,8 @@ impl<'p> CoroutinePool<'p> {
             }
             PoolState::Stopped => return Err(Error::other("The coroutine pool is stopped !")),
         }
-        Self::init_current(self);
-        let r = self.try_timeout_schedule(timeout_time);
-        Self::clean_current();
-        r.map(|(left_time, _)| left_time)
+        let _current = Self::enter_current(self);
+        self.try_timeout_schedule(timeout_time)
+            .map(|(left_time, _)| left_time)
     }
 }

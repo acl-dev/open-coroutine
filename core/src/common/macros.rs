@@ -88,62 +88,66 @@ macro_rules! impl_current_for {
         $struct_name:ident$(<$($generic:tt $( : $trait_tt1: tt $( + $trait_tt2: tt)*)?),+>)?
     ) => {
         thread_local! {
-            static $name: crossbeam_utils::atomic::AtomicCell<std::collections::VecDeque<*const std::ffi::c_void>> =
-                const { crossbeam_utils::atomic::AtomicCell::new(std::collections::VecDeque::new()) };
+            // `Cell<*const c_void>` has no drop glue, so `current()` never
+            // registers a TLS destructor on first access — safe to probe
+            // from hooked-syscall paths, including inside std's own TLS
+            // destructor-registration window (`destructors::register` borrows
+            // a global RefCell while calling Fls/heap APIs that can re-enter
+            // hooked syscalls).
+            static $name: std::cell::Cell<*const std::ffi::c_void> =
+                const { std::cell::Cell::new(core::ptr::null()) };
+        }
+
+        /// RAII guard returned by `enter_current`: marks a value as the
+        /// innermost current on this thread and restores the previous current
+        /// on drop. Nesting works because each guard saves the value it
+        /// replaced.
+        #[must_use]
+        pub(crate) struct CurrentGuard {
+            prev: *const std::ffi::c_void,
+        }
+
+        impl CurrentGuard {
+            fn enter<T>(current: &T) -> Self {
+                let ptr = core::ptr::from_ref(current).cast::<std::ffi::c_void>();
+                Self {
+                    prev: $name.with(|c| c.replace(ptr)),
+                }
+            }
+        }
+
+        impl Drop for CurrentGuard {
+            fn drop(&mut self) {
+                _ = $name.try_with(|c| c.set(self.prev));
+            }
         }
 
         impl$(<$($generic $( : $trait_tt1 $( + $trait_tt2)*)?),+>)? $struct_name$(<$($generic),+>)? {
-            /// Init the current.
-            pub(crate) fn init_current(current: &Self) {
-                $name.with(|s| unsafe {
-                    s.as_ptr()
-                        .as_mut()
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "thread:{} init {} current failed",
-                                std::thread::current().name().unwrap_or("unknown"),
-                                stringify!($name)
-                            )
-                        })
-                        .push_front(core::ptr::from_ref(current).cast::<std::ffi::c_void>());
-                });
+            /// Marks `current` as this thread's innermost current; the
+            /// previous current is restored when the returned guard drops.
+            #[must_use]
+            pub(crate) fn enter_current(current: &Self) -> CurrentGuard {
+                CurrentGuard::enter(current)
             }
 
             /// Get the current if has.
             #[must_use]
             #[allow(unreachable_pub)]
             pub fn current<'current>() -> Option<&'current Self> {
-                $name.try_with(|s| unsafe {
-                    s.as_ptr()
-                        .as_ref()
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "thread:{} get {} current failed",
-                                std::thread::current().name().unwrap_or("unknown"),
-                                stringify!($name)
-                            )
-                        })
-                        .front()
-                        .map(|ptr| &*(*ptr).cast::<Self>())
-                })
-                .ok()
-                .flatten()
-            }
-
-            /// Clean the current.
-            pub(crate) fn clean_current() {
-                _ = $name.try_with(|s| unsafe {
-                    _ = s.as_ptr()
-                        .as_mut()
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "thread:{} clean {} current failed",
-                                std::thread::current().name().unwrap_or("unknown"),
-                                stringify!($name)
-                            )
-                        })
-                        .pop_front();
-                });
+                $name
+                    .try_with(|c| {
+                        let ptr = c.get();
+                        if ptr.is_null() {
+                            None
+                        } else {
+                            // SAFETY: the pointer was stored by `enter_current`
+                            // from a live `&Self`, and the owning guard restores
+                            // or clears it before that reference can expire.
+                            Some(unsafe { &*ptr.cast::<Self>() })
+                        }
+                    })
+                    .ok()
+                    .flatten()
             }
         }
     };

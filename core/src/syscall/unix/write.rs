@@ -36,7 +36,7 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
         buf: *const c_void,
         len: size_t,
     ) -> ssize_t {
-        if !crate::syscall::should_dispatch() {
+        if crate::syscall::is_bypass() {
             return unsafe { (*crate::common::constants::unix::write)(fd, buf, len) };
         }
         let _guard = crate::syscall::ReentrantGuard::new();

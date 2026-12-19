@@ -272,16 +272,7 @@ impl<'s> Scheduler<'s> {
         &mut self,
         timeout_time: u64,
     ) -> std::io::Result<(u64, HashMap<u64, Result<Option<usize>, &str>>)> {
-        Self::init_current(self);
-        let r = self.do_schedule(timeout_time);
-        Self::clean_current();
-        r
-    }
-
-    fn do_schedule(
-        &mut self,
-        timeout_time: u64,
-    ) -> std::io::Result<(u64, HashMap<u64, Result<Option<usize>, &str>>)> {
+        let _current = Self::enter_current(self);
         let mut results = HashMap::new();
         loop {
             let left_time = timeout_time.saturating_sub(now());
