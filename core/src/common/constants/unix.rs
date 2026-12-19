@@ -66,7 +66,7 @@ macro_rules! impl_real_syscall {
 }
 
 use libc::{
-    c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
+    c_char, c_int, c_long, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
     pthread_cond_t, pthread_mutex_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
 impl_real_syscall!(sleep(secs: c_uint) -> c_uint);
@@ -205,3 +205,65 @@ impl_real_syscall!(
     ) -> c_int
 );
 impl_real_syscall!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+
+// Original `libc::syscall` entry point — C-variadic like `fcntl`. The
+// interposed detour uses a fixed-arity signature (number + six args, the
+// kernel ABI maximum); this real entry keeps libc's own `fn(c_long, ...)`
+// shape and every caller passes the same six trailing arguments, which the
+// kernel reads only as far as the syscall number declares.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(syscall(number: c_long, ...) -> c_long);
+
+// Original `futex` entry point on platforms whose libc exports the symbol
+// (OpenBSD). Standard resolution — registry, `dlsym(RTLD_NEXT)`, then
+// `libc::futex` — via `impl_real_syscall!` like every other entry.
+#[cfg(target_os = "openbsd")]
+impl_real_syscall!(
+    futex(
+        uaddr: *mut u32,
+        op: c_int,
+        val: c_int,
+        timeout: *const timespec,
+        uaddr2: *mut u32,
+    ) -> c_int
+);
+
+/// Original `futex` entry point for Linux/Android, which export no `futex`
+/// symbol — futex is reachable only through `syscall(SYS_futex, ...)`.
+/// Hand-written rather than `impl_real_syscall!` because `libc::futex` does
+/// not exist on these targets; the fallback forwards through the resolved
+/// `syscall` pointer. The six `c_long` slots mirror the kernel ABI.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub static futex: LazyLock<
+    unsafe extern "C" fn(c_long, c_long, c_long, c_long, c_long, c_long) -> c_long,
+> = LazyLock::new(|| {
+    let ptr =
+        crate::common::constants::real_syscall_ptr(crate::common::constants::SyscallName::futex)
+            .or_else(|| unsafe {
+                let name: &str = crate::common::constants::SyscallName::futex.into();
+                let symbol = std::ffi::CString::new(name).expect("syscall name contains NUL");
+                let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                (!ptr.is_null()).then_some(ptr as usize)
+            });
+    if let Some(ptr) = ptr {
+        unsafe {
+            std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(c_long, c_long, c_long, c_long, c_long, c_long) -> c_long,
+            >(ptr)
+        }
+    } else {
+        // SAFETY: forwards to the resolved real `syscall` entry point.
+        unsafe extern "C" fn via_syscall(
+            uaddr: c_long,
+            futex_op: c_long,
+            val: c_long,
+            timeout: c_long,
+            uaddr2: c_long,
+            val3: c_long,
+        ) -> c_long {
+            unsafe { (*syscall)(libc::SYS_futex, uaddr, futex_op, val, timeout, uaddr2, val3) }
+        }
+        via_syscall
+    }
+});

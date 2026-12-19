@@ -233,3 +233,38 @@ impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
 );
+
+// `syscall()` is the only route to `SYS_futex` — no `libc::futex` symbol
+// exists — which is how std's `Mutex`/`Condvar` waits reach the hook on
+// Linux/Android. The detour uses a fixed-arity signature (number plus the
+// six kernel argument slots); the core router forwards numbers that have a
+// hooked dispatch entry into the regular chain and passes everything else
+// to the real entry point.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    SYSCALL,
+    syscall(
+        number: libc::c_long,
+        arg1: libc::c_long,
+        arg2: libc::c_long,
+        arg3: libc::c_long,
+        arg4: libc::c_long,
+        arg5: libc::c_long,
+        arg6: libc::c_long,
+    ) -> libc::c_long
+);
+
+// OpenBSD exports a real `libc::futex` symbol and std calls it directly —
+// the `syscall()` router never sees these calls, so `futex` is interposed
+// as its own symbol with the native five-argument signature.
+#[cfg(target_os = "openbsd")]
+impl_hook!(
+    FUTEX,
+    futex(
+        uaddr: *mut u32,
+        op: libc::c_int,
+        val: libc::c_int,
+        timeout: *const libc::timespec,
+        uaddr2: *mut u32,
+    ) -> libc::c_int
+);
