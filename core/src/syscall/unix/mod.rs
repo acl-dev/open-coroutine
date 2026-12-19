@@ -92,7 +92,7 @@ macro_rules! impl_facade {
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
-                if !$crate::syscall::should_dispatch() {
+                if $crate::syscall::is_bypass() {
                     return unsafe {
                         (*$crate::common::constants::unix::$syscall)($($arg, )*)
                     };

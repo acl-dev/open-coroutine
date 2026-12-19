@@ -178,7 +178,7 @@ impl Monitor {
 
     fn monitor_thread_main() {
         let monitor = Self::get_instance();
-        Self::init_current(monitor);
+        let _current = Self::enter_current(monitor);
         while MonitorState::Running == monitor.state.get() || monitor.any_notify_pending() {
             //只遍历，不删除，如果抢占调度失败，会在1ms后不断重试，相当于主动检测
             let now = now();
@@ -207,7 +207,6 @@ impl Monitor {
             //monitor线程不执行协程计算任务，每次循环至少wait 1ms
             monitor.blocker.clone().block(Duration::from_millis(1));
         }
-        Self::clean_current();
         assert_eq!(
             MonitorState::Stopping,
             monitor.state.replace(MonitorState::Stopped)

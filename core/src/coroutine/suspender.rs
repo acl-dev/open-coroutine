@@ -1,14 +1,19 @@
 use crate::common::get_timeout_time;
 use std::time::Duration;
 
+// `Cell<ManuallyDrop<..>>` has no drop glue, so first access on a thread
+// never registers a TLS destructor — these are probed from hooked-syscall
+// paths (`Suspender::current`, `timestamp`) that must stay safe inside std's
+// TLS-destructor registration window. VecDeque buffers leak at thread exit;
+// only coroutine-running threads ever allocate them.
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
-    static TIMESTAMP: crossbeam_utils::atomic::AtomicCell<std::collections::VecDeque<u64>> =
-        const { crossbeam_utils::atomic::AtomicCell::new(std::collections::VecDeque::new()) };
+    static TIMESTAMP: std::cell::Cell<std::mem::ManuallyDrop<std::collections::VecDeque<u64>>> =
+        const { std::cell::Cell::new(std::mem::ManuallyDrop::new(std::collections::VecDeque::new())) };
 
     #[allow(clippy::missing_const_for_thread_local)]
-    static CANCEL: crossbeam_utils::atomic::AtomicCell<std::collections::VecDeque<bool>> =
-        const { crossbeam_utils::atomic::AtomicCell::new(std::collections::VecDeque::new()) };
+    static CANCEL: std::cell::Cell<std::mem::ManuallyDrop<std::collections::VecDeque<bool>>> =
+        const { std::cell::Cell::new(std::mem::ManuallyDrop::new(std::collections::VecDeque::new())) };
 }
 
 impl<Param, Yield> Suspender<'_, Param, Yield> {
@@ -110,8 +115,8 @@ mod korosensei {
 
     thread_local! {
         #[allow(clippy::missing_const_for_thread_local)]
-        static SUSPENDER: crossbeam_utils::atomic::AtomicCell<VecDeque<*const std::ffi::c_void>> =
-            const { crossbeam_utils::atomic::AtomicCell::new(VecDeque::new()) };
+        static SUSPENDER: std::cell::Cell<std::mem::ManuallyDrop<VecDeque<*const std::ffi::c_void>>> =
+            const { std::cell::Cell::new(std::mem::ManuallyDrop::new(VecDeque::new())) };
     }
 
     /// Ths suspender implemented for coroutine.

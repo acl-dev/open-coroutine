@@ -406,7 +406,7 @@ impl<'e> EventLoop<'e> {
                             consumer.cpu
                         );
                     }
-                    Self::init_current(consumer);
+                    let _current = Self::enter_current(consumer);
                     while PoolState::Running == consumer.state()
                         || !consumer.is_local_empty()
                         || consumer.get_running_size() > 0
@@ -426,7 +426,6 @@ impl<'e> EventLoop<'e> {
                         _ = started.fetch_sub(1, Ordering::Release);
                         cvar.notify_one();
                     }
-                    Self::clean_current();
                     info!("{} has exited", consumer.name());
                 })?,
         );

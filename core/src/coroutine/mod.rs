@@ -212,13 +212,11 @@ where
         if let CoroutineState::Error(e) = current {
             return Ok(CoroutineState::Error(e));
         }
-        Self::init_current(self);
+        let _current = Self::enter_current(self);
         self.running()?;
         #[cfg(unix)]
         Self::setup_sigvtalrm_handler();
-        let r = self.raw_resume(arg);
-        Self::clean_current();
-        r
+        self.raw_resume(arg)
     }
 }
 

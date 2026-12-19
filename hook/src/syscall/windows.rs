@@ -209,8 +209,16 @@ unsafe fn attach() -> std::io::Result<()> {
         WSAPOLL,
         WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
     );
-    // NOTE: unhook WaitOnAddress due to stack overflow or bug
-    // impl_hook!("api-ms-win-core-synch-l1-2-0.dll", WAITONADDRESS, WaitOnAddress(address: *const c_void, compareaddress: *const c_void, addresssize: usize, dwmilliseconds: c_uint) -> BOOL);
+    impl_hook!(
+        "api-ms-win-core-synch-l1-2-0.dll",
+        WAITONADDRESS,
+        WaitOnAddress(
+            address: *const c_void,
+            compareaddress: *const c_void,
+            addresssize: usize,
+            dwmilliseconds: c_uint,
+        ) -> BOOL
+    );
 
     // Enable the hook
     unsafe { minhook::MinHook::enable_all_hooks() }
