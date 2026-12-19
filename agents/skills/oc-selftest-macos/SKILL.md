@@ -48,12 +48,12 @@ VM）用的 cmd 移植版，行序与开关一致。
 ```bash
 # macOS 宿主
 ./agents/skills/oc-selftest-macos/oc-macos-selftest.sh
-# 日志: ${TMPDIR}/oc-macos-selftest.log
+# 日志（同时输出到控制台和文件）: ${TMPDIR}/oc-macos-selftest@*.log
 
 # Fedora VM（先 prlctl start；脚本在 repo 里，prl_fs 直接可见）
 prlctl exec "Fedora 36 ARM64" \
   "su - parallels -c 'bash /media/psf/Home/Desktop/projects/open-coroutine/agents/skills/oc-selftest-macos/oc-fedora-selftest.sh'"
-# 日志: VM 内 /home/parallels/oc-fedora-selftest.log
+# 日志（同时输出到控制台和文件）: VM 内 /home/parallels/oc-fedora-selftest@*.log
 
 # Windows 11 VM（日志分两个文件，在 repo 根 log/ 下，文件名带时间戳：log\oc-windows-ci@*.log / log\oc-windows-ci-preemptive@*.log）
 prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
