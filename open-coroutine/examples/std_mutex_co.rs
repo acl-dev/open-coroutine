@@ -1,17 +1,10 @@
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use open_coroutine::task;
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use std::sync::{Arc, Mutex};
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use std::time::{Duration, Instant};
 
-// TODO(linux-futex): `std::sync::Mutex` blocks through the futex syscall on
-// Linux/Android, which is not hooked yet — enable this test there once the
-// futex interpose lands.
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn run() {
+#[open_coroutine::main(event_loop_size = 1, max_size = 2)]
+pub fn main() {
     let mutex = Box::leak(Box::new(Mutex::new(0u32)));
     let lock = mutex as *mut Mutex<u32>;
     let locked = Arc::new(AtomicBool::new(false));
@@ -53,10 +46,4 @@ fn run() {
 
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(acquired.load(Ordering::SeqCst), 1);
-}
-
-#[open_coroutine::main(event_loop_size = 1, max_size = 2)]
-pub fn main() {
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    run();
 }
