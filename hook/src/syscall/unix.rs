@@ -7,6 +7,42 @@ use std::ffi::{c_char, c_int, c_uint, c_void};
 // check https://www.rustwiki.org.cn/en/reference/introduction.html for help information
 #[allow(unused_macros)]
 macro_rules! impl_hook {
+    // C-variadic entry points (e.g. `syscall`): the `...` is matched literally.
+    // The detour keeps libc's `fn(.., ...)` prototype and forwards the
+    // caller's `va_list` to the core entry as a named `VaList` parameter —
+    // the only supported way to pass C variadic arguments through.
+    ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),+ , ...) -> $result: ty ) => {
+        #[allow(suspicious_runtime_symbol_definitions, clippy::missing_safety_doc)]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $syscall(
+            $($arg: $arg_type,)*
+            args: ...
+        ) -> $result {
+            static $field_name: std::sync::LazyLock<
+                unsafe extern "C" fn($($arg_type),*, ...) -> $result,
+            > = std::sync::LazyLock::new(|| unsafe {
+                let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
+                let symbol = std::ffi::CString::new(String::from(syscall))
+                    .unwrap_or_else(|_| panic!("can not transfer \"{syscall}\" to CString"));
+                let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
+                // Publish the real entry point so the Raw layer and internal
+                // callers reach it without re-entering this interposed symbol.
+                open_coroutine_core::common::constants::register_real_syscall(
+                    open_coroutine_core::common::constants::SyscallName::$syscall,
+                    ptr as usize,
+                );
+                std::mem::transmute(ptr)
+            });
+            // Resolve and register the real entry point, then hand off to the
+            // dispatch chain unconditionally — the facade layer decides
+            // whether this call is dispatched or bypassed.
+            let _ = std::sync::LazyLock::force(&$field_name);
+            // SAFETY: `args` is the caller's `va_list`; the core entry accepts
+            // it as a named `VaList` parameter, preserving every argument.
+            open_coroutine_core::syscall::$syscall($($arg, )* args)
+        }
+    };
     ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
         #[allow(suspicious_runtime_symbol_definitions)]
         #[unsafe(no_mangle)]
