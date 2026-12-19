@@ -1,6 +1,6 @@
 @echo off
 rem Windows port of .github/workflows/ci-preemptive.sh for
-rem x86_64-pc-windows-msvc. Same matrix rows as ci.cmd with preemptive added.
+rem x86_64-pc-windows-msvc. Same matrix rows as ci.bat with preemptive added.
 setlocal
 pushd "%~dp0..\.."
 set "ROOT=%CD%"
@@ -10,7 +10,12 @@ if not defined CARGO_TARGET_DIR set "CARGO_TARGET_DIR=%USERPROFILE%\oc-target"
 set "RUST_TEST_THREADS=1"
 set "RUST_BACKTRACE=1"
 set "FAILED="
-set "LOG=%USERPROFILE%\oc-windows-ci-preemptive.log"
+rem Timestamped log name — colons are illegal in Windows filenames, so
+rem the timestamp is @yyyyMMdd-HHmmss.
+for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "TS=@%%I"
+set "LOG=%ROOT%\log\oc-windows-ci-preemptive%TS%.log"
+if not exist "%ROOT%\log" mkdir "%ROOT%\log"
+echo ===== ci-preemptive.sh %DATE% %TIME% =====
 echo ===== ci-preemptive.sh %DATE% %TIME% ===== > "%LOG%"
 
 for %%D in (
@@ -30,6 +35,7 @@ call :run open-coroutine "--no-default-features --features iocp,preemptive,ci" "
 call :run open-coroutine "--no-default-features --features iocp,preemptive,ci" "--release"
 
 if defined FAILED exit /b 1
+echo ALL DONE
 echo ALL DONE >> "%LOG%"
 exit /b 0
 
@@ -38,12 +44,17 @@ set "PKG=%~1"
 set "FEAT=%~2"
 set "REL=%~3"
 cd /d "%ROOT%\%PKG%"
+echo ===== %PKG% %FEAT% %REL% =====
 echo ===== %PKG% %FEAT% %REL% ===== >> "%LOG%"
-cargo test --target %TARGET% %FEAT% %REL% >> "%LOG%" 2>&1
+rem StreamWriter appends UTF-8 (no BOM) while echoing live to console;
+rem $LASTEXITCODE keeps cargo's exit code for the errorlevel check below.
+powershell -NoProfile -Command "$w=[IO.StreamWriter]::new('%LOG%',$true,[Text.UTF8Encoding]::new($false)); cargo test --target %TARGET% %FEAT% %REL% 2>&1 | ForEach-Object { [string]$_; $w.WriteLine([string]$_) }; $w.Close(); exit $LASTEXITCODE"
 if errorlevel 1 (
+    echo FAIL %PKG% %FEAT% %REL%
     echo FAIL %PKG% %FEAT% %REL% >> "%LOG%"
     set "FAILED=1"
 ) else (
+    echo PASS %PKG% %FEAT% %REL%
     echo PASS %PKG% %FEAT% %REL% >> "%LOG%"
 )
 exit /b 0

@@ -36,10 +36,12 @@ triggers:
 |---|---|---|
 | `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，nightly；`RUSTUP_TOOLCHAIN=stable` 可切 stable） |
 | `oc-fedora-selftest.sh` | 本目录，Fedora VM 内（parallels 用户） | 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring） |
-| `oc-windows-selftest.cmd` | 本目录，Windows 11 VM 内 | `.github/workflows/ci.cmd` + `ci-preemptive.cmd`（Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
+| `oc-windows-selftest.bat` | 本目录，Windows 11 VM 内 | `.github/workflows/ci.bat` + `ci-preemptive.bat`（Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
 
-`.github/workflows/ci.yml` 里 Windows job 也走 `ci.cmd`/`ci-preemptive.cmd`
-（`shell: cmd`），unix job 仍走 `.sh`——两边矩阵行一致。
+`.github/workflows/ci.yml` 所有 job（含 `windows-latest`）都走 `sh ci.sh`/
+`ci-preemptive.sh`（GitHub runner 自带 Git Bash 的 sh）；`ci.bat`/
+`ci-preemptive.bat` 只是给**没有 sh 的 Windows 环境**（如 Parallels Windows
+VM）用的 cmd 移植版，行序与开关一致。
 
 调用方式：
 
@@ -53,17 +55,17 @@ prlctl exec "Fedora 36 ARM64" \
   "su - parallels -c 'bash /media/psf/Home/Desktop/projects/open-coroutine/agents/skills/oc-selftest-macos/oc-fedora-selftest.sh'"
 # 日志: VM 内 /home/parallels/oc-fedora-selftest.log
 
-# Windows 11 VM（日志分两个文件：oc-windows-ci.log / oc-windows-ci-preemptive.log）
+# Windows 11 VM（日志分两个文件，在 repo 根 log/ 下，文件名带时间戳：log\oc-windows-ci@*.log / log\oc-windows-ci-preemptive@*.log）
 prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
-  "Z:\Desktop\projects\open-coroutine\agents\skills\oc-selftest-macos\oc-windows-selftest.cmd"
-# 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "type C:\Users\dragon-zhang\oc-windows-ci.log"
+  "Z:\Desktop\projects\open-coroutine\agents\skills\oc-selftest-macos\oc-windows-selftest.bat"
+# 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "dir /b /o-d Z:\Desktop\projects\open-coroutine\log\oc-windows-ci@*.log"
 ```
 
 注意：Linux guest 的 exec 是 `bash -c` 包装；**io_uring 行在 CI 只跑
 x86_64-linux**，Fedora 是 aarch64——`oc-fedora-selftest.sh` 在跑完
 `ci.sh`/`ci-preemptive.sh` 后额外补跑 io_uring 行，结果有价值但与 CI
 不严格对应。Windows guest 未必装 Git for Windows（无 `sh.exe`），所以
-Windows 侧用 `.github/workflows/` 下的 `ci.cmd`/`ci-preemptive.cmd`，
+Windows 侧用 `.github/workflows/` 下的 `ci.bat`/`ci-preemptive.bat`，
 是 `ci.sh`/`ci-preemptive.sh` 的 cmd 移植，行序与开关一致。
 
 ## prlctl exec 用法要点（已踩过的坑）
@@ -126,7 +128,7 @@ prlctl list -i "<vm>"              # 详情
     切回 nightly：`rustup override unset`（在 repo 目录里执行）。
 - 仓库映射：`Z:` = `\\Mac\Home` → `Z:\Desktop\projects\open-coroutine`，
   同样即时可见。产物目录 `CARGO_TARGET_DIR=C:\Users\dragon-zhang\oc-target`
-  放本地磁盘（.cmd 脚本已内置）。
+  放本地磁盘（.bat 脚本已内置）。
 - **中断正在跑的 .cmd**：直接把 .cmd 文件截断即可——cmd.exe 按行读批处理，
   读到 EOF 就退出（已验证）。再 `taskkill /F /IM cargo.exe /IM rustc.exe`
   清残留。
