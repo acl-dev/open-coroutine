@@ -478,8 +478,8 @@ where
                         self.suspend(y, timestamp)?;
                         Ok(CoroutineState::Suspend(y, timestamp))
                     }
-                    CoroutineState::Syscall(y, syscall, state) => {
-                        Ok(CoroutineState::Syscall(y, syscall, state))
+                    CoroutineState::Syscall(y, syscall_name, state) => {
+                        Ok(CoroutineState::Syscall(y, syscall_name, state))
                     }
                     _ => Err(Error::other(format!(
                         "{} unexpected state {current}",

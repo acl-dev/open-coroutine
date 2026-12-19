@@ -1,5 +1,5 @@
 use crate::net::EventLoops;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 trait SleepSyscall {
@@ -7,7 +7,7 @@ trait SleepSyscall {
 }
 
 pub extern "system" fn Sleep(dw_milliseconds: u32) {
-    static CHAIN: Lazy<SleepSyscallFacade<NioSleepSyscall>> = Lazy::new(Default::default);
+    static CHAIN: LazyLock<SleepSyscallFacade<NioSleepSyscall>> = LazyLock::new(Default::default);
     CHAIN.Sleep(dw_milliseconds);
 }
 
@@ -23,15 +23,15 @@ impl SleepSyscall for NioSleepSyscall {
     extern "system" fn Sleep(&self, dw_milliseconds: u32) {
         let time = Duration::from_millis(u64::from(dw_milliseconds));
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
-            let syscall = crate::common::constants::SyscallName::Sleep;
+            let syscall_name = crate::common::constants::SyscallName::Sleep;
             let new_state = crate::common::constants::SyscallState::Suspend(
                 crate::common::get_timeout_time(time),
             );
-            if co.syscall((), syscall, new_state).is_err() {
+            if co.syscall((), syscall_name, new_state).is_err() {
                 crate::error!(
                     "{} change to syscall {} {} failed !",
                     co.name(),
-                    syscall,
+                    syscall_name,
                     new_state
                 );
             }

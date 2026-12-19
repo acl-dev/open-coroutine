@@ -43,13 +43,13 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
         if fd == libc::STDOUT_FILENO || fd == libc::STDERR_FILENO {
             return RawWriteSyscall::default().write(fd, buf, len);
         }
-        let syscall = crate::common::constants::SyscallName::write;
-        crate::info!("enter syscall {}", syscall);
+        let syscall_name = crate::common::constants::SyscallName::write;
+        crate::info!("enter syscall {}", syscall_name);
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
             let new_state = crate::common::constants::SyscallState::Executing;
-            if co.syscall((), syscall, new_state).is_err() {
+            if co.syscall((), syscall_name, new_state).is_err() {
                 crate::error!("{} change to syscall {} {} failed !",
-                    co.name(), syscall, new_state
+                    co.name(), syscall_name, new_state
                 );
             }
         }
@@ -59,7 +59,7 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
         {
             crate::error!("{} change to running state failed !", co.name());
         }
-        crate::info!("exit syscall {} {:?} {}", syscall, r, std::io::Error::last_os_error());
+        crate::info!("exit syscall {} {:?} {}", syscall_name, r, std::io::Error::last_os_error());
         r
     }
 }

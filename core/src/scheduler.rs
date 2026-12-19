@@ -9,10 +9,10 @@ use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
 #[cfg(unix)]
 use nix::sys::pthread::Pthread;
-use once_cell::sync::Lazy;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::ffi::c_longlong;
 use std::io::Error;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -82,11 +82,11 @@ impl Ord for SyscallSuspendItem {
 }
 
 #[cfg(unix)]
-static RUNNING_COROUTINES: Lazy<DashMap<u64, Pthread>> = Lazy::new(DashMap::new);
+static RUNNING_COROUTINES: LazyLock<DashMap<u64, Pthread>> = LazyLock::new(DashMap::new);
 #[cfg(windows)]
-static RUNNING_COROUTINES: Lazy<DashMap<u64, usize>> = Lazy::new(DashMap::new);
+static RUNNING_COROUTINES: LazyLock<DashMap<u64, usize>> = LazyLock::new(DashMap::new);
 
-static CANCEL_COROUTINES: Lazy<DashSet<u64>> = Lazy::new(DashSet::new);
+static CANCEL_COROUTINES: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
 /// The scheduler impls.
 #[repr(C)]
@@ -223,8 +223,8 @@ impl<'s> Scheduler<'s> {
     pub fn try_resume(&self, co_id: u64) {
         if let Some((_, co)) = self.syscall.remove(&co_id) {
             match co.state() {
-                CoroutineState::Syscall(val, syscall, SyscallState::Suspend(_)) => {
-                    co.syscall(val, syscall, SyscallState::Callback)
+                CoroutineState::Syscall(val, syscall_name, SyscallState::Suspend(_)) => {
+                    co.syscall(val, syscall_name, SyscallState::Callback)
                         .expect("change syscall state failed");
                 }
                 _ => unreachable!("try_resume unexpect CoroutineState"),
@@ -376,8 +376,8 @@ impl<'s> Scheduler<'s> {
                 && let Some((_, co)) = self.syscall.remove(&item.co_id)
             {
                 match co.state() {
-                    CoroutineState::Syscall(val, syscall, SyscallState::Suspend(_)) => {
-                        co.syscall(val, syscall, SyscallState::Timeout)?;
+                    CoroutineState::Syscall(val, syscall_name, SyscallState::Suspend(_)) => {
+                        co.syscall(val, syscall_name, SyscallState::Timeout)?;
                         self.ready.push(co);
                     }
                     _ => unreachable!("check_ready should never execute to here"),

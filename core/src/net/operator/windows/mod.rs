@@ -2,10 +2,10 @@ use crate::common::constants::{SyscallName, windows};
 use crate::common::{get_timeout_time, now};
 use crate::impl_display_by_debug;
 use dashmap::DashSet;
-use once_cell::sync::Lazy;
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::io::{Error, ErrorKind};
 use std::marker::PhantomData;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
@@ -66,13 +66,13 @@ impl_display_by_debug!(Overlapped);
 /// with `WSA_FLAG_OVERLAPPED`, or accepted via `AcceptEx`. Overlapped
 /// operations submitted for any other socket are rejected so the caller can
 /// fall back to the NIO path.
-pub(crate) static OVERLAPPED_SOCKETS: Lazy<DashSet<SOCKET>> = Lazy::new(DashSet::new);
+pub(crate) static OVERLAPPED_SOCKETS: LazyLock<DashSet<SOCKET>> = LazyLock::new(DashSet::new);
 
 /// Sockets already associated with an open-coroutine IOCP port. A socket can
 /// only be bound to one completion port; this distinguishes "already bound to
 /// us" (duplicate bind, safe to proceed) from "bound elsewhere" such as the
 /// mio selector's port (completions would be delivered where we never look).
-pub(crate) static BOUND_SOCKETS: Lazy<DashSet<SOCKET>> = Lazy::new(DashSet::new);
+pub(crate) static BOUND_SOCKETS: LazyLock<DashSet<SOCKET>> = LazyLock::new(DashSet::new);
 
 #[repr(C)]
 #[derive(Debug)]

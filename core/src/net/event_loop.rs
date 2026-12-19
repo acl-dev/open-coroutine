@@ -5,13 +5,13 @@ use crate::net::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
 use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
 use dashmap::DashSet;
-use once_cell::sync::Lazy;
 use rand::RngExt;
 use std::ffi::c_int;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Error, ErrorKind};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -107,7 +107,7 @@ impl Default for EventLoop<'_> {
     }
 }
 
-static COROUTINE_TOKENS: Lazy<DashSet<u64>> = Lazy::new(DashSet::new);
+static COROUTINE_TOKENS: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
 impl<'e> EventLoop<'e> {
     pub(super) fn new(
@@ -149,7 +149,7 @@ impl<'e> EventLoop<'e> {
         clippy::cast_possible_truncation,
         clippy::unnecessary_cast
     )]
-    fn token(syscall: SyscallName) -> u64 {
+    fn token(syscall_name: SyscallName) -> u64 {
         // Coroutine path: consistent hash of (coroutine_name).
         if let Some(co) = SchedulableCoroutine::current() {
             let co_id = co.id();
@@ -169,10 +169,10 @@ impl<'e> EventLoop<'e> {
             }
             let mut hasher = DefaultHasher::new();
             (thread_id as usize).hash(&mut hasher);
-            std::mem::discriminant(&syscall).hash(&mut hasher);
+            std::mem::discriminant(&syscall_name).hash(&mut hasher);
             let token = hasher.finish();
-            if SyscallName::nio() != syscall {
-                eprintln!("generate token:{token} for {syscall}");
+            if SyscallName::nio() != syscall_name {
+                eprintln!("generate token:{token} for {syscall_name}");
             }
             token
         }
@@ -235,14 +235,15 @@ impl<'e> EventLoop<'e> {
         if let Some(time) = left_time {
             let timestamp = crate::common::get_timeout_time(time);
             if let Some(co) = SchedulableCoroutine::current()
-                && let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
+                && let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) =
+                    co.state()
             {
                 let new_state = SyscallState::Suspend(timestamp);
-                if co.syscall((), syscall, new_state).is_err() {
+                if co.syscall((), syscall_name, new_state).is_err() {
                     error!(
                         "{} change to syscall {} {} failed !",
                         co.name(),
-                        syscall,
+                        syscall_name,
                         new_state
                     );
                 }
@@ -255,16 +256,16 @@ impl<'e> EventLoop<'e> {
             if let Some(co) = SchedulableCoroutine::current()
                 && let CoroutineState::Syscall(
                     (),
-                    syscall,
+                    syscall_name,
                     SyscallState::Callback | SyscallState::Timeout,
                 ) = co.state()
             {
                 let new_state = SyscallState::Executing;
-                if co.syscall((), syscall, new_state).is_err() {
+                if co.syscall((), syscall_name, new_state).is_err() {
                     error!(
                         "{} change to syscall {} {} failed !",
                         co.name(),
-                        syscall,
+                        syscall_name,
                         new_state
                     );
                 }

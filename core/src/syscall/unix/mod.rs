@@ -1,6 +1,6 @@
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use std::ffi::c_int;
+use std::sync::LazyLock;
 
 macro_rules! impl_syscall {
     (
@@ -13,12 +13,12 @@ macro_rules! impl_syscall {
         ) -> $result {
             cfg_if::cfg_if! {
                 if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
-                    static CHAIN: once_cell::sync::Lazy<
+                    static CHAIN: std::sync::LazyLock<
                         $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = once_cell::sync::Lazy::new(Default::default);
+                    > = std::sync::LazyLock::new(Default::default);
                 } else {
-                    static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        once_cell::sync::Lazy::new(Default::default);
+                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                        std::sync::LazyLock::new(Default::default);
                 }
             }
             CHAIN.$syscall($($arg, )*)
@@ -32,8 +32,8 @@ macro_rules! impl_syscall {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                once_cell::sync::Lazy::new(Default::default);
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                std::sync::LazyLock::new(Default::default);
             CHAIN.$syscall($($arg, )*)
         }
     };
@@ -45,8 +45,8 @@ macro_rules! impl_syscall {
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$struct_name >> =
-                once_cell::sync::Lazy::new(Default::default);
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
+                std::sync::LazyLock::new(Default::default);
             CHAIN.$syscall($($arg, )*)
         }
     };
@@ -63,12 +63,12 @@ macro_rules! impl_syscall2 {
         ) -> $result {
             cfg_if::cfg_if! {
                 if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
-                    static CHAIN: once_cell::sync::Lazy<
+                    static CHAIN: std::sync::LazyLock<
                         $facade_struct_name<$iocp_struct_name<$raw_struct_name>>
-                    > = once_cell::sync::Lazy::new(Default::default);
+                    > = std::sync::LazyLock::new(Default::default);
                 } else {
-                    static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$raw_struct_name>> =
-                        once_cell::sync::Lazy::new(Default::default);
+                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$raw_struct_name>> =
+                        std::sync::LazyLock::new(Default::default);
                 }
             }
             CHAIN.$syscall($($arg, )*)
@@ -98,13 +98,13 @@ macro_rules! impl_facade {
                     };
                 }
                 let _guard = $crate::syscall::ReentrantGuard::new();
-                let syscall = $crate::common::constants::SyscallName::$syscall;
-                $crate::info!("enter syscall {}", syscall);
+                let syscall_name = $crate::common::constants::SyscallName::$syscall;
+                $crate::info!("enter syscall {}", syscall_name);
                 if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
                     let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall, new_state).is_err() {
+                    if co.syscall((), syscall_name, new_state).is_err() {
                         $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall, new_state
+                            co.name(), syscall_name, new_state
                         );
                     }
                 }
@@ -114,7 +114,7 @@ macro_rules! impl_facade {
                         $crate::error!("{} change to running state failed !", co.name());
                     }
                 }
-                $crate::info!("exit syscall {} {:?} {}", syscall, r, std::io::Error::last_os_error());
+                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, std::io::Error::last_os_error());
                 r
             }
         }
@@ -904,9 +904,9 @@ syscall_mod!(
     unlink;
 );
 
-static SEND_TIME_LIMIT: Lazy<DashMap<c_int, u64>> = Lazy::new(Default::default);
+static SEND_TIME_LIMIT: LazyLock<DashMap<c_int, u64>> = LazyLock::new(Default::default);
 
-static RECV_TIME_LIMIT: Lazy<DashMap<c_int, u64>> = Lazy::new(Default::default);
+static RECV_TIME_LIMIT: LazyLock<DashMap<c_int, u64>> = LazyLock::new(Default::default);
 
 unsafe extern "C" {
     #[cfg(not(any(target_os = "dragonfly", target_os = "vxworks")))]

@@ -1,5 +1,5 @@
 use crate::impl_display_by_debug;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ pub const SLICE: Duration = Duration::from_millis(10);
 /// Get the cpu count
 #[must_use]
 pub fn cpu_count() -> usize {
-    static CPU_COUNT: Lazy<usize> = Lazy::new(|| {
+    static CPU_COUNT: LazyLock<usize> = LazyLock::new(|| {
         // Prefer the affinity-aware enumeration: `num_cpus::get` counts
         // online CPUs and ignores cgroup quotas / process affinity masks.
         #[cfg(feature = "net")]
@@ -262,12 +262,12 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// `windows` resolve through it so callers never re-enter the detour.
 ///
 /// This must stay const-initialized and lock-free: registration runs inside
-/// the hook's per-syscall `Lazy` initializers, and lookups run inside the
+/// the hook's per-syscall `LazyLock` initializers, and lookups run inside the
 /// `unix`/`windows` statics' initializers — both can be reached while a
 /// hooked symbol is mid-resolution. A lazily-initialized map whose
 /// constructor calls back into hooked symbols self-deadlocks (e.g.
 /// `DashMap::new` calls `available_parallelism`, which reads cgroup files
-/// via `read()` on Linux, re-entering the `read` hook's `Lazy` init on the
+/// via `read()` on Linux, re-entering the `read` hook's `LazyLock` init on the
 /// same thread). The flat array is indexed by the `SyscallName` discriminant;
 /// `panicking` is the last variant on every target, so it bounds the length.
 static REAL_SYSCALLS: [AtomicUsize; SyscallName::MAX as usize] =
@@ -295,14 +295,14 @@ pub fn register_real_syscall(name: SyscallName, ptr: usize) {
 }
 
 /// Resolved original entry points for syscalls interposed by
-/// `open-coroutine-hook` on unix. Each item is a `Lazy` fn pointer resolved
+/// `open-coroutine-hook` on unix. Each item is a `LazyLock` fn pointer resolved
 /// once — the hook registry first, then `dlsym(RTLD_NEXT)`, then the plain
 /// `libc::` symbol when no hook is installed.
 #[cfg(unix)]
 pub mod unix;
 
 /// Resolved original entry points for APIs patched by `open-coroutine-hook`
-/// on Windows. Each item is a `Lazy` fn pointer resolved once — the minhook
+/// on Windows. Each item is a `LazyLock` fn pointer resolved once — the minhook
 /// trampoline registered by the hook first, then the direct `windows_sys`
 /// import when no hook is installed.
 #[cfg(windows)]

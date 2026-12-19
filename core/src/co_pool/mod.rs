@@ -8,11 +8,11 @@ use crate::coroutine::suspender::Suspender;
 use crate::scheduler::{SchedulableCoroutine, Scheduler};
 use crate::{error, impl_current_for, impl_display_by_debug, impl_for_named, trace, warn};
 use dashmap::{DashMap, DashSet};
-use once_cell::sync::Lazy;
 use std::cell::Cell;
 use std::ffi::c_longlong;
 use std::io::{Error, ErrorKind};
 use std::ops::{Deref, DerefMut};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -27,9 +27,9 @@ mod state;
 mod creator;
 
 /// `task_id` -> `co_id`
-static RUNNING_TASKS: Lazy<DashMap<u64, u64>> = Lazy::new(DashMap::new);
+static RUNNING_TASKS: LazyLock<DashMap<u64, u64>> = LazyLock::new(DashMap::new);
 
-static CANCEL_TASKS: Lazy<DashSet<u64>> = Lazy::new(DashSet::new);
+static CANCEL_TASKS: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
 /// The coroutine pool impls.
 #[repr(C)]

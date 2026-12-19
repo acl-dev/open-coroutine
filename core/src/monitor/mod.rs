@@ -120,14 +120,14 @@ impl Monitor {
                 self.state.set(MonitorState::Running);
                 // install panic hook
                 std::panic::set_hook(Box::new(|panic_hook_info| {
-                    let syscall = crate::common::constants::SyscallName::panicking;
+                    let syscall_name = crate::common::constants::SyscallName::panicking;
                     if let Some(co) = SchedulableCoroutine::current() {
                         let new_state = crate::common::constants::SyscallState::Executing;
-                        if co.syscall((), syscall, new_state).is_err() {
+                        if co.syscall((), syscall_name, new_state).is_err() {
                             error!(
                                 "{} change to syscall {} {} failed !",
                                 co.name(),
-                                syscall,
+                                syscall_name,
                                 new_state
                             );
                         }

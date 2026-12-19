@@ -7,14 +7,14 @@
 
 #![allow(non_upper_case_globals)]
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 
 macro_rules! impl_real_syscall {
     // C-variadic entry points (e.g. `fcntl`): the `...` is matched literally.
     ($name:ident($($arg:ident : $arg_type:ty),+ , ...) -> $result:ty) => {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
-        pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*, ...) -> $result> =
-            Lazy::new(|| {
+        pub static $name: LazyLock<unsafe extern "C" fn($($arg_type),*, ...) -> $result> =
+            LazyLock::new(|| {
                 let ptr = $crate::common::constants::real_syscall_ptr(
                     $crate::common::constants::SyscallName::$name,
                 )
@@ -39,8 +39,8 @@ macro_rules! impl_real_syscall {
     };
     ($name:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $result:ty) => {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
-        pub static $name: Lazy<unsafe extern "C" fn($($arg_type),*) -> $result> =
-            Lazy::new(|| {
+        pub static $name: LazyLock<unsafe extern "C" fn($($arg_type),*) -> $result> =
+            LazyLock::new(|| {
                 let ptr = $crate::common::constants::real_syscall_ptr(
                     $crate::common::constants::SyscallName::$name,
                 )
@@ -157,8 +157,8 @@ impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
 /// pointer must stay variadic: Apple's arm64 ABI passes variadic arguments on
 /// the stack, so calling the real symbol through a fixed-arity pointer reads
 /// a garbage `mode`.
-pub static openat: Lazy<unsafe extern "C" fn(c_int, *const c_char, c_int, ...) -> c_int> =
-    Lazy::new(|| {
+pub static openat: LazyLock<unsafe extern "C" fn(c_int, *const c_char, c_int, ...) -> c_int> =
+    LazyLock::new(|| {
         let ptr = crate::common::constants::real_syscall_ptr(
             crate::common::constants::SyscallName::openat,
         )
