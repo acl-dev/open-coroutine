@@ -22,7 +22,8 @@ for d in \
     "${PROJECT_DIR}/target/${TARGET}/debug/deps" \
     "${PROJECT_DIR}/target/${TARGET}/release/deps" \
     "${PROJECT_DIR}/target/debug/deps" \
-    "${PROJECT_DIR}/target/release/deps"; do
+    "${PROJECT_DIR}/target/release/deps";
+     do
     export LD_LIBRARY_PATH="${d}:${LD_LIBRARY_PATH:-}"
     export DYLD_LIBRARY_PATH="${d}:${DYLD_LIBRARY_PATH:-}"
     export PATH="${d}:${PATH}"
@@ -30,30 +31,42 @@ done
 
 # test open-coroutine-core mod
 cd "${PROJECT_DIR}"/core
+"${CARGO}" clean
 "${CARGO}" test --target "${TARGET}" --features preemptive,ci
+"${CARGO}" clean
 "${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
 
 # test open-coroutine
 cd "${PROJECT_DIR}"/open-coroutine
+"${CARGO}" clean
 "${CARGO}" test --target "${TARGET}" --features preemptive,ci
+"${CARGO}" clean
 "${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
 
 # test io_uring
 if [ "${TARGET}" = "x86_64-unknown-linux-gnu" ]; then
     cd "${PROJECT_DIR}"/core
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci --release
     cd "${PROJECT_DIR}"/open-coroutine
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci --release
 fi
 
 # test IOCP
 if [ "${OS}" = "windows-latest" ]; then
     cd "${PROJECT_DIR}"/core
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci --release
     cd "${PROJECT_DIR}"/open-coroutine
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci
+    "${CARGO}" clean
     "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci --release
 fi

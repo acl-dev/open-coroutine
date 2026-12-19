@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 /// just for CI
 pub fn init() {
     let _ = std::thread::spawn(|| {
-        // exit after 600 seconds, just for CI
-        let sleep_time = Duration::from_secs(600);
+        // exit after 300 seconds, just for CI
+        let sleep_time = Duration::from_secs(300);
         let start_time = Instant::now();
         std::thread::sleep(sleep_time);
         let cost = Instant::now().saturating_duration_since(start_time);
