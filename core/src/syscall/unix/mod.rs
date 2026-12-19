@@ -862,6 +862,7 @@ syscall_mod!(
 syscall_mod!(
     pread64;
     pwrite64;
+    syscall;
 );
 syscall_mod!(
     accept;
