@@ -7,8 +7,10 @@
 
 #![allow(non_upper_case_globals)]
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use libc::c_long;
 use libc::{
-    c_char, c_int, c_long, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
+    c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
     pthread_cond_t, pthread_mutex_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
 use std::sync::LazyLock;

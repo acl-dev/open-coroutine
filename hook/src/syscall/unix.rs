@@ -12,9 +12,9 @@ macro_rules! impl_hook {
     // caller's `va_list` to the core entry as a named `VaList` parameter —
     // the only supported way to pass C variadic arguments through.
     ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),+ , ...) -> $result: ty ) => {
-        #[allow(suspicious_runtime_symbol_definitions)]
+        #[allow(suspicious_runtime_symbol_definitions, clippy::missing_safety_doc)]
         #[unsafe(no_mangle)]
-        pub extern "C" fn $syscall(
+        pub unsafe extern "C" fn $syscall(
             $($arg: $arg_type,)*
             args: ...
         ) -> $result {
@@ -40,7 +40,7 @@ macro_rules! impl_hook {
             let _ = std::sync::LazyLock::force(&$field_name);
             // SAFETY: `args` is the caller's `va_list`; the core entry accepts
             // it as a named `VaList` parameter, preserving every argument.
-            unsafe { open_coroutine_core::syscall::$syscall($($arg, )* args) }
+            open_coroutine_core::syscall::$syscall($($arg, )* args)
         }
     };
     ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
