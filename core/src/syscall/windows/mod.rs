@@ -1,6 +1,6 @@
 use dashmap::{DashMap, DashSet};
-use once_cell::sync::Lazy;
 use std::ffi::c_int;
+use std::sync::LazyLock;
 use windows_sys::Win32::Networking::WinSock::{
     SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
 };
@@ -16,12 +16,12 @@ macro_rules! impl_syscall {
         ) -> $result {
             cfg_if::cfg_if! {
                 if #[cfg(all(windows, feature = "iocp"))] {
-                    static CHAIN: once_cell::sync::Lazy<
+                    static CHAIN: std::sync::LazyLock<
                         $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = once_cell::sync::Lazy::new(Default::default);
+                    > = std::sync::LazyLock::new(Default::default);
                 } else {
-                    static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        once_cell::sync::Lazy::new(Default::default);
+                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                        std::sync::LazyLock::new(Default::default);
                 }
             }
             CHAIN.$syscall($($arg, )*)
@@ -35,8 +35,8 @@ macro_rules! impl_syscall {
         pub extern "system" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                once_cell::sync::Lazy::new(Default::default);
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                std::sync::LazyLock::new(Default::default);
             CHAIN.$syscall($($arg, )*)
         }
     };
@@ -48,8 +48,8 @@ macro_rules! impl_syscall {
         pub extern "system" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: once_cell::sync::Lazy<$facade_struct_name<$struct_name >> =
-                once_cell::sync::Lazy::new(Default::default);
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
+                std::sync::LazyLock::new(Default::default);
             CHAIN.$syscall($($arg, )*)
         }
     };
@@ -77,13 +77,13 @@ macro_rules! impl_facade {
                     };
                 }
                 let _guard = $crate::syscall::ReentrantGuard::new();
-                let syscall = $crate::common::constants::SyscallName::$syscall;
-                $crate::info!("enter syscall {}", syscall);
+                let syscall_name = $crate::common::constants::SyscallName::$syscall;
+                $crate::info!("enter syscall {}", syscall_name);
                 if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
                     let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall, new_state).is_err() {
+                    if co.syscall((), syscall_name, new_state).is_err() {
                         $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall, new_state
+                            co.name(), syscall_name, new_state
                         );
                     }
                 }
@@ -96,7 +96,7 @@ macro_rules! impl_facade {
                         $crate::error!("{} change to running state failed !", co.name());
                     }
                 }
-                $crate::info!("exit syscall {} {:?} {}", syscall, r, saved_errno);
+                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, saved_errno);
                 // Restore errno so callers see the correct error.
                 if let Some(e) = saved_errno.raw_os_error() {
                     $crate::syscall::set_errno(
@@ -923,11 +923,11 @@ syscall_mod!(
     WaitOnAddress
 );
 
-static NON_BLOCKING: Lazy<DashSet<SOCKET>> = Lazy::new(Default::default);
+static NON_BLOCKING: LazyLock<DashSet<SOCKET>> = LazyLock::new(Default::default);
 
-static SEND_TIME_LIMIT: Lazy<DashMap<SOCKET, u64>> = Lazy::new(Default::default);
+static SEND_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::default);
 
-static RECV_TIME_LIMIT: Lazy<DashMap<SOCKET, u64>> = Lazy::new(Default::default);
+static RECV_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::default);
 
 pub extern "system" fn reset_errno() {
     set_errno(0);

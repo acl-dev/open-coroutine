@@ -13,7 +13,6 @@ readme.workspace = true
 exclude.workspace = true
 
 [dependencies]
-once_cell.workspace = true
 open-coroutine-core.workspace = true
 
 [target.'cfg(unix)'.dependencies]

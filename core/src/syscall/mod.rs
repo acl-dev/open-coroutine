@@ -32,8 +32,7 @@ fn dispatch_depth() -> u32 {
 /// `available_parallelism`) and deadlock.
 pub(crate) fn should_dispatch() -> bool {
     (BeanFactory::peek_bean::<Config>(CONFIG_BEAN).is_some_and(Config::hook)
-        || SchedulableCoroutine::current().is_some()
-        || cfg!(feature = "ci"))
+        || SchedulableCoroutine::current().is_some())
         && dispatch_depth() == 0
 }
 

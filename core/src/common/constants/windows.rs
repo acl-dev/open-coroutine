@@ -8,8 +8,8 @@
 
 #![allow(non_upper_case_globals)]
 
-use once_cell::sync::Lazy;
 use std::ffi::c_void;
+use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Networking::WinSock::{
     FD_SET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR, SOCKET,
@@ -26,8 +26,8 @@ use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 macro_rules! impl_real_syscall {
     ($($mod_name:ident)::+, $name:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $result:ty) => {
         #[doc = concat!("Original `", stringify!($($mod_name)::*), "::", stringify!($name), "` entry point.")]
-        pub static $name: Lazy<unsafe extern "system" fn($($arg_type),*) -> $result> =
-            Lazy::new(|| {
+        pub static $name: LazyLock<unsafe extern "system" fn($($arg_type),*) -> $result> =
+            LazyLock::new(|| {
                 match $crate::common::constants::real_syscall_ptr(
                     $crate::common::constants::SyscallName::$name,
                 ) {

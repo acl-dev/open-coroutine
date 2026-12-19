@@ -28,7 +28,6 @@ educe = { workspace = true, optional = true }
 core_affinity = { workspace = true, optional = true }
 crossbeam-utils = { workspace = true, optional = true }
 cfg-if.workspace = true
-once_cell.workspace = true
 dashmap.workspace = true
 num_cpus.workspace = true
 rand.workspace = true

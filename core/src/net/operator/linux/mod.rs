@@ -10,9 +10,9 @@ use libc::{
     EBUSY, EINTR, c_char, c_int, c_uint, c_void, iovec, mode_t, msghdr, off_t, size_t, sockaddr,
     socklen_t,
 };
-use once_cell::sync::Lazy;
 use std::collections::VecDeque;
 use std::io::{Error, ErrorKind};
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,15 +20,16 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 mod tests;
 
-static SUPPORT: Lazy<bool> =
-    Lazy::new(|| crate::common::current_kernel_version() >= crate::common::kernel_version(5, 6, 0));
+static SUPPORT: LazyLock<bool> = LazyLock::new(|| {
+    crate::common::current_kernel_version() >= crate::common::kernel_version(5, 6, 0)
+});
 
 #[must_use]
 pub(crate) fn support_io_uring() -> bool {
     *SUPPORT
 }
 
-static PROBE: Lazy<Probe> = Lazy::new(|| {
+static PROBE: LazyLock<Probe> = LazyLock::new(|| {
     let mut probe = Probe::new();
     if let Ok(io_uring) = IoUring::new(2)
         && let Ok(()) = io_uring.submitter().register_probe(&mut probe)
@@ -42,7 +43,7 @@ static PROBE: Lazy<Probe> = Lazy::new(|| {
 macro_rules! support {
     ( $self:ident, $struct_name:ident, $opcode:ident, $impls:expr ) => {
         return {
-            static $struct_name: Lazy<bool> = once_cell::sync::Lazy::new(|| {
+            static $struct_name: LazyLock<bool> = std::sync::LazyLock::new(|| {
                 if $crate::net::operator::support_io_uring() {
                     return PROBE.is_supported($opcode::CODE);
                 }

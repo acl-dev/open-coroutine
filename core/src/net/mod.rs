@@ -3,10 +3,10 @@ use crate::coroutine::suspender::Suspender;
 use crate::net::event_loop::EventLoop;
 use crate::net::join::JoinHandle;
 use crate::{error, info};
-use once_cell::sync::OnceCell;
 use std::collections::VecDeque;
 use std::ffi::{c_int, c_longlong};
 use std::io::{Error, ErrorKind};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -48,7 +48,7 @@ pub mod event_loop;
 /// Task join abstraction and impl.
 pub mod join;
 
-static INSTANCE: OnceCell<EventLoops> = OnceCell::new();
+static INSTANCE: OnceLock<EventLoops> = OnceLock::new();
 
 /// The manager for `EventLoop`.
 #[repr(C)]

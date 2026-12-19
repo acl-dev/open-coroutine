@@ -1,8 +1,8 @@
 use crate::common::CondvarBlocker;
 use crate::common::constants::SLICE;
 use dashmap::{DashMap, DashSet};
-use once_cell::sync::Lazy;
 use std::ffi::c_int;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -30,15 +30,15 @@ pub(crate) trait Event {
     fn writable(&self) -> bool;
 }
 
-static TOKEN_FD: Lazy<DashMap<u64, c_int>> = Lazy::new(DashMap::new);
+static TOKEN_FD: LazyLock<DashMap<u64, c_int>> = LazyLock::new(DashMap::new);
 
-static READABLE_RECORDS: Lazy<DashSet<c_int>> = Lazy::new(DashSet::new);
+static READABLE_RECORDS: LazyLock<DashSet<c_int>> = LazyLock::new(DashSet::new);
 
-static READABLE_TOKEN_RECORDS: Lazy<DashMap<c_int, u64>> = Lazy::new(DashMap::new);
+static READABLE_TOKEN_RECORDS: LazyLock<DashMap<c_int, u64>> = LazyLock::new(DashMap::new);
 
-static WRITABLE_RECORDS: Lazy<DashSet<c_int>> = Lazy::new(DashSet::new);
+static WRITABLE_RECORDS: LazyLock<DashSet<c_int>> = LazyLock::new(DashSet::new);
 
-static WRITABLE_TOKEN_RECORDS: Lazy<DashMap<c_int, u64>> = Lazy::new(DashMap::new);
+static WRITABLE_TOKEN_RECORDS: LazyLock<DashMap<c_int, u64>> = LazyLock::new(DashMap::new);
 
 /// Events abstraction.
 pub(crate) trait EventIterator<E: Event> {

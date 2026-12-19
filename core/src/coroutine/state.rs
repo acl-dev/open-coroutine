@@ -114,19 +114,19 @@ where
     pub fn syscall(
         &self,
         val: Yield,
-        syscall: SyscallName,
+        syscall_name: SyscallName,
         syscall_state: SyscallState,
     ) -> std::io::Result<()> {
         let current = self.state();
         match current {
             CoroutineState::Running => {
-                let new_state = CoroutineState::Syscall(val, syscall, syscall_state);
+                let new_state = CoroutineState::Syscall(val, syscall_name, syscall_state);
                 let old_state = self.change_state(new_state);
                 self.on_syscall(self, old_state);
                 return Ok(());
             }
-            CoroutineState::Syscall(_, original_syscall, _) if original_syscall == syscall => {
-                let new_state = CoroutineState::Syscall(val, syscall, syscall_state);
+            CoroutineState::Syscall(_, original_syscall, _) if original_syscall == syscall_name => {
+                let new_state = CoroutineState::Syscall(val, syscall_name, syscall_state);
                 let old_state = self.change_state(new_state);
                 self.on_syscall(self, old_state);
                 return Ok(());
@@ -136,7 +136,7 @@ where
         Err(Error::other(format!(
             "{} unexpected {current}->{:?}",
             self.name(),
-            CoroutineState::<Yield, Return>::Syscall(val, syscall, syscall_state)
+            CoroutineState::<Yield, Return>::Syscall(val, syscall_name, syscall_state)
         )))
     }
 

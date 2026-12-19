@@ -25,15 +25,15 @@ impl SleepSyscall for NioSleepSyscall {
     ) -> c_uint {
         let time = Duration::from_secs(u64::from(secs));
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
-            let syscall = crate::common::constants::SyscallName::sleep;
+            let syscall_name = crate::common::constants::SyscallName::sleep;
             let new_state = crate::common::constants::SyscallState::Suspend(
                 crate::common::get_timeout_time(time),
             );
-            if co.syscall((), syscall, new_state).is_err() {
+            if co.syscall((), syscall_name, new_state).is_err() {
                 crate::error!(
                     "{} change to syscall {} {} failed !",
                     co.name(),
-                    syscall,
+                    syscall_name,
                     new_state
                 );
             }
