@@ -48,6 +48,9 @@ pub mod event_loop;
 /// Task join abstraction and impl.
 pub mod join;
 
+/// Log extension
+pub mod log;
+
 static INSTANCE: OnceLock<EventLoops> = OnceLock::new();
 
 /// The manager for `EventLoop`.
@@ -83,6 +86,7 @@ impl EventLoops {
             .expect("init default EventLoops failed !");
             #[cfg(feature = "log")]
             let _ = tracing_subscriber::fmt()
+                .with_writer(|| log::RawStdout)
                 .with_thread_names(true)
                 .with_line_number(true)
                 .with_timer(tracing_subscriber::fmt::time::OffsetTime::new(
