@@ -338,6 +338,15 @@ impl_current_for!(MONITOR, Monitor);
 pub(crate) struct MonitorListener;
 
 const NOTIFY_NODE: &str = "MONITOR_NODE";
+const LISTENER_BUSY: &str = "MONITOR_LISTENER_BUSY";
+
+struct ResetOnDrop<'a>(&'a Cell<bool>);
+
+impl Drop for ResetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
 
 impl<Yield, Return> Listener<Yield, Return> for MonitorListener {
     fn on_state_changed(
@@ -349,6 +358,21 @@ impl<Yield, Return> Listener<Yield, Return> for MonitorListener {
         if Monitor::current().is_some() {
             return;
         }
+        // `Monitor::submit` locks `blocker`; that lock is a hooked syscall
+        // when the caller is a coroutine, so the facade transitions this
+        // coroutine to `Syscall` and back to `Running`, re-entering this
+        // listener. Ignore those nested transitions: the outer callback is
+        // still running and will publish or remove the node itself.
+        if local.get::<Cell<bool>>(LISTENER_BUSY).is_none() {
+            _ = local.put(LISTENER_BUSY, Cell::new(false));
+        }
+        let Some(busy) = local.get::<Cell<bool>>(LISTENER_BUSY) else {
+            return;
+        };
+        if busy.replace(true) {
+            return;
+        }
+        let _guard = ResetOnDrop(busy);
         match new_state {
             CoroutineState::Ready => {}
             CoroutineState::Running => {
