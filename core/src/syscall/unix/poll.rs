@@ -1,4 +1,4 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use libc::{nfds_t, pollfd};
 use std::ffi::c_int;
 use std::time::Duration;

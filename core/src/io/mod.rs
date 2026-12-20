@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::coroutine::suspender::Suspender;
-use crate::net::event_loop::EventLoop;
-use crate::net::join::JoinHandle;
+use crate::io::event_loop::EventLoop;
+use crate::io::join::JoinHandle;
 use crate::{error, info};
 use std::collections::VecDeque;
 use std::ffi::{c_int, c_longlong};
@@ -48,7 +48,8 @@ pub mod event_loop;
 /// Task join abstraction and impl.
 pub mod join;
 
-/// Log extension
+/// Log extension for `tracing_subscriber`
+#[cfg(feature = "log")]
 pub mod log;
 
 static INSTANCE: OnceLock<EventLoops> = OnceLock::new();

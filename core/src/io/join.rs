@@ -1,4 +1,4 @@
-use crate::net::event_loop::EventLoop;
+use crate::io::event_loop::EventLoop;
 use std::io::{Error, ErrorKind};
 use std::sync::Arc;
 use std::time::Duration;

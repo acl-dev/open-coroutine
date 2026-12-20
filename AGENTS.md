@@ -22,7 +22,7 @@ Guidance for AI agents working in this repository.
     this — plain clippy without `-D warnings` misses what CI rejects)
   - `cargo +nightly test --all --all-features`
   - `cargo +nightly test -p open-coroutine-core --features iocp` (core unit tests)
-- Feature flags: `io_uring` (Linux), `iocp` (Windows), `completion_io` (both), `ci` (CI test mode), `net`, `preemptive`, `log`, `syscall`, `korosensei` (internal).
+- Feature flags: `io_uring` (Linux), `iocp` (Windows), `completion_io` (both), `ci` (CI test mode), `io`, `preemptive`, `log`, `syscall`, `korosensei` (internal).
 
 ### CI test matrix (`.github/workflows/ci.sh`, `ci-preemptive.sh`)
 
@@ -151,7 +151,7 @@ and `WSARecv`/`WSASend` (hand-written `Iocp*` impls — their success return is
 0 with the byte count written through `lpnumberofbytes*`, not the transferred
 count the macros return). `connect`, `select`, `WSAPoll`, file IO, etc. remain
 `Facade -> Nio -> Raw`. `socket`/`WSASocketW` create `WSA_FLAG_OVERLAPPED`
-sockets tracked in `net::operator::windows::OVERLAPPED_SOCKETS`; overlapped
+sockets tracked in `io::operator::windows::OVERLAPPED_SOCKETS`; overlapped
 ops on untracked sockets are rejected so the caller falls back to NIO
 (BUGS.md B9).
 

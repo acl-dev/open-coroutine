@@ -44,8 +44,8 @@ ci = ["open-coroutine-core/ci"]
 # Enable for default.
 preemptive = ["open-coroutine-core/preemptive"]
 
-# Provide net API abstraction and implementation.
-net = ["open-coroutine-core/net"]
+# Provide io API abstraction and implementation.
+io = ["open-coroutine-core/io"]
 
 # Provide io_uring adaptation, this feature only works in linux.
 io_uring = ["open-coroutine-core/io_uring"]

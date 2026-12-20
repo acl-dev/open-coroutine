@@ -44,7 +44,7 @@ macro_rules! support {
     ( $self:ident, $struct_name:ident, $opcode:ident, $impls:expr ) => {
         return {
             static $struct_name: LazyLock<bool> = std::sync::LazyLock::new(|| {
-                if $crate::net::operator::support_io_uring() {
+                if $crate::io::operator::support_io_uring() {
                     return PROBE.is_supported($opcode::CODE);
                 }
                 false

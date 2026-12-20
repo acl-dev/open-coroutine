@@ -131,7 +131,7 @@ macro_rules! impl_iocp {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-                if let Ok(arc) = $crate::net::EventLoops::$syscall($($arg, )*) {
+                if let Ok(arc) = $crate::io::EventLoops::$syscall($($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
                         {
@@ -215,7 +215,7 @@ macro_rules! impl_iocp_read {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-                if let Ok(arc) = $crate::net::EventLoops::$syscall($fd, $($arg, )*) {
+                if let Ok(arc) = $crate::io::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
                         {
@@ -302,7 +302,7 @@ macro_rules! impl_iocp_write {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-                if let Ok(arc) = $crate::net::EventLoops::$syscall($fd, $($arg, )*) {
+                if let Ok(arc) = $crate::io::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
                         {
@@ -404,7 +404,7 @@ macro_rules! impl_nio_read {
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
-                        if $crate::net::EventLoops::wait_read_event(
+                        if $crate::io::EventLoops::wait_read_event(
                             $fd.try_into().expect("overflow"),
                             Some(wait_time),
                         ).is_err() {
@@ -486,7 +486,7 @@ macro_rules! impl_nio_read_buf {
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
-                        if $crate::net::EventLoops::wait_read_event(
+                        if $crate::io::EventLoops::wait_read_event(
                             $fd.try_into().expect("overflow"),
                             Some(wait_time),
                         ).is_err() {
@@ -605,7 +605,7 @@ macro_rules! impl_nio_read_iovec {
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
-                            if $crate::net::EventLoops::wait_read_event(
+                            if $crate::io::EventLoops::wait_read_event(
                                 $fd.try_into().expect("overflow"),
                                 Some(wait_time)
                             ).is_err() {
@@ -710,7 +710,7 @@ macro_rules! impl_nio_write_buf {
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
-                        if $crate::net::EventLoops::wait_write_event(
+                        if $crate::io::EventLoops::wait_write_event(
                             $fd.try_into().expect("overflow"),
                             Some(wait_time),
                         ).is_err() {
@@ -827,7 +827,7 @@ macro_rules! impl_nio_write_iovec {
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
-                            if $crate::net::EventLoops::wait_write_event(
+                            if $crate::io::EventLoops::wait_write_event(
                                 $fd.try_into().expect("overflow"),
                                 Some(wait_time)
                             ).is_err() {

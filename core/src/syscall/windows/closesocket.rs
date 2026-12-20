@@ -35,8 +35,8 @@ impl<I: ClosesocketSyscall> ClosesocketSyscall for NioClosesocketSyscall<I>  {
             _ = super::RECV_TIME_LIMIT.remove(&s);
             #[cfg(feature = "iocp")]
             {
-                _ = crate::net::operator::OVERLAPPED_SOCKETS.remove(&s);
-                _ = crate::net::operator::BOUND_SOCKETS.remove(&s);
+                _ = crate::io::operator::OVERLAPPED_SOCKETS.remove(&s);
+                _ = crate::io::operator::BOUND_SOCKETS.remove(&s);
             }
         }
         r

@@ -1,4 +1,4 @@
-use crate::net::operator::Operator;
+use crate::io::operator::Operator;
 use io_uring::{IoUring, SubmissionQueue, opcode, squeue, types};
 use slab::Slab;
 use std::collections::VecDeque;

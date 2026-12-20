@@ -1,5 +1,5 @@
 use std::convert::TryInto;
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use std::ffi::{c_int, c_uint};
 use std::time::Duration;
 use windows_sys::Win32::Networking::WinSock::WSAPOLLFD;

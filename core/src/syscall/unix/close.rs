@@ -1,4 +1,4 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use std::ffi::c_int;
 
 trait CloseSyscall {

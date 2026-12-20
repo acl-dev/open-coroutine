@@ -52,8 +52,8 @@
 
 use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::config::Config;
-use open_coroutine_core::net::join::JoinHandle;
-use open_coroutine_core::net::{EventLoops, UserFunc};
+use open_coroutine_core::io::join::JoinHandle;
+use open_coroutine_core::io::{EventLoops, UserFunc};
 use open_coroutine_core::scheduler::SchedulableCoroutine;
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::time::Duration;
@@ -97,7 +97,7 @@ pub extern "C" fn task_crate(f: UserTaskFunc, param: usize, priority: c_longlong
 
 ///尝试异步取消任务
 #[unsafe(no_mangle)]
-pub extern "C" fn task_cancel(handle: &JoinHandle) -> c_longlong {
+pub extern "C" fn task_try_cancel(handle: &JoinHandle) -> c_longlong {
     match handle.id() {
         Ok(task_id) => {
             EventLoops::try_cancel_task(task_id);

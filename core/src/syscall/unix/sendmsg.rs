@@ -1,5 +1,5 @@
 use crate::common::now;
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking, send_time_limit};
 use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
