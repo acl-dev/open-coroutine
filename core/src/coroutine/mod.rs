@@ -216,6 +216,20 @@ where
         self.running()?;
         #[cfg(unix)]
         Self::setup_sigvtalrm_handler();
+        cfg_if::cfg_if! {
+            if #[cfg(feature = "preemptive")] {
+                let type_id = std::any::TypeId::of::<()>();
+                // Keep the guard alive across `raw_resume`; dropping it earlier
+                // would remove the notify node before the coroutine runs.
+                let _preempt_once = if std::any::TypeId::of::<Param>() == type_id
+                    && std::any::TypeId::of::<Yield>() == type_id
+                {
+                    Some(crate::monitor::PreemptOnce::new()?)
+                } else {
+                    None
+                };
+            }
+        }
         self.raw_resume(arg)
     }
 }

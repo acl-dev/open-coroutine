@@ -15,18 +15,18 @@ pub(super) fn install() -> io::Result<()> {
     extern "C" fn sigurg_handler(_: libc::c_int) {
         if let Ok(mut set) = SigSet::thread_get_mask() {
             //只抢占处于Running状态的协程。
-            //MonitorListener的设计理念是不对Syscall状态的协程发送信号。
-            //但由于NOTIFY_NODE移除和monitor线程遍历之间存在竞态条件，
-            //SIGURG可能在协程刚进入Syscall状态时到达。
+            //PreemptOnce的设计理念是不对Syscall状态的协程发送信号。
+            //但PreemptOnce在resume_with返回时才移除节点，而协程可能在raw_resume内先进入Syscall状态，
+            //SIGURG可能在这个窗口到达。
             //如果此时抢占，协程会被放入syscall_map但无人唤醒（因为没有io_uring/epoll注册），
             //导致死锁。
             // Skip preemption for coroutines in Syscall state.
-            // MonitorListener's design is to NOT send signals to Syscall-state
-            // coroutines. However, a race between NOTIFY_NODE removal and the
-            // monitor's queue iteration can cause SIGURG to arrive just after
-            // the coroutine entered Syscall state. If preempted here, the
-            // coroutine lands in the syscall map with no io_uring/epoll/timer
-            // registration to wake it, causing a deadlock.
+            // PreemptOnce's design is to NOT send signals to Syscall-state
+            // coroutines. However, the node is removed only when `resume_with`
+            // returns, while the coroutine may enter Syscall state inside
+            // `raw_resume`, so SIGURG can arrive in that window. If preempted
+            // here, the coroutine lands in the syscall map with no
+            // io_uring/epoll/timer registration to wake it, causing a deadlock.
             if let Some(co) = SchedulableCoroutine::current()
                 && !matches!(co.state(), CoroutineState::Running)
             {

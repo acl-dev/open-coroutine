@@ -1,8 +1,6 @@
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, MONITOR_BEAN};
+use crate::common::constants::MONITOR_BEAN;
 use crate::common::{CondvarBlocker, get_timeout_time, now};
-use crate::coroutine::listener::Listener;
-use crate::coroutine::local::CoroutineLocal;
 use crate::scheduler::SchedulableCoroutine;
 use crate::{catch, error, impl_current_for, impl_display_by_debug, info};
 use std::cell::{Cell, UnsafeCell};
@@ -194,8 +192,8 @@ impl Monitor {
                     }
                     //实际上只对陷入重度计算的协程发送信号抢占
                     //对于陷入执行系统调用的协程不发送信号(如果发送信号，会打断系统调用，进而降低总体性能)
-                    // MonitorListener::on_state_changed removes the node
-                    // when the coroutine transitions to Suspend.
+                    // The RAII preemption guard in `Coroutine::resume_with`
+                    // removes the node when the coroutine's resume span ends.
                     if !platform::preempt(thread) {
                         error!(
                             "Attempt to preempt scheduling for thread:{} failed !",
@@ -333,63 +331,25 @@ impl Monitor {
 
 impl_current_for!(MONITOR, Monitor);
 
-#[repr(C)]
+/// RAII guard for the preemption notify node of one `resume_with` span.
+///
+/// Created on the scheduling stack before entering the coroutine; dropping it
+/// removes the node when `raw_resume` returns (yield, syscall, completion,
+/// error, or unwind).
 #[derive(Debug)]
-pub(crate) struct MonitorListener;
+pub(crate) struct PreemptOnce {
+    node: NotifyNode,
+}
 
-const NOTIFY_NODE: &str = "MONITOR_NODE";
-const LISTENER_BUSY: &str = "MONITOR_LISTENER_BUSY";
-
-struct ResetOnDrop<'a>(&'a Cell<bool>);
-
-impl Drop for ResetOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.set(false);
+impl PreemptOnce {
+    pub(crate) fn new() -> std::io::Result<PreemptOnce> {
+        let timestamp = get_timeout_time(Duration::from_millis(10));
+        Monitor::submit(timestamp).map(|node| PreemptOnce { node })
     }
 }
 
-impl<Yield, Return> Listener<Yield, Return> for MonitorListener {
-    fn on_state_changed(
-        &self,
-        local: &CoroutineLocal,
-        _: CoroutineState<Yield, Return>,
-        new_state: CoroutineState<Yield, Return>,
-    ) {
-        if Monitor::current().is_some() {
-            return;
-        }
-        // `Monitor::submit` locks `blocker`; that lock is a hooked syscall
-        // when the caller is a coroutine, so the facade transitions this
-        // coroutine to `Syscall` and back to `Running`, re-entering this
-        // listener. Ignore those nested transitions: the outer callback is
-        // still running and will publish or remove the node itself.
-        if local.get::<Cell<bool>>(LISTENER_BUSY).is_none() {
-            _ = local.put(LISTENER_BUSY, Cell::new(false));
-        }
-        let Some(busy) = local.get::<Cell<bool>>(LISTENER_BUSY) else {
-            return;
-        };
-        if busy.replace(true) {
-            return;
-        }
-        let _guard = ResetOnDrop(busy);
-        match new_state {
-            CoroutineState::Ready => {}
-            CoroutineState::Running => {
-                let timestamp = get_timeout_time(Duration::from_millis(10));
-                if let Ok(node) = Monitor::submit(timestamp) {
-                    _ = local.put(NOTIFY_NODE, node);
-                }
-            }
-            CoroutineState::Suspend(_, _)
-            | CoroutineState::Syscall(_, _, _)
-            | CoroutineState::Cancelled
-            | CoroutineState::Complete(_)
-            | CoroutineState::Error(_) => {
-                if let Some(node) = local.get(NOTIFY_NODE) {
-                    _ = Monitor::remove(node);
-                }
-            }
-        }
+impl Drop for PreemptOnce {
+    fn drop(&mut self) {
+        _ = Monitor::remove(&self.node);
     }
 }
