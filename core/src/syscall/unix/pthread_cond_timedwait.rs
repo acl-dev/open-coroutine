@@ -1,5 +1,5 @@
 use crate::common::now;
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use libc::{pthread_cond_t, pthread_mutex_t, timespec};
 use std::ffi::c_int;
 use std::time::Duration;

@@ -31,7 +31,7 @@ pub fn cpu_count() -> usize {
     static CPU_COUNT: LazyLock<usize> = LazyLock::new(|| {
         // Prefer the affinity-aware enumeration: `num_cpus::get` counts
         // online CPUs and ignores cgroup quotas / process affinity masks.
-        #[cfg(feature = "net")]
+        #[cfg(feature = "io")]
         {
             if let Some(ids) = core_affinity::get_core_ids().filter(|ids| !ids.is_empty()) {
                 return ids.len();
@@ -49,7 +49,7 @@ pub fn cpu_count() -> usize {
 /// callers must index into this list, never assume ids `0..n`. Falls back to
 /// synthetic `0..cpu_count()` ids where enumeration is unsupported;
 /// `set_for_current` then fails and the caller only logs a warning.
-#[cfg(feature = "net")]
+#[cfg(feature = "io")]
 #[must_use]
 pub fn core_ids() -> Vec<core_affinity::CoreId> {
     core_affinity::get_core_ids()

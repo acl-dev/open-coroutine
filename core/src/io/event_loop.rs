@@ -1,7 +1,7 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
-use crate::net::selector::{Event, Events, Poller, Selector};
+use crate::io::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
 use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
 use dashmap::DashSet;
@@ -48,7 +48,7 @@ pub(crate) struct EventLoop<'e> {
         all(target_os = "linux", feature = "io_uring"),
         all(windows, feature = "iocp")
     ))]
-    operator: crate::net::operator::Operator<'e>,
+    operator: crate::io::operator::Operator<'e>,
     #[allow(clippy::type_complexity)]
     #[cfg(any(
         all(target_os = "linux", feature = "io_uring"),
@@ -127,7 +127,7 @@ impl<'e> EventLoop<'e> {
                 all(target_os = "linux", feature = "io_uring"),
                 all(windows, feature = "iocp")
             ))]
-            operator: crate::net::operator::Operator::new(cpu)?,
+            operator: crate::io::operator::Operator::new(cpu)?,
             #[cfg(any(
                 all(target_os = "linux", feature = "io_uring"),
                 all(windows, feature = "iocp")
@@ -304,7 +304,7 @@ impl<'e> EventLoop<'e> {
 
     #[cfg(all(target_os = "linux", feature = "io_uring"))]
     fn adapt_io_uring(&self, mut left_time: Option<Duration>) -> std::io::Result<Option<Duration>> {
-        if crate::net::operator::support_io_uring() {
+        if crate::io::operator::support_io_uring() {
             // use io_uring
             let (_count, mut cq, left) = self.operator.select(left_time, 0)?;
             // Always process CQEs: `_count` is the number of SQEs submitted, not
@@ -656,7 +656,7 @@ impl_iocp!(
 
 #[cfg(all(test, not(feature = "preemptive")))]
 mod tests {
-    use crate::net::event_loop::EventLoop;
+    use crate::io::event_loop::EventLoop;
     use std::time::Duration;
 
     #[test]

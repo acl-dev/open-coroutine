@@ -65,7 +65,7 @@ impl<I: WSASocketWSyscall> WSASocketWSyscall for NioWSASocketWSyscall<I> {
         );
         #[cfg(all(windows, feature = "iocp"))]
         if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
-            _ = crate::net::operator::OVERLAPPED_SOCKETS.insert(r);
+            _ = crate::io::operator::OVERLAPPED_SOCKETS.insert(r);
         }
         r
     }

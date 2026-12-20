@@ -54,7 +54,7 @@ use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::common::constants::SLICE;
 pub use open_coroutine_core::common::ordered_work_steal::DEFAULT_PRECEDENCE;
 pub use open_coroutine_core::config::Config;
-use open_coroutine_core::net::UserFunc;
+use open_coroutine_core::io::UserFunc;
 pub use open_coroutine_macros::*;
 use std::cmp::Ordering;
 use std::ffi::{c_int, c_longlong, c_uint, c_void};
@@ -83,14 +83,14 @@ unsafe extern "C" {
         f: UserTaskFunc,
         param: usize,
         priority: c_longlong,
-    ) -> open_coroutine_core::net::join::JoinHandle;
+    ) -> open_coroutine_core::io::join::JoinHandle;
 
-    fn task_join(handle: &open_coroutine_core::net::join::JoinHandle) -> c_longlong;
+    fn task_join(handle: &open_coroutine_core::io::join::JoinHandle) -> c_longlong;
 
-    fn task_cancel(handle: &open_coroutine_core::net::join::JoinHandle) -> c_longlong;
+    fn task_try_cancel(handle: &open_coroutine_core::io::join::JoinHandle) -> c_longlong;
 
     fn task_timeout_join(
-        handle: &open_coroutine_core::net::join::JoinHandle,
+        handle: &open_coroutine_core::io::join::JoinHandle,
         ns_time: u64,
     ) -> c_longlong;
 }
@@ -158,7 +158,7 @@ pub fn crate_task<P: 'static, R: 'static, F: FnOnce(P) -> R>(
 #[allow(missing_docs)]
 #[repr(C)]
 #[derive(Debug)]
-pub struct JoinHandle<R>(open_coroutine_core::net::join::JoinHandle, PhantomData<R>);
+pub struct JoinHandle<R>(open_coroutine_core::io::join::JoinHandle, PhantomData<R>);
 
 #[allow(missing_docs)]
 impl<R> JoinHandle<R> {
@@ -212,7 +212,7 @@ impl<R> JoinHandle<R> {
     }
 
     pub fn try_cancel(self) -> std::io::Result<()> {
-        let r = unsafe { task_cancel(&self) };
+        let r = unsafe { task_try_cancel(&self) };
         match r.cmp(&0) {
             Ordering::Equal => Ok(()),
             _ => Err(Error::other("cancel failed")),
@@ -220,20 +220,20 @@ impl<R> JoinHandle<R> {
     }
 }
 
-impl<R> From<open_coroutine_core::net::join::JoinHandle> for JoinHandle<R> {
-    fn from(val: open_coroutine_core::net::join::JoinHandle) -> Self {
+impl<R> From<open_coroutine_core::io::join::JoinHandle> for JoinHandle<R> {
+    fn from(val: open_coroutine_core::io::join::JoinHandle) -> Self {
         Self(val, PhantomData)
     }
 }
 
-impl<R> From<JoinHandle<R>> for open_coroutine_core::net::join::JoinHandle {
+impl<R> From<JoinHandle<R>> for open_coroutine_core::io::join::JoinHandle {
     fn from(val: JoinHandle<R>) -> Self {
         val.0
     }
 }
 
 impl<R> Deref for JoinHandle<R> {
-    type Target = open_coroutine_core::net::join::JoinHandle;
+    type Target = open_coroutine_core::io::join::JoinHandle;
 
     fn deref(&self) -> &Self::Target {
         &self.0

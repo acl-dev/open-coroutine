@@ -1,4 +1,4 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use std::sync::LazyLock;
 use std::time::Duration;
 

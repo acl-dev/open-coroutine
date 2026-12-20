@@ -163,8 +163,8 @@ fn main() {
     if cfg!(feature = "preemptive") {
         features.push("preemptive");
     }
-    if cfg!(feature = "net") {
-        features.push("net");
+    if cfg!(feature = "io") {
+        features.push("io");
     }
     if cfg!(feature = "io_uring") {
         features.push("io_uring");

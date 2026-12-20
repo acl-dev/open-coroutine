@@ -61,7 +61,7 @@ impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
         use crate::common::constants::{CoroutineState, SyscallState};
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-        if let Ok(arc) = crate::net::EventLoops::WSARecv(
+        if let Ok(arc) = crate::io::EventLoops::WSARecv(
             fd,
             buf,
             dwbuffercount,

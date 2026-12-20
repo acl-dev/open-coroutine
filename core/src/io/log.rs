@@ -5,11 +5,10 @@
 /// facade must not acquire any hooked lock: logging a state transition while
 /// `pthread_mutex_lock` is being dispatched would otherwise re-enter the same
 /// non-recursive mutex and deadlock.
-#[cfg(feature = "log")]
 #[derive(Debug, Copy, Clone, Default)]
 pub struct RawStdout;
 
-#[cfg(all(feature = "log", unix))]
+#[cfg(unix)]
 impl std::io::Write for RawStdout {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         use std::io::{Error, ErrorKind};
@@ -42,7 +41,7 @@ impl std::io::Write for RawStdout {
     }
 }
 
-#[cfg(all(feature = "log", windows))]
+#[cfg(windows)]
 impl std::io::Write for RawStdout {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         use std::io::{Error, ErrorKind};

@@ -34,9 +34,10 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
         cfg_if::cfg_if! {
             if #[cfg(all(windows, feature = "iocp"))] {
                 // `socket` cannot express `WSA_FLAG_OVERLAPPED`; go through
-                // `WSASocketW` so the socket supports overlapped I/O.
+                // the original `WSASocketW` entry point so the socket supports
+                // overlapped I/O without re-entering the hook detour.
                 let r = unsafe {
-                    windows_sys::Win32::Networking::WinSock::WSASocketW(
+                    (*crate::common::constants::windows::WSASocketW)(
                         domain,
                         ty,
                         protocol,
@@ -46,7 +47,7 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
                     )
                 };
                 if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
-                    _ = crate::net::operator::OVERLAPPED_SOCKETS.insert(r);
+                    _ = crate::io::operator::OVERLAPPED_SOCKETS.insert(r);
                 }
                 r
             } else {

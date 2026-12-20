@@ -1,4 +1,4 @@
-use crate::net::operator::Operator;
+use crate::io::operator::Operator;
 use slab::Slab;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};

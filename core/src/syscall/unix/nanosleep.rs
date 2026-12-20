@@ -1,4 +1,4 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::{reset_errno, set_errno};
 use libc::timespec;
 use std::ffi::c_int;
