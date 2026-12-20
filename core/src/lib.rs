@@ -70,6 +70,10 @@ pub mod coroutine;
 #[doc = include_str!("../docs/en/monitor.md")]
 mod monitor;
 
+/// Cross-platform thread interruption transport.
+#[allow(dead_code)]
+mod signal;
+
 /// Schedule many coroutines.
 pub mod scheduler;
 

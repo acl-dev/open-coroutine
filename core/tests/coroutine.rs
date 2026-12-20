@@ -306,7 +306,10 @@ fn coroutine_cancel() -> std::io::Result<()> {
         })?;
     // wait for the thread to start up
     std::thread::sleep(std::time::Duration::from_millis(500));
-    nix::sys::pthread::pthread_kill(handle.as_pthread_t(), nix::sys::signal::Signal::SIGVTALRM)?;
+    let err = unsafe { libc::pthread_kill(handle.as_pthread_t(), libc::SIGVTALRM) };
+    if err != 0 {
+        return Err(std::io::Error::from_raw_os_error(err));
+    }
     let (lock, cvar) = &*pair;
     let result = cvar
         .wait_timeout_while(

@@ -42,7 +42,6 @@ mio = { workspace = true, features = [
     "os-poll",
     "os-ext",
 ], default-features = false, optional = true }
-nix = { workspace = true, features = ["signal"] }
 libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -86,7 +85,7 @@ log = ["tracing", "tracing-subscriber", "time"]
 ci = []
 
 # low-level raw coroutine
-korosensei = ["corosensei", "uuid", "nix/pthread", "educe"]
+korosensei = ["corosensei", "uuid", "educe"]
 
 # Provide preemptive scheduling implementation.
 # Enable for default.

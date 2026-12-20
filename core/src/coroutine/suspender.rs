@@ -106,6 +106,20 @@ impl<Param> Suspender<'_, Param, ()> {
     }
 }
 
+#[cfg(unix)]
+pub(crate) extern "C" fn on_cancel(
+    _signum: libc::c_int,
+    _siginfo: *mut libc::siginfo_t,
+    _context: *mut std::ffi::c_void,
+) {
+    use crate::signal::{Signal, unblock_signal};
+    //删除对SIGVTALRM信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
+    unblock_signal(Signal::Cancel).expect("Failed to remove SIGVTALRM signal mask!");
+    if let Some(suspender) = Suspender::<(), ()>::current() {
+        suspender.cancel();
+    }
+}
+
 #[cfg(feature = "korosensei")]
 pub use korosensei::Suspender;
 #[cfg(feature = "korosensei")]
