@@ -132,7 +132,7 @@ macro_rules! impl_current_for {
 
             /// Get the current if has.
             #[must_use]
-            #[allow(unreachable_pub)]
+            #[allow(unreachable_pub, dead_code)]
             pub fn current<'current>() -> Option<&'current Self> {
                 $name
                     .try_with(|c| {

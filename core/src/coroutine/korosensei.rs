@@ -438,8 +438,7 @@ where
         let mut hasher = DefaultHasher::new();
         name.hash(&mut hasher);
         let id = hasher.finish();
-        #[allow(unused_mut)]
-        let mut co = Coroutine {
+        let co = Coroutine {
             id,
             name,
             inner,
@@ -449,14 +448,6 @@ where
             local: CoroutineLocal::default(),
             priority,
         };
-        cfg_if::cfg_if! {
-            if #[cfg(feature = "preemptive")] {
-                let type_id = std::any::TypeId::of::<()>();
-                if std::any::TypeId::of::<Param>() == type_id && std::any::TypeId::of::<Yield>() == type_id {
-                    co.add_listener(crate::monitor::MonitorListener);
-                }
-            }
-        }
         Ok(co)
     }
 

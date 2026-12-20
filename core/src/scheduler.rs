@@ -291,7 +291,7 @@ impl<'s> Scheduler<'s> {
                 cfg_if::cfg_if! {
                     if #[cfg(windows)] {
                         let current_thread = unsafe {
-                            windows_sys::Win32::System::Threading::GetCurrentThread()
+                            windows_sys::Win32::System::Threading::GetCurrentThreadId()
                         } as usize;
                     } else {
                         let current_thread = nix::sys::pthread::pthread_self();
