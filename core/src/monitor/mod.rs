@@ -145,7 +145,10 @@ impl Monitor {
                         error!("{} change to running state failed !", co.name());
                     }
                 }));
-                platform::install()?;
+                crate::signal::register_handler(
+                    crate::signal::Signal::Preempt,
+                    platform::on_preempt,
+                )?;
                 // start the monitor thread
                 let monitor = unsafe { &mut *self.thread.get() };
                 *monitor = MaybeUninit::new(
@@ -194,7 +197,7 @@ impl Monitor {
                     //对于陷入执行系统调用的协程不发送信号(如果发送信号，会打断系统调用，进而降低总体性能)
                     // The RAII preemption guard in `Coroutine::resume_with`
                     // removes the node when the coroutine's resume span ends.
-                    if !platform::preempt(thread) {
+                    if !crate::signal::send_to_thread(thread, crate::signal::Signal::Preempt) {
                         error!(
                             "Attempt to preempt scheduling for thread:{} failed !",
                             thread
@@ -278,7 +281,7 @@ impl Monitor {
         if cached != usize::MAX {
             return Ok(cached);
         }
-        let thread = platform::current_thread_id();
+        let thread = crate::signal::current_thread_id();
         for (c, chunk_ptr) in instance.notify_chunks.iter().enumerate() {
             let mut ptr = chunk_ptr.load(Ordering::Acquire);
             if ptr.is_null() {

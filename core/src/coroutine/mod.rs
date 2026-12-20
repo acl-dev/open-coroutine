@@ -144,41 +144,6 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
             callback,
         )
     }
-
-    /// handle SIGVTALRM
-    #[cfg(unix)]
-    fn setup_sigvtalrm_handler() {
-        use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static CANCEL_HANDLER_INITED: AtomicBool = AtomicBool::new(false);
-        if CANCEL_HANDLER_INITED
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            extern "C" fn sigvtalrm_handler<Param, Yield>(_: libc::c_int) {
-                if let Ok(mut set) = SigSet::thread_get_mask() {
-                    //删除对SIGVTALRM信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
-                    set.remove(Signal::SIGVTALRM);
-                    set.thread_set_mask()
-                        .expect("Failed to remove SIGVTALRM signal mask!");
-                    if let Some(suspender) = suspender::Suspender::<Param, Yield>::current() {
-                        suspender.cancel();
-                    }
-                }
-            }
-            // install SIGVTALRM signal handler
-            let mut set = SigSet::empty();
-            set.add(Signal::SIGVTALRM);
-            let sa = SigAction::new(
-                SigHandler::Handler(sigvtalrm_handler::<Param, Yield>),
-                SaFlags::SA_RESTART,
-                set,
-            );
-            unsafe {
-                _ = sigaction(Signal::SIGVTALRM, &sa).expect("install SIGVTALRM handler failed !");
-            }
-        }
-    }
 }
 
 impl<Yield, Return> Coroutine<'_, (), Yield, Return>
@@ -215,7 +180,8 @@ where
         let _current = Self::enter_current(self);
         self.running()?;
         #[cfg(unix)]
-        Self::setup_sigvtalrm_handler();
+        crate::signal::register_handler(crate::signal::Signal::Cancel, suspender::on_cancel)
+            .expect("install SIGVTALRM handler failed !");
         cfg_if::cfg_if! {
             if #[cfg(feature = "preemptive")] {
                 let type_id = std::any::TypeId::of::<()>();

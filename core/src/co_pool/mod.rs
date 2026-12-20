@@ -460,20 +460,18 @@ impl<'p> CoroutinePool<'p> {
             let co_name = *info;
             // todo windows support
             #[allow(unused_variables)]
-            if let Some(pthread) = Scheduler::get_scheduling_thread(co_name) {
-                // 发送SIGVTALRM信号，在运行时取消任务
+            if let Some(thread) = Scheduler::get_scheduling_thread(co_name) {
+                // 发送取消信号，在运行时取消任务
                 #[cfg(unix)]
-                if nix::sys::pthread::pthread_kill(pthread, nix::sys::signal::Signal::SIGVTALRM)
-                    .is_ok()
-                {
+                if crate::signal::send_to_thread(thread, crate::signal::Signal::Cancel) {
                     warn!(
                         "Attempt to cancel task:{} running on coroutine:{} by thread:{}, cancelling...",
-                        task_id, co_name, pthread
+                        task_id, co_name, thread
                     );
                 } else {
                     error!(
                         "Attempt to cancel task:{} running on coroutine:{} by thread:{} failed !",
-                        task_id, co_name, pthread
+                        task_id, co_name, thread
                     );
                 }
             } else {
