@@ -4,11 +4,15 @@ use std::sync::OnceLock;
 
 static PREEMPT_HANDLER: OnceLock<Handler> = OnceLock::new();
 static CANCEL_HANDLER: OnceLock<Handler> = OnceLock::new();
+#[cfg(test)]
+static TEST_HANDLER: OnceLock<Handler> = OnceLock::new();
 
 fn handler_slot(signal: Signal) -> &'static OnceLock<Handler> {
     match signal {
         Signal::Preempt => &PREEMPT_HANDLER,
         Signal::Cancel => &CANCEL_HANDLER,
+        #[cfg(test)]
+        Signal::Test => &TEST_HANDLER,
     }
 }
 
@@ -313,70 +317,3 @@ std::arch::global_asm!(
     "add esp, 8",
     "ret",
 );
-
-#[cfg(test)]
-mod tests {
-    use super::super::{SIGURG, SIGVTALRM};
-    use super::Signal;
-
-    #[test]
-    fn test_signal_conversion() {
-        assert_eq!(std::ffi::c_int::from(Signal::Preempt), SIGURG);
-        assert_eq!(std::ffi::c_int::from(Signal::Cancel), SIGVTALRM);
-        assert_eq!(Signal::try_from(SIGURG), Ok(Signal::Preempt));
-        assert_eq!(Signal::try_from(SIGVTALRM), Ok(Signal::Cancel));
-        assert!(Signal::try_from(2).is_err());
-    }
-
-    #[test]
-    fn test_handler_signum() -> std::io::Result<()> {
-        use std::ffi::c_int;
-        use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-        use std::sync::mpsc;
-        use std::time::{Duration, Instant};
-
-        static RECEIVED: AtomicI32 = AtomicI32::new(-1);
-        static READY: AtomicBool = AtomicBool::new(false);
-        static DONE: AtomicBool = AtomicBool::new(false);
-
-        extern "C" fn handler(signum: c_int) {
-            RECEIVED.store(signum, Ordering::Release);
-        }
-
-        crate::signal::register_handler(Signal::Cancel, handler)?;
-
-        let (tx, rx) = mpsc::channel();
-        let handle = std::thread::Builder::new()
-            .name("handler_target".to_string())
-            .spawn(move || {
-                tx.send(super::current_thread_id()).expect("send thread id");
-                drop(tx);
-                READY.store(true, Ordering::Release);
-                while RECEIVED.load(Ordering::Acquire) < 0 {
-                    std::hint::spin_loop();
-                }
-                DONE.store(true, Ordering::Release);
-            })?;
-        let thread = rx.recv().expect("recv thread id");
-        while !READY.load(Ordering::Acquire) {
-            std::hint::spin_loop();
-        }
-        assert!(
-            super::send_to_thread(thread, Signal::Cancel),
-            "send_to_thread should hijack the target thread"
-        );
-
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while RECEIVED.load(Ordering::Acquire) < 0 {
-            assert!(Instant::now() < deadline, "handler was not invoked");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(
-            RECEIVED.load(Ordering::Acquire),
-            c_int::from(Signal::Cancel)
-        );
-        handle.join().expect("join thread");
-        assert!(DONE.load(Ordering::Acquire));
-        Ok(())
-    }
-}
