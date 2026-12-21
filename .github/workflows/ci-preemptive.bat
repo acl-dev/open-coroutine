@@ -46,6 +46,15 @@ set "REL=%~3"
 cd /d "%ROOT%\%PKG%"
 echo ===== %PKG% %FEAT% %REL% =====
 echo ===== %PKG% %FEAT% %REL% ===== >> "%LOG%"
+rem Keep the CI row order identical to ci-preemptive.sh: clean before every
+rem row so stale hook DLLs / incremental artifacts can never leak across rows.
+cargo clean
+if errorlevel 1 (
+    echo FAIL %PKG% %FEAT% %REL% ^(cargo clean^)
+    echo FAIL %PKG% %FEAT% %REL% ^(cargo clean^) >> "%LOG%"
+    set "FAILED=1"
+    exit /b 0
+)
 rem StreamWriter appends UTF-8 (no BOM) while echoing live to console;
 rem $LASTEXITCODE keeps cargo's exit code for the errorlevel check below.
 powershell -NoProfile -Command "$w=[IO.StreamWriter]::new('%LOG%',$true,[Text.UTF8Encoding]::new($false)); cargo test --target %TARGET% %FEAT% %REL% 2>&1 | ForEach-Object { [string]$_; $w.WriteLine([string]$_) }; $w.Close(); exit $LASTEXITCODE"

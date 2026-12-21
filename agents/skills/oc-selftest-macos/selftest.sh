@@ -6,7 +6,7 @@
 #   3. macOS host          (oc-macos-selftest.sh, native)
 # Only one VM runs at a time; each VM is stopped after its step finishes
 # (success or failure). Usage:
-#   ./oc-selftest.sh [fedora] [windows] [macos]
+#   ./selftest.sh [fedora] [windows] [macos]
 # With no args all three run in the order above. RUSTUP_TOOLCHAIN is
 # passed through to the macOS host script (default nightly there).
 set -uo pipefail

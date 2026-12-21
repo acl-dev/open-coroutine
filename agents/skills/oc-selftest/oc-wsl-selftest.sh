@@ -12,7 +12,7 @@
 #   log/oc-wsl-ci@<ts>.log            — sync + ci.sh
 #   log/oc-wsl-ci-preemptive@<ts>.log — ci-preemptive.sh
 # via tee.
-# Invoked by oc-selftest.bat through `tr -d '\r' | bash`, so CRLF line
+# Invoked by selftest.bat through `tr -d '\r' | bash`, so CRLF line
 # endings in this file are tolerated — but keep edits LF-clean anyway.
 
 set -uo pipefail
@@ -20,7 +20,7 @@ set -uo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
 # Repo root resolution order:
-#   1. OC_SRC env — set by oc-selftest.bat (repo root already in /mnt/... form,
+#   1. OC_SRC env — set by selftest.bat (repo root already in /mnt/... form,
 #      produced by wslpath). Required when this script is fed via stdin
 #      (`tr -d '\r' | bash`), where BASH_SOURCE is unavailable.
 #   2. Script location — <repo>/agents/skills/oc-selftest/oc-wsl-selftest.sh

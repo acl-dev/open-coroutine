@@ -37,7 +37,7 @@ triggers:
 | `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，nightly；`RUSTUP_TOOLCHAIN=stable` 可切 stable） |
 | `oc-fedora-selftest.sh` | 本目录，Fedora VM 内（parallels 用户） | 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring） |
 | `oc-windows-selftest.bat` | 本目录，Windows 11 VM 内 | `.github/workflows/ci.bat` + `ci-preemptive.bat`（Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
-| `oc-selftest.sh` | 本目录，macOS 宿主直接跑 | **总控**：顺序跑 fedora → windows → macos 三个入口（`oc-selftest.sh fedora windows` 可选子集），每步结束自动 `prlctl stop` 对应 VM，全程只有一台 VM 在跑 |
+| `selftest.sh` | 本目录，macOS 宿主直接跑 | **总控**：顺序跑 fedora → windows → macos 三个入口（`selftest.sh fedora windows` 可选子集），每步结束自动 `prlctl stop` 对应 VM，全程只有一台 VM 在跑 |
 
 `.github/workflows/ci.yml` 所有 job（含 `windows-latest`）都走 `sh ci.sh`/
 `ci-preemptive.sh`（GitHub runner 自带 Git Bash 的 sh）；`ci.bat`/
@@ -69,8 +69,8 @@ prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
 # 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "dir /b /o-d Z:\Desktop\projects\open-coroutine\log\oc-windows-ci@*.log"
 
 # 一键全量（推荐）：自动起停 VM、串行 fedora→windows→macos，
-# 每步结束关 VM；可传子集如 ./oc-selftest.sh fedora macos
-./agents/skills/oc-selftest-macos/oc-selftest.sh
+# 每步结束关 VM；可传子集如 ./selftest.sh fedora macos
+./agents/skills/oc-selftest-macos/selftest.sh
 # 汇总日志: repo 根 log/oc-selftest-summary@*.log
 ```
 
