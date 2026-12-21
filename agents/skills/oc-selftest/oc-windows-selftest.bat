@@ -51,5 +51,8 @@ if defined FAILED (
 ) else (
     echo ===== WINDOWS SELF-TEST ALL DONE =====
 )
+rem Keep the window open when double-clicked; selftest.bat sets
+rem OC_SELFTEST_SUB=1 around the call to skip this.
+if not defined OC_SELFTEST_SUB if not "%OC_SELFTEST_NO_PAUSE%"=="1" pause
 if defined FAILED exit /b 1
 exit /b 0

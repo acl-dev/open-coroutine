@@ -4,8 +4,9 @@ rem Mirrors agents/skills/oc-selftest-macos/selftest.sh: runs the two
 rem environment runners SERIALLY and keeps a summary log:
 rem   1. windows - Windows host: lint/doc + ci.bat + ci-preemptive.bat
 rem      (oc-windows-selftest.bat in this directory)
-rem   2. wsl     - WSL Linux: sync ~/oc from this checkout, ci.sh + ci-preemptive.sh
-rem      (oc-wsl-selftest.sh in this directory)
+rem   2. wsl     - WSL Linux: oc-wsl-selftest.bat wraps
+rem      oc-wsl-selftest.sh (sync ~/oc from this checkout, ci.sh +
+rem      ci-preemptive.sh)
 rem
 rem Usage: run from anywhere -
 rem   agents\skills\oc-selftest\selftest.bat [windows] [wsl]
@@ -29,7 +30,6 @@ set "SUMMARY_LOG=%ROOT%\log\oc-selftest-summary%TS%.log"
 echo ===== oc-selftest %DATE% %TIME% ===== > "%SUMMARY_LOG%"
 
 set "FAILED="
-set "WSL_DISTRO=podman-machine-default"
 
 if "%~1"=="" (
     call :step_windows
@@ -54,8 +54,10 @@ goto :next_arg
 :step_windows
 echo.
 echo ########## windows ##########
+set "OC_SELFTEST_SUB=1"
 call "%SCRIPT_DIR%oc-windows-selftest.bat"
 set "RC=%ERRORLEVEL%"
+set "OC_SELFTEST_SUB="
 if "%RC%"=="0" (
     echo [windows] success
     echo [windows] success>>"%SUMMARY_LOG%"
@@ -69,24 +71,10 @@ exit /b 0
 :step_wsl
 echo.
 echo ########## wsl ##########
-wsl -d %WSL_DISTRO% -- true >nul 2>&1
-if errorlevel 1 (
-    echo WSL distro "%WSL_DISTRO%" not available - Linux self-test CANNOT run.
-    echo Install/enable WSL and create the distro first ^(see SKILL.md^).
-    set "RC=1"
-    goto :wsl_record
-)
-rem Resolve the repo paths inside WSL via wslpath - no hardcoded
-rem /mnt/c prefix, works wherever this checkout lives. Forward slashes
-rem are required: wsl.exe arg passing eats backslashes.
-set "ROOT_F=%ROOT:\=/%"
-for /f "delims=" %%P in ('wsl -d %WSL_DISTRO% -- /usr/sbin/wslpath -u "%ROOT_F%"') do set "WSL_ROOT=%%P"
-for /f "delims=" %%P in ('wsl -d %WSL_DISTRO% -- /usr/sbin/wslpath -u "%ROOT_F%/agents/skills/oc-selftest/oc-wsl-selftest.sh"') do set "WSL_SCRIPT=%%P"
-rem The .sh is piped through tr so CRLF endings are harmless; OC_SRC
-rem hands it the repo root (already in /mnt/... form).
-wsl -d %WSL_DISTRO% -- bash -c "tr -d '\r' < %WSL_SCRIPT% | OC_SRC=%WSL_ROOT% bash"
-if errorlevel 1 (set "RC=1") else (set "RC=0")
-:wsl_record
+set "OC_SELFTEST_SUB=1"
+call "%SCRIPT_DIR%oc-wsl-selftest.bat"
+set "RC=%ERRORLEVEL%"
+set "OC_SELFTEST_SUB="
 if "%RC%"=="0" (
     echo [wsl] success
     echo [wsl] success>>"%SUMMARY_LOG%"

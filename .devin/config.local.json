@@ -37,7 +37,11 @@
       "Exec(iconv)",
       "Exec(git branch)",
       "Exec(bash)",
-      "Exec(taskkill)"
+      "Exec(taskkill)",
+      "Exec(fd)",
+      "Exec(git merge-base)",
+      "Exec(xxd)",
+      "Exec(git)"
     ]
   }
 }

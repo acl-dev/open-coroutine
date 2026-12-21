@@ -1,12 +1,12 @@
 #!/bin/bash
 # macOS-side orchestrator for the full local self-test.
 # Runs the three existing self-test entry points SERIALLY:
-#   1. Fedora 36 ARM64 VM  (oc-fedora-selftest.sh via prlctl)
-#   2. Windows 11 VM       (oc-windows-selftest.bat via prlctl)
-#   3. macOS host          (oc-macos-selftest.sh, native)
+#   1. macOS host          (oc-macos-selftest.sh, native)
+#   2. Fedora 36 ARM64 VM  (oc-fedora-selftest.sh via prlctl)
+#   3. Windows 11 VM       (oc-windows-selftest.bat via prlctl)
 # Only one VM runs at a time; each VM is stopped after its step finishes
 # (success or failure). Usage:
-#   ./selftest.sh [fedora] [windows] [macos]
+#   ./selftest.sh [macos] [fedora] [windows]
 # With no args all three run in the order above. RUSTUP_TOOLCHAIN is
 # passed through to the macOS host script (default nightly there).
 set -uo pipefail
@@ -28,7 +28,7 @@ STOP_WAIT_SECS=120 # max wait for prlctl stop before --kill
 
 FAILED=0
 SELECTED=("$@")
-[ ${#SELECTED[@]} -eq 0 ] && SELECTED=(fedora windows macos)
+[ ${#SELECTED[@]} -eq 0 ] && SELECTED=(macos fedora windows)
 
 log() { echo; echo "########## $* ##########"; }
 
