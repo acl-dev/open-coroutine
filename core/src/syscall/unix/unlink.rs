@@ -1,20 +1,8 @@
 use std::ffi::{c_char, c_int};
 
-trait LinkSyscall {
-    extern "C" fn unlink(
-        &self,
-        src: *const c_char
-    ) -> c_int;
-}
-
-impl_syscall!(UnlinkSyscallFacade, RawUnlinkSyscall,
-    unlink(src: *const c_char) -> c_int
-);
-
-impl_facade!(UnlinkSyscallFacade, LinkSyscall,
-    unlink(src: *const c_char) -> c_int
-);
-
-impl_raw!(RawUnlinkSyscall, LinkSyscall,
-    unlink(src: *const c_char) -> c_int
+impl_unpreemptive_syscall!(
+    UnlinkSyscall,
+    UnlinkSyscallFacade,
+    RawUnlinkSyscall,
+    unlink(path: *const c_char) -> c_int
 );

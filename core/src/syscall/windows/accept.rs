@@ -2,20 +2,12 @@ use std::convert::TryInto;
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{SOCKADDR, SOCKET};
 
-trait AcceptSyscall {
-    extern "system" fn accept(
-        &self,
-        fd: SOCKET,
-        address: *mut SOCKADDR,
-        address_len: *mut c_int,
-    ) -> SOCKET;
-}
-
-impl_syscall!(AcceptSyscallFacade, IocpAcceptSyscall, NioAcceptSyscall, RawAcceptSyscall,
-    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
-);
-
-impl_facade!(AcceptSyscallFacade, AcceptSyscall,
+impl_unpreemptive_syscall!(
+    AcceptSyscall,
+    AcceptSyscallFacade,
+    IocpAcceptSyscall,
+    impl_nio_read!(NioAcceptSyscall),
+    RawAcceptSyscall,
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );
 
@@ -114,11 +106,3 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
         self.inner.accept(fd, address, address_len)
     }
 }
-
-impl_nio_read!(NioAcceptSyscall, AcceptSyscall,
-    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
-);
-
-impl_raw!(RawAcceptSyscall, AcceptSyscall,
-    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
-);

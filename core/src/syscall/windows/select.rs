@@ -3,28 +3,11 @@ use std::ffi::c_int;
 use std::time::Duration;
 use windows_sys::Win32::Networking::WinSock::{FD_SET, TIMEVAL};
 
-trait SelectSyscall {
-    extern "system" fn select(
-        &self,
-        nfds: c_int,
-        readfds: *mut FD_SET,
-        writefds: *mut FD_SET,
-        errorfds: *mut FD_SET,
-        timeout: *mut TIMEVAL,
-    ) -> c_int;
-}
-
-impl_syscall!(SelectSyscallFacade, NioSelectSyscall, RawSelectSyscall,
-    select(
-        nfds: c_int,
-        readfds: *mut FD_SET,
-        writefds: *mut FD_SET,
-        errorfds: *mut FD_SET,
-        timeout: *mut TIMEVAL
-    ) -> c_int
-);
-
-impl_facade!(SelectSyscallFacade, SelectSyscall,
+impl_unpreemptive_syscall!(
+    SelectSyscall,
+    SelectSyscallFacade,
+    NioSelectSyscall,
+    RawSelectSyscall,
     select(
         nfds: c_int,
         readfds: *mut FD_SET,
@@ -109,13 +92,3 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawSelectSyscall, SelectSyscall,
-    select(
-        nfds: c_int,
-        readfds: *mut FD_SET,
-        writefds: *mut FD_SET,
-        errorfds: *mut FD_SET,
-        timeout: *mut TIMEVAL
-    ) -> c_int
-);

@@ -3,30 +3,11 @@ use windows_sys::Win32::Networking::WinSock::{
     IPPROTO, SOCKET, WINSOCK_SOCKET_TYPE, WSAPROTOCOL_INFOW,
 };
 
-trait WSASocketWSyscall {
-    extern "system" fn WSASocketW(
-        &self,
-        domain: c_int,
-        ty: WINSOCK_SOCKET_TYPE,
-        protocol: IPPROTO,
-        lpprotocolinfo: *const WSAPROTOCOL_INFOW,
-        g: c_uint,
-        dw_flags: c_uint,
-    ) -> SOCKET;
-}
-
-impl_syscall!(WSASocketWSyscallFacade, NioWSASocketWSyscall, RawWSASocketWSyscall,
-    WSASocketW(
-        domain: c_int,
-        ty: WINSOCK_SOCKET_TYPE,
-        protocol: IPPROTO,
-        lpprotocolinfo: *const WSAPROTOCOL_INFOW,
-        g: c_uint,
-        dw_flags: c_uint
-    ) -> SOCKET
-);
-
-impl_facade!(WSASocketWSyscallFacade, WSASocketWSyscall,
+impl_unpreemptive_syscall!(
+    WSASocketWSyscall,
+    WSASocketWSyscallFacade,
+    NioWSASocketWSyscall,
+    RawWSASocketWSyscall,
     WSASocketW(
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,
@@ -70,14 +51,3 @@ impl<I: WSASocketWSyscall> WSASocketWSyscall for NioWSASocketWSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawWSASocketWSyscall, WSASocketWSyscall,
-    WSASocketW(
-        domain: c_int,
-        ty: WINSOCK_SOCKET_TYPE,
-        protocol: IPPROTO,
-        lpprotocolinfo: *const WSAPROTOCOL_INFOW,
-        g: c_uint,
-        dw_flags: c_uint
-    ) -> SOCKET
-);

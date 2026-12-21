@@ -158,6 +158,31 @@ pub enum SyscallName {
     openat,
     link,
     unlink,
+    stat,
+    lstat,
+    fstat,
+    fstatat,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    stat64,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    lstat64,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    fstat64,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    fstatat64,
+    #[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+    statx,
+    mmap,
+    munmap,
+    sigaction,
+    pthread_sigmask,
+    sigprocmask,
+    pthread_kill,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    gettid,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    tgkill,
+    getpid,
     pthread_cond_timedwait,
     pthread_mutex_trylock,
     pthread_mutex_lock,

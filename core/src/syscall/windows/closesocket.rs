@@ -1,15 +1,11 @@
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::SOCKET;
 
-trait ClosesocketSyscall {
-    extern "system" fn closesocket(&self, s: SOCKET) -> c_int;
-}
-
-impl_syscall!(ClosesocketSyscallFacade, NioClosesocketSyscall, RawClosesocketSyscall,
-    closesocket(s: SOCKET) -> c_int
-);
-
-impl_facade!(ClosesocketSyscallFacade, ClosesocketSyscall,
+impl_unpreemptive_syscall!(
+    ClosesocketSyscall,
+    ClosesocketSyscallFacade,
+    NioClosesocketSyscall,
+    RawClosesocketSyscall,
     closesocket(s: SOCKET) -> c_int
 );
 
@@ -42,7 +38,3 @@ impl<I: ClosesocketSyscall> ClosesocketSyscall for NioClosesocketSyscall<I>  {
         r
     }
 }
-
-impl_raw!(RawClosesocketSyscall, ClosesocketSyscall,
-    closesocket(s: SOCKET) -> c_int
-);

@@ -5,24 +5,12 @@ use libc::{sockaddr, socklen_t};
 use std::ffi::{c_int, c_void};
 use std::io::Error;
 
-trait ConnectSyscall {
-    extern "C" fn connect(
-        &self,
-        fd: c_int,
-        address: *const sockaddr,
-        len: socklen_t,
-    ) -> c_int;
-}
-
-impl_syscall!(ConnectSyscallFacade, IoUringConnectSyscall, NioConnectSyscall, RawConnectSyscall,
-    connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
-);
-
-impl_facade!(ConnectSyscallFacade, ConnectSyscall,
-    connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
-);
-
-impl_io_uring_write!(IoUringConnectSyscall, ConnectSyscall,
+impl_unpreemptive_syscall!(
+    ConnectSyscall,
+    ConnectSyscallFacade,
+    impl_io_uring_write!(IoUringConnectSyscall),
+    NioConnectSyscall,
+    RawConnectSyscall,
     connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
 );
 
@@ -106,7 +94,3 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawConnectSyscall, ConnectSyscall,
-    connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
-);
