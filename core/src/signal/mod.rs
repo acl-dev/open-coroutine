@@ -17,6 +17,15 @@ const SIGURG: i32 = 16;
 /// Cancellation signal number, aligned with Unix `SIGVTALRM`.
 const SIGVTALRM: i32 = 26;
 
+/// Test-only delivery signal; must not collide with `Preempt`/`Cancel`.
+///
+/// Dedicated slot so tests never race the first-registration-wins slots
+/// claimed by `monitor` (`Preempt`) or `Coroutine::resume_with` (`Cancel`).
+#[cfg(all(test, not(windows)))]
+const SIGTEST: i32 = libc::SIGUSR1;
+#[cfg(all(test, windows))]
+const SIGTEST: i32 = 30;
+
 /// Logical thread-interruption signal.
 ///
 /// The numbers match Unix signal values and do not collide with Windows CRT
@@ -29,6 +38,9 @@ pub(crate) enum Signal {
     Preempt = SIGURG,
     /// Cancel the coroutine running on the target thread.
     Cancel = SIGVTALRM,
+    /// Test-only delivery signal; never registered outside tests.
+    #[cfg(test)]
+    Test = SIGTEST,
 }
 
 impl From<Signal> for std::ffi::c_int {
@@ -36,6 +48,8 @@ impl From<Signal> for std::ffi::c_int {
         match signal {
             Signal::Preempt => SIGURG,
             Signal::Cancel => SIGVTALRM,
+            #[cfg(test)]
+            Signal::Test => SIGTEST,
         }
     }
 }
@@ -47,6 +61,8 @@ impl TryFrom<std::ffi::c_int> for Signal {
         match signal {
             SIGURG => Ok(Self::Preempt),
             SIGVTALRM => Ok(Self::Cancel),
+            #[cfg(test)]
+            SIGTEST => Ok(Self::Test),
             _ => Err(()),
         }
     }
@@ -84,4 +100,118 @@ pub(crate) fn current_thread_id() -> usize {
 #[cfg(unix)]
 pub(crate) fn unblock_signal(signal: Signal) -> std::io::Result<()> {
     platform::unblock_signal(signal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SIGTEST, SIGURG, SIGVTALRM, Signal, current_thread_id, register_handler, send_to_thread,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    use super::unblock_signal;
+
+    #[test]
+    fn test_signal_conversion() {
+        assert_eq!(std::ffi::c_int::from(Signal::Preempt), SIGURG);
+        assert_eq!(std::ffi::c_int::from(Signal::Cancel), SIGVTALRM);
+        assert_eq!(Signal::try_from(SIGURG), Ok(Signal::Preempt));
+        assert_eq!(Signal::try_from(SIGVTALRM), Ok(Signal::Cancel));
+        assert!(Signal::try_from(2).is_err());
+        assert_eq!(std::ffi::c_int::from(Signal::Test), SIGTEST);
+        assert_eq!(Signal::try_from(SIGTEST), Ok(Signal::Test));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_unblock_signal() -> std::io::Result<()> {
+        fn blocked(signal: libc::c_int) -> bool {
+            let mut current: libc::sigset_t = unsafe { std::mem::zeroed() };
+            unsafe {
+                assert_eq!(
+                    libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &raw mut current,),
+                    0
+                );
+                libc::sigismember(&raw const current, signal) == 1
+            }
+        }
+
+        unsafe {
+            let mut original: libc::sigset_t = std::mem::zeroed();
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &raw mut original,),
+                0
+            );
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            assert_eq!(libc::sigemptyset(&raw mut set), 0);
+            assert_eq!(libc::sigaddset(&raw mut set, libc::SIGURG), 0);
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut(),),
+                0
+            );
+            assert!(blocked(libc::SIGURG));
+            unblock_signal(Signal::Preempt)?;
+            assert!(!blocked(libc::SIGURG));
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_SETMASK, &raw const original, std::ptr::null_mut(),),
+                0
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_handler_delivery() -> std::io::Result<()> {
+        static RECEIVED: AtomicI32 = AtomicI32::new(-1);
+        static DONE: AtomicBool = AtomicBool::new(false);
+
+        #[cfg(unix)]
+        extern "C" fn handler(
+            signum: libc::c_int,
+            _siginfo: *mut libc::siginfo_t,
+            _context: *mut std::ffi::c_void,
+        ) {
+            RECEIVED.store(signum, Ordering::Release);
+        }
+        #[cfg(windows)]
+        extern "C" fn handler(signum: std::ffi::c_int) {
+            RECEIVED.store(signum, Ordering::Release);
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name("signal_test_target".to_string())
+            .spawn(move || {
+                tx.send(current_thread_id()).expect("send thread id");
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while RECEIVED.load(Ordering::Acquire) < 0 && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                DONE.store(true, Ordering::Release);
+            })?;
+        let thread = rx.recv().expect("recv thread id");
+
+        // Unregistered signals must not be delivered (unix would kill the
+        // process on a default-disposition signal).
+        assert!(!send_to_thread(thread, Signal::Test));
+
+        register_handler(Signal::Test, handler)?;
+        assert!(send_to_thread(thread, Signal::Test));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while RECEIVED.load(Ordering::Acquire) < 0 {
+            assert!(Instant::now() < deadline, "handler was not invoked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            RECEIVED.load(Ordering::Acquire),
+            std::ffi::c_int::from(Signal::Test)
+        );
+        handle.join().expect("join thread");
+        assert!(DONE.load(Ordering::Acquire));
+        Ok(())
+    }
 }
