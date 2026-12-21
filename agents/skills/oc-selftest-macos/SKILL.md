@@ -37,28 +37,41 @@ triggers:
 | `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，nightly；`RUSTUP_TOOLCHAIN=stable` 可切 stable） |
 | `oc-fedora-selftest.sh` | 本目录，Fedora VM 内（parallels 用户） | 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring） |
 | `oc-windows-selftest.bat` | 本目录，Windows 11 VM 内 | `.github/workflows/ci.bat` + `ci-preemptive.bat`（Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
+| `oc-selftest.sh` | 本目录，macOS 宿主直接跑 | **总控**：顺序跑 fedora → windows → macos 三个入口（`oc-selftest.sh fedora windows` 可选子集），每步结束自动 `prlctl stop` 对应 VM，全程只有一台 VM 在跑 |
 
 `.github/workflows/ci.yml` 所有 job（含 `windows-latest`）都走 `sh ci.sh`/
 `ci-preemptive.sh`（GitHub runner 自带 Git Bash 的 sh）；`ci.bat`/
 `ci-preemptive.bat` 只是给**没有 sh 的 Windows 环境**（如 Parallels Windows
 VM）用的 cmd 移植版，行序与开关一致。
 
+日志约定与 Windows 开发机一致：**全部写到仓库根 `log/`**（已被
+`.gitignore` 的 `/log/` 忽略，不入库，手动清理），文件名带
+`@yyyyMMdd-HHmmss` 时间戳——`oc-macos-selftest@*.log`、
+`oc-fedora-selftest@*.log`（VM 内经 prl_fs 写回同一目录）、
+`oc-windows-ci@*.log` / `oc-windows-ci-preemptive@*.log`（ci*.bat 写）、
+`oc-selftest-summary@*.log`（总控汇总）。
+
 调用方式：
 
 ```bash
 # macOS 宿主
 ./agents/skills/oc-selftest-macos/oc-macos-selftest.sh
-# 日志（同时输出到控制台和文件）: ${TMPDIR}/oc-macos-selftest@*.log
+# 日志（同时输出到控制台和文件）: repo 根 log/oc-macos-selftest@*.log
 
 # Fedora VM（先 prlctl start；脚本在 repo 里，prl_fs 直接可见）
 prlctl exec "Fedora 36 ARM64" \
   "su - parallels -c 'bash /media/psf/Home/Desktop/projects/open-coroutine/agents/skills/oc-selftest-macos/oc-fedora-selftest.sh'"
-# 日志（同时输出到控制台和文件）: VM 内 /home/parallels/oc-fedora-selftest@*.log
+# 日志（同时输出到控制台和文件）: repo 根 log/oc-fedora-selftest@*.log（经 prl_fs 写回）
 
 # Windows 11 VM（日志分两个文件，在 repo 根 log/ 下，文件名带时间戳：log\oc-windows-ci@*.log / log\oc-windows-ci-preemptive@*.log）
 prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
   "Z:\Desktop\projects\open-coroutine\agents\skills\oc-selftest-macos\oc-windows-selftest.bat"
 # 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "dir /b /o-d Z:\Desktop\projects\open-coroutine\log\oc-windows-ci@*.log"
+
+# 一键全量（推荐）：自动起停 VM、串行 fedora→windows→macos，
+# 每步结束关 VM；可传子集如 ./oc-selftest.sh fedora macos
+./agents/skills/oc-selftest-macos/oc-selftest.sh
+# 汇总日志: repo 根 log/oc-selftest-summary@*.log
 ```
 
 注意：Linux guest 的 exec 是 `bash -c` 包装；**io_uring 行在 CI 只跑
