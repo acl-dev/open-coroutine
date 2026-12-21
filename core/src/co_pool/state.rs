@@ -1,6 +1,7 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::constants::PoolState;
 use std::io::Error;
+use std::sync::atomic::Ordering;
 
 impl CoroutinePool<'_> {
     /// running -> stopping
@@ -21,7 +22,7 @@ impl CoroutinePool<'_> {
 
     /// Get the state of this coroutine.
     pub fn state(&self) -> PoolState {
-        self.state.get()
+        self.state.load(Ordering::Acquire)
     }
 
     fn change_state(
@@ -34,13 +35,12 @@ impl CoroutinePool<'_> {
             return Ok(old_state);
         }
         if current == old_state {
-            assert_eq!(old_state, self.state.replace(new_state));
+            assert_eq!(old_state, self.state.swap(new_state, Ordering::AcqRel));
             return Ok(old_state);
         }
         Err(Error::other(format!(
-            "{} unexpected {current}->{:?}",
-            self.name(),
-            new_state
+            "{} unexpected {current}->{new_state:?}",
+            self.name()
         )))
     }
 }
