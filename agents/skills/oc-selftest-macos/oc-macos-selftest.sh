@@ -9,8 +9,11 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly}"
 export CROSS=0 TARGET=aarch64-apple-darwin OS=macos PROJECT_DIR="$ROOT"
 TS="$(date +@%Y%m%d-%H%M%S)"
-LOG_DIR="${TMPDIR:-/tmp}"
-LOG="${LOG_DIR%/}/oc-macos-selftest${TS}.log"
+# Logs live in the repo's gitignored log/ dir (same convention as the
+# Windows dev machine), not TMPDIR — they survive reboots for review.
+LOG_DIR="$ROOT/log"
+mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/oc-macos-selftest${TS}.log"
 FAILED=0
 : > "$LOG"
 

@@ -9,8 +9,16 @@ ROOT=/media/psf/Home/Desktop/projects/open-coroutine
 export CARGO_TARGET_DIR=/home/parallels/oc-target
 export CROSS=0 TARGET=aarch64-unknown-linux-gnu OS=linux PROJECT_DIR="$ROOT"
 export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
+# ci.sh only puts \$PROJECT_DIR/target/*/deps on the loader path, but
+# CARGO_TARGET_DIR redirects artifacts to oc-target — doctest binaries
+# run from a temp dir and would not find libopen_coroutine_hook.so.
+# ci.sh prepends its own dirs and preserves this suffix.
+export LD_LIBRARY_PATH="$CARGO_TARGET_DIR/$TARGET/debug/deps:$CARGO_TARGET_DIR/$TARGET/release/deps:$CARGO_TARGET_DIR/debug/deps:$CARGO_TARGET_DIR/release/deps:${LD_LIBRARY_PATH:-}"
 TS="$(date +@%Y%m%d-%H%M%S)"
-LOG="/home/parallels/oc-fedora-selftest${TS}.log"
+# Log into the repo's gitignored log/ dir via the prl_fs share (same
+# convention as the Windows dev machine) instead of \$HOME.
+mkdir -p "$ROOT/log"
+LOG="$ROOT/log/oc-fedora-selftest${TS}.log"
 FAILED=0
 : > "$LOG"
 
