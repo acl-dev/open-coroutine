@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Exec(cargo)",
+      "Exec(find)",
+      "Exec(xargs ls)",
+      "Exec(ls)",
+      "Exec(git remote)",
+      "Exec(curl)",
+      "Exec(rustup target)",
+      "Exec(rustc)",
+      "Exec(head)",
+      "Exec(python)",
+      "Exec(paste)",
+      "Exec(node)",
+      "Exec(:)",
+      "Exec(sleep)",
+      "Exec(break)",
+      "Exec(RUST_TEST_THREADS=1 cargo)",
+      "Exec(git show)",
+      "Exec(git grep)",
+      "Exec(git diff)",
+      "Exec(perl)",
+      "Exec(./spike2.exe)",
+      "Exec(./spike3.exe)",
+      "Exec(git status)",
+      "Exec(rustup toolchain)",
+      "Exec(\"C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/ThirdParty/Python3/Win64/python.exe\")",
+      "Exec(git worktree)",
+      "Exec(cp)",
+      "Exec(gh run)",
+      "Exec(cygpath)",
+      "Exec(wsl)",
+      "Exec(timeout)",
+      "Exec(git log)",
+      "Exec(comm)",
+      "Exec(iconv)",
+      "Exec(git branch)",
+      "Exec(bash)",
+      "Exec(taskkill)"
+    ]
+  }
+}
