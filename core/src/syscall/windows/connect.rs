@@ -5,20 +5,11 @@ use std::ffi::c_int;
 use std::io::Error;
 use windows_sys::Win32::Networking::WinSock::{getpeername, getsockopt, SO_ERROR, SOCKADDR, SOCKET, SOL_SOCKET, WSAEALREADY, WSAEINPROGRESS, WSAEINTR, WSAETIMEDOUT, WSAEWOULDBLOCK};
 
-trait ConnectSyscall {
-    extern "system" fn connect(
-        &self,
-        fd: SOCKET,
-        address: *const SOCKADDR,
-        len: c_int,
-    ) -> c_int;
-}
-
-impl_syscall!(ConnectSyscallFacade, NioConnectSyscall, RawConnectSyscall,
-    connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
-);
-
-impl_facade!(ConnectSyscallFacade, ConnectSyscall,
+impl_unpreemptive_syscall!(
+    ConnectSyscall,
+    ConnectSyscallFacade,
+    NioConnectSyscall,
+    RawConnectSyscall,
     connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
 );
 
@@ -104,7 +95,3 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawConnectSyscall, ConnectSyscall,
-    connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
-);

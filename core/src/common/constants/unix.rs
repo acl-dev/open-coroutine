@@ -178,3 +178,55 @@ impl_real_syscall!(
     ) -> c_int
 );
 impl_real_syscall!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+impl_real_syscall!(stat(path: *const c_char, buf: *mut libc::stat) -> c_int);
+impl_real_syscall!(lstat(path: *const c_char, buf: *mut libc::stat) -> c_int);
+impl_real_syscall!(fstat(fildes: c_int, buf: *mut libc::stat) -> c_int);
+impl_real_syscall!(
+    fstatat(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat, flags: c_int) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_real_syscall!(stat64(path: *const c_char, buf: *mut libc::stat64) -> c_int);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_real_syscall!(lstat64(path: *const c_char, buf: *mut libc::stat64) -> c_int);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_real_syscall!(fstat64(fildes: c_int, buf: *mut libc::stat64) -> c_int);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_real_syscall!(
+    fstatat64(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat64, flags: c_int) -> c_int
+);
+#[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+impl_real_syscall!(
+    statx(
+        dirfd: c_int,
+        pathname: *const c_char,
+        flags: c_int,
+        mask: c_uint,
+        statxbuf: *mut libc::statx,
+    ) -> c_int
+);
+impl_real_syscall!(
+    mmap(
+        addr: *mut c_void,
+        len: size_t,
+        prot: c_int,
+        flags: c_int,
+        fd: c_int,
+        offset: off_t,
+    ) -> *mut c_void
+);
+impl_real_syscall!(munmap(addr: *mut c_void, len: size_t) -> c_int);
+impl_real_syscall!(
+    sigaction(signum: c_int, act: *const libc::sigaction, oldact: *mut libc::sigaction) -> c_int
+);
+impl_real_syscall!(
+    pthread_sigmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+);
+impl_real_syscall!(
+    sigprocmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+);
+impl_real_syscall!(pthread_kill(thread: libc::pthread_t, sig: c_int) -> c_int);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(gettid() -> libc::pid_t);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_real_syscall!(tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int);
+impl_real_syscall!(getpid() -> libc::pid_t);

@@ -2,32 +2,12 @@ use std::ffi::{c_int, c_uint};
 use windows_sys::Win32::Networking::WinSock::{LPWSAOVERLAPPED_COMPLETION_ROUTINE, SOCKET, WSABUF};
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
-trait WSASendSyscall {
-    extern "system" fn WSASend(
-        &self,
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
-    ) -> c_int;
-}
-
-impl_syscall!(WSASendSyscallFacade, IocpWSASendSyscall, NioWSASendSyscall, RawWSASendSyscall,
-    WSASend(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);
-
-impl_facade!(WSASendSyscallFacade, WSASendSyscall,
+impl_unpreemptive_syscall!(
+    WSASendSyscall,
+    WSASendSyscallFacade,
+    IocpWSASendSyscall,
+    impl_nio_write_iovec!(NioWSASendSyscall),
+    RawWSASendSyscall,
     WSASend(
         fd: SOCKET,
         buf: *const WSABUF,
@@ -150,27 +130,3 @@ impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
         )
     }
 }
-
-impl_nio_write_iovec!(NioWSASendSyscall, WSASendSyscall,
-    WSASend(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);
-
-impl_raw!(RawWSASendSyscall, WSASendSyscall,
-    WSASend(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);

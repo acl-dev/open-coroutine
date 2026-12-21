@@ -3,20 +3,11 @@ use libc::{nfds_t, pollfd};
 use std::ffi::c_int;
 use std::time::Duration;
 
-trait PollSyscall {
-    extern "C" fn poll(
-        &self,
-        fds: *mut pollfd,
-        nfds: nfds_t,
-        timeout: c_int,
-    ) -> c_int;
-}
-
-impl_syscall!(PollSyscallFacade, NioPollSyscall, RawPollSyscall,
-    poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
-);
-
-impl_facade!(PollSyscallFacade, PollSyscall,
+impl_unpreemptive_syscall!(
+    PollSyscall,
+    PollSyscallFacade,
+    NioPollSyscall,
+    RawPollSyscall,
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
 
@@ -53,7 +44,3 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawPollSyscall, PollSyscall,
-    poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
-);

@@ -7,26 +7,11 @@ use crate::io::EventLoops;
 use crate::syscall::reset_errno;
 use crate::syscall::set_errno;
 
-trait WaitOnAddressSyscall {
-    extern "system" fn WaitOnAddress(
-        &self,
-        address: *const c_void,
-        compareaddress: *const c_void,
-        addresssize: usize,
-        dwmilliseconds: c_uint
-    ) -> BOOL;
-}
-
-impl_syscall!(WaitOnAddressSyscallFacade, NioWaitOnAddressSyscall, RawWaitOnAddressSyscall,
-    WaitOnAddress(
-        address: *const c_void,
-        compareaddress: *const c_void,
-        addresssize: usize,
-        dwmilliseconds: c_uint
-    ) -> BOOL
-);
-
-impl_facade!(WaitOnAddressSyscallFacade, WaitOnAddressSyscall,
+impl_unpreemptive_syscall!(
+    WaitOnAddressSyscall,
+    WaitOnAddressSyscallFacade,
+    NioWaitOnAddressSyscall,
+    RawWaitOnAddressSyscall,
     WaitOnAddress(
         address: *const c_void,
         compareaddress: *const c_void,
@@ -87,12 +72,3 @@ impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I
         }
     }
 }
-
-impl_raw!(RawWaitOnAddressSyscall, WaitOnAddressSyscall,
-    WaitOnAddress(
-        address: *const c_void,
-        compareaddress: *const c_void,
-        addresssize: usize,
-        dwmilliseconds: c_uint
-    ) -> BOOL
-);

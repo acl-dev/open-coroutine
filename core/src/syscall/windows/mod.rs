@@ -55,6 +55,69 @@ macro_rules! impl_syscall {
     };
 }
 
+/// Declares a syscall trait: `trait XSyscall { extern "system" fn name(&self, ..) -> ..; }`.
+#[allow(unused_macros, unused_macro_rules)]
+macro_rules! impl_trait {
+    (
+        $trait_name:ident,
+        $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
+    ) => {
+        trait $trait_name {
+            extern "system" fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
+        }
+    };
+}
+
+/// Same shape as the unix `impl_unpreemptive_syscall!`: middle layers are
+/// short layer-macro calls (`impl_nio_read!(NioXSyscall)`) expanded with the
+/// trait name and signature, or bare idents naming hand-written layer impls.
+/// `impl_syscall!`/`impl_raw!` are always macro-generated; the facade uses
+/// the standard `impl_facade!`.
+#[allow(unused_macros, unused_macro_rules)]
+macro_rules! impl_unpreemptive_syscall {
+    (
+        $trait_name:ident, $facade:ident, $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@munch [] [] $trait_name $facade $($rest)*);
+    };
+    (
+        @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
+        $trait_name:ident $facade:ident
+        $raw:ident , $syscall:ident $params:tt -> $ret:ty
+    ) => {
+        impl_trait!($trait_name, $syscall $params -> $ret);
+
+        impl_syscall!($facade $(, $chain)* , $raw, $syscall $params -> $ret);
+
+        impl_facade!($facade, $trait_name, $syscall $params -> $ret);
+
+        $( $gen ! ( $name , $trait_name , $syscall $params -> $ret ) ; )*
+
+        impl_raw!($raw, $trait_name, $syscall $params -> $ret);
+    };
+    (
+        @munch [$($chain:ident)*] [$($specs:tt)*]
+        $trait_name:ident $facade:ident
+        $gen:ident ! ( $name:ident ) , $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@munch
+            [ $($chain)* $name ]
+            [ $($specs)* ( $gen , $name ) ]
+            $trait_name $facade $($rest)*
+        );
+    };
+    (
+        @munch [$($chain:ident)*] [$($specs:tt)*]
+        $trait_name:ident $facade:ident
+        $name:ident , $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@munch
+            [ $($chain)* $name ] [ $($specs)* ]
+            $trait_name $facade $($rest)*
+        );
+    };
+}
+
 macro_rules! impl_facade {
     (
         $struct_name:ident, $trait_name: ident,

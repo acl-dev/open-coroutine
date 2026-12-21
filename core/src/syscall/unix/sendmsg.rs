@@ -5,24 +5,12 @@ use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
 use std::io::{Error, ErrorKind};
 
-trait SendmsgSyscall {
-    extern "C" fn sendmsg(
-        &self,
-        fd: c_int,
-        msg: *const msghdr,
-        flags: c_int,
-    ) -> ssize_t;
-}
-
-impl_syscall!(SendmsgSyscallFacade, IoUringSendmsgSyscall, NioSendmsgSyscall, RawSendmsgSyscall,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);
-
-impl_facade!(SendmsgSyscallFacade, SendmsgSyscall,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);
-
-impl_io_uring_write!(IoUringSendmsgSyscall, SendmsgSyscall,
+impl_unpreemptive_syscall!(
+    SendmsgSyscall,
+    SendmsgSyscallFacade,
+    impl_io_uring_write!(IoUringSendmsgSyscall),
+    NioSendmsgSyscall,
+    RawSendmsgSyscall,
     sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
 );
 
@@ -143,7 +131,3 @@ impl<I: SendmsgSyscall> SendmsgSyscall for NioSendmsgSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawSendmsgSyscall, SendmsgSyscall,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);

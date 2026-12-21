@@ -269,3 +269,80 @@ impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
 );
+
+// Panic-path coverage: stat family, mmap family and signal entry points used
+// by the panic hook, unwind and abort paths.
+impl_hook!(
+    STAT,
+    stat(path: *const c_char, buf: *mut libc::stat) -> c_int
+);
+impl_hook!(
+    LSTAT,
+    lstat(path: *const c_char, buf: *mut libc::stat) -> c_int
+);
+impl_hook!(FSTAT, fstat(fildes: c_int, buf: *mut libc::stat) -> c_int);
+impl_hook!(
+    FSTATAT,
+    fstatat(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat, flags: c_int) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    STAT64,
+    stat64(path: *const c_char, buf: *mut libc::stat64) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    LSTAT64,
+    lstat64(path: *const c_char, buf: *mut libc::stat64) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    FSTAT64,
+    fstat64(fildes: c_int, buf: *mut libc::stat64) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    FSTATAT64,
+    fstatat64(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat64, flags: c_int) -> c_int
+);
+#[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+impl_hook!(
+    STATX,
+    statx(
+        dirfd: c_int,
+        pathname: *const c_char,
+        flags: c_int,
+        mask: c_uint,
+        statxbuf: *mut libc::statx,
+    ) -> c_int
+);
+// `mmap`/`munmap` are deliberately NOT hooked: corosensei allocates every
+// coroutine stack through them, so interposition puts the whole dispatch +
+// tracing facade on the stack-growth path itself — on a nearly-exhausted
+// coroutine stack the extra frames overflow the guard page (SIGSEGV in
+// scalable_stack). The core `syscall::mmap`/`munmap` facades remain available
+// for internal callers; the panic path does not need them interposed.
+impl_hook!(
+    SIGACTION,
+    sigaction(signum: c_int, act: *const libc::sigaction, oldact: *mut libc::sigaction) -> c_int
+);
+impl_hook!(
+    PTHREAD_SIGMASK,
+    pthread_sigmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+);
+impl_hook!(
+    SIGPROCMASK,
+    sigprocmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_KILL,
+    pthread_kill(thread: libc::pthread_t, sig: c_int) -> c_int
+);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(GETTID, gettid() -> libc::pid_t);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    TGKILL,
+    tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int
+);
+impl_hook!(GETPID, getpid() -> libc::pid_t);

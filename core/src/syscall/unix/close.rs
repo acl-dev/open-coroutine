@@ -1,17 +1,14 @@
 use crate::io::EventLoops;
 use std::ffi::c_int;
 
-trait CloseSyscall {
-    extern "C" fn close(&self, fd: c_int) -> c_int;
-}
-
-impl_syscall!(CloseSyscallFacade, IoUringCloseSyscall, NioCloseSyscall, RawCloseSyscall,
+impl_unpreemptive_syscall!(
+    CloseSyscall,
+    CloseSyscallFacade,
+    impl_io_uring!(IoUringCloseSyscall),
+    NioCloseSyscall,
+    RawCloseSyscall,
     close(fd: c_int) -> c_int
 );
-
-impl_facade!(CloseSyscallFacade, CloseSyscall, close(fd: c_int) -> c_int);
-
-impl_io_uring!(IoUringCloseSyscall, CloseSyscall, close(fd: c_int) -> c_int);
 
 #[repr(C)]
 #[derive(Debug, Default)]
@@ -25,5 +22,3 @@ impl<I: CloseSyscall> CloseSyscall for NioCloseSyscall<I> {
         self.inner.close(fd)
     }
 }
-
-impl_raw!(RawCloseSyscall, CloseSyscall, close(fd: c_int) -> c_int);

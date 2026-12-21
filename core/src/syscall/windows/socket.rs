@@ -1,20 +1,11 @@
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{IPPROTO, SOCKET, WINSOCK_SOCKET_TYPE};
 
-trait SocketSyscall {
-    extern "system" fn socket(
-        &self,
-        domain: c_int,
-        ty: WINSOCK_SOCKET_TYPE,
-        protocol: IPPROTO,
-    ) -> SOCKET;
-}
-
-impl_syscall!(SocketSyscallFacade, NioSocketSyscall, RawSocketSyscall,
-    socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
-);
-
-impl_facade!(SocketSyscallFacade, SocketSyscall,
+impl_unpreemptive_syscall!(
+    SocketSyscall,
+    SocketSyscallFacade,
+    NioSocketSyscall,
+    RawSocketSyscall,
     socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
 );
 
@@ -56,7 +47,3 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
         }
     }
 }
-
-impl_raw!(RawSocketSyscall, SocketSyscall,
-    socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
-);

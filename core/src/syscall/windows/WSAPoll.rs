@@ -4,20 +4,11 @@ use std::ffi::{c_int, c_uint};
 use std::time::Duration;
 use windows_sys::Win32::Networking::WinSock::WSAPOLLFD;
 
-trait PollSyscall {
-    extern "system" fn WSAPoll(
-        &self,
-        fds: *mut WSAPOLLFD,
-        nfds: c_uint,
-        timeout: c_int,
-    ) -> c_int;
-}
-
-impl_syscall!(PollSyscallFacade, NioPollSyscall, RawPollSyscall,
-    WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
-);
-
-impl_facade!(PollSyscallFacade, PollSyscall,
+impl_unpreemptive_syscall!(
+    PollSyscall,
+    PollSyscallFacade,
+    NioPollSyscall,
+    RawPollSyscall,
     WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
 );
 
@@ -54,7 +45,3 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawPollSyscall, PollSyscall,
-    WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
-);
