@@ -23,6 +23,7 @@ triggers:
 |---|---|---|
 | `selftest.bat` | 本目录 | **总控**：顺序跑 windows → wsl 两个入口（`selftest.bat windows` 可选子集），写汇总日志 `log/oc-selftest-summary@*.log` |
 | `oc-windows-selftest.bat` | 本目录 | Windows 宿主：lint/doc 门禁 → `.github/workflows/ci.bat` + `ci-preemptive.bat`（Windows 矩阵） |
+| `oc-wsl-selftest.bat` | 本目录 | WSL 入口的 cmd 包装：`wslpath` 解析路径 → `tr -d '\r'` 管道调 `oc-wsl-selftest.sh` |
 | `oc-wsl-selftest.sh` | 本目录 | 同步 `~/oc` ← `/mnt/c` 工作区 → `ci.sh` + `ci-preemptive.sh`（`PROJECT_DIR=~/oc`，TARGET 按 `uname -m` 自动选） |
 
 调用：`agents\skills\oc-selftest\selftest.bat`（cmd.exe 双击或命令行均可）。
