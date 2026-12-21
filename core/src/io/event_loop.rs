@@ -280,7 +280,7 @@ impl<'e> EventLoop<'e> {
         for event in events.iter() {
             let token = event.get_token();
             if event.readable() || event.writable() {
-                unsafe { self.resume(token) };
+                self.resume(token);
             }
         }
         Ok(())
@@ -308,7 +308,7 @@ impl<'e> EventLoop<'e> {
                     *pending = Some(result);
                     cvar.notify_one();
                 }
-                unsafe { self.resume(token) };
+                self.resume(token);
             }
             if left != left_time {
                 left_time = Some(left.unwrap_or(Duration::ZERO));
@@ -330,7 +330,7 @@ impl<'e> EventLoop<'e> {
                     *pending = Some(cqe.result);
                     cvar.notify_one();
                 }
-                unsafe { self.resume(token) };
+                self.resume(token);
             }
         }
         if left != left_time {
@@ -339,7 +339,7 @@ impl<'e> EventLoop<'e> {
         Ok(left_time)
     }
 
-    unsafe fn resume(&self, token: u64) {
+    fn resume(&self, token: u64) {
         if COROUTINE_TOKENS.remove(&token).is_none() {
             return;
         }
