@@ -144,11 +144,6 @@ impl<'e> EventLoop<'e> {
         CoroutinePool::try_cancel_task(task_id);
     }
 
-    #[allow(
-        trivial_numeric_casts,
-        clippy::cast_possible_truncation,
-        clippy::unnecessary_cast
-    )]
     fn token(syscall_name: SyscallName) -> u64 {
         // Coroutine path: consistent hash of (coroutine_name).
         if let Some(co) = SchedulableCoroutine::current() {
@@ -157,25 +152,14 @@ impl<'e> EventLoop<'e> {
             return co_id;
         }
         // Thread path: consistent hash of (thread_id, syscall_name).
-        unsafe {
-            cfg_if::cfg_if! {
-                if #[cfg(windows)] {
-                    // GetCurrentThread returns a pseudo-handle shared by all
-                    // threads; GetCurrentThreadId is unique per thread.
-                    let thread_id = windows_sys::Win32::System::Threading::GetCurrentThreadId();
-                } else {
-                    let thread_id = libc::pthread_self();
-                }
-            }
-            let mut hasher = DefaultHasher::new();
-            (thread_id as usize).hash(&mut hasher);
-            std::mem::discriminant(&syscall_name).hash(&mut hasher);
-            let token = hasher.finish();
-            if SyscallName::nio() != syscall_name {
-                eprintln!("generate token:{token} for {syscall_name}");
-            }
-            token
+        let mut hasher = DefaultHasher::new();
+        crate::signal::current_thread_id().hash(&mut hasher);
+        std::mem::discriminant(&syscall_name).hash(&mut hasher);
+        let token = hasher.finish();
+        if SyscallName::nio() != syscall_name {
+            eprintln!("generate token:{token} for {syscall_name}");
         }
+        token
     }
 
     pub(super) fn add_read_event(&self, fd: c_int) -> std::io::Result<()> {
@@ -376,15 +360,24 @@ impl<'e> EventLoop<'e> {
         let thread_name = self.get_thread_name();
         let bean_name = self.name().to_string().leak();
         let bean_name_in_thread = self.name().to_string().leak();
-        BeanFactory::init_bean(bean_name, self);
+        // The bean owns an `Arc` clone so `start` can return a real `Arc`:
+        // `Arc::from_raw` on the bean's `&EventLoop` would treat the memory
+        // before it as refcounts and corrupt the heap on drop. The `Arc`
+        // does cross threads (the loop thread reaches it through the bean),
+        // `EventLoop` is only `!Send`/`!Sync` on paper.
+        #[allow(clippy::arc_with_non_send_sync)]
+        let event_loop = Arc::new(self);
+        BeanFactory::init_bean(bean_name, event_loop.clone());
         BeanFactory::init_bean(
             &thread_name,
             std::thread::Builder::new()
                 .name(thread_name.clone())
                 .spawn(move || {
-                    let consumer =
-                        unsafe { BeanFactory::get_mut_bean::<Self>(bean_name_in_thread) }
-                            .unwrap_or_else(|| panic!("bean {bean_name_in_thread} not exist !"));
+                    let consumer = unsafe {
+                        BeanFactory::get_bean::<Arc<Self>>(bean_name_in_thread)
+                            .map(|arc| &mut *(Arc::as_ptr(arc) as *mut Self))
+                    }
+                    .unwrap_or_else(|| panic!("bean {bean_name_in_thread} not exist !"));
                     {
                         let (lock, cvar) = &*consumer.shared_stop.clone();
                         let started = lock.lock().expect("lock failed");
@@ -429,12 +422,7 @@ impl<'e> EventLoop<'e> {
                     info!("{} has exited", consumer.name());
                 })?,
         );
-        unsafe {
-            Ok(Arc::from_raw(
-                BeanFactory::get_bean::<Self>(bean_name)
-                    .unwrap_or_else(|| panic!("bean {bean_name} not exist !")),
-            ))
-        }
+        Ok(event_loop)
     }
 
     fn get_thread_name(&self) -> String {
@@ -498,7 +486,7 @@ impl<'e> EventLoop<'e> {
             return Err(Error::new(ErrorKind::TimedOut, "stop timeout !"));
         }
         assert_eq!(PoolState::Stopping, self.stopped()?);
-        assert!(BeanFactory::remove_bean::<Self>(self.name()).is_some());
+        assert!(BeanFactory::remove_bean::<Arc<Self>>(self.name()).is_some());
         Ok(())
     }
 }
