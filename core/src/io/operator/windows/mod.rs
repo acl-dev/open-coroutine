@@ -79,7 +79,6 @@ pub(crate) static BOUND_SOCKETS: LazyLock<DashMap<SOCKET, usize>> = LazyLock::ne
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Operator<'o> {
-    cpu: usize,
     iocp: HANDLE,
     entering: AtomicBool,
     phantom_data: PhantomData<&'o Overlapped>,
@@ -96,14 +95,13 @@ impl Drop for Operator<'_> {
 }
 
 impl<'o> Operator<'o> {
-    pub(crate) fn new(cpu: usize) -> std::io::Result<Self> {
+    pub(crate) fn new(_cpu: usize) -> std::io::Result<Self> {
         let iocp =
             unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 0) };
         if iocp.is_null() {
             return Err(Error::last_os_error());
         }
         Ok(Self {
-            cpu,
             iocp,
             entering: AtomicBool::new(false),
             phantom_data: PhantomData,
@@ -128,7 +126,7 @@ impl<'o> Operator<'o> {
             return Ok(());
         }
         unsafe {
-            let ret = CreateIoCompletionPort(handle, self.iocp, self.cpu, 0);
+            let ret = CreateIoCompletionPort(handle, self.iocp, 0, 0);
             if ret.is_null() {
                 let err = Error::last_os_error();
                 if err.raw_os_error() == i32::try_from(ERROR_INVALID_PARAMETER).ok() {
