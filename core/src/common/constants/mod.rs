@@ -1,4 +1,5 @@
 use crate::impl_display_by_debug;
+use atomic_enum::atomic_enum;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -62,8 +63,9 @@ pub fn core_ids() -> Vec<core_affinity::CoreId> {
 }
 
 /// Enums used to describe pool state
+#[atomic_enum]
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PoolState {
     /// The pool is running.
     Running,

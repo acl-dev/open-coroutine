@@ -35,6 +35,7 @@ crossbeam-deque.workspace = true
 crossbeam-queue.workspace = true
 crossbeam-skiplist.workspace = true
 psm.workspace = true
+atomic_enum.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 mio = { workspace = true, features = [
