@@ -12,8 +12,9 @@ use std::ffi::c_void;
 use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Networking::WinSock::{
-    FD_SET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR, SOCKET,
-    TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAPOLLFD, WSAPROTOCOL_INFOW,
+    FD_SET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, QOS, SEND_RECV_FLAGS, SOCKADDR,
+    SOCKET, TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAPOLLFD,
+    WSAPROTOCOL_INFOA, WSAPROTOCOL_INFOW,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -175,6 +176,30 @@ impl_real_syscall!(
         lpprotocolinfo: *const WSAPROTOCOL_INFOW,
         g: u32,
         dw_flags: u32,
+    ) -> SOCKET
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    WSASocketA(
+        af: i32,
+        ty: i32,
+        protocol: i32,
+        lpprotocolinfo: *const WSAPROTOCOL_INFOA,
+        g: u32,
+        dw_flags: u32,
+    ) -> SOCKET
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    WSAJoinLeaf(
+        s: SOCKET,
+        name: *const SOCKADDR,
+        namelen: i32,
+        lpcallerdata: *const WSABUF,
+        lpcalleedata: *mut WSABUF,
+        lpsqos: *const QOS,
+        lpgqos: *const QOS,
+        dwflags: u32,
     ) -> SOCKET
 );
 impl_real_syscall!(

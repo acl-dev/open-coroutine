@@ -2,9 +2,9 @@ use std::ffi::{c_int, c_longlong, c_uint, c_void};
 use std::io::Error;
 use windows_sys::Win32::Foundation::{HANDLE, TRUE};
 use windows_sys::Win32::Networking::WinSock::{
-    FD_SET, IPPROTO, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
-    SOCKADDR, SOCKET, TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAPOLLFD,
-    WSAPROTOCOL_INFOW,
+    FD_SET, INVALID_SOCKET, IPPROTO, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, QOS,
+    SEND_RECV_FLAGS, SOCKADDR, SOCKET, TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF,
+    WSAPOLLFD, WSAPROTOCOL_INFOA, WSAPROTOCOL_INFOW,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -41,6 +41,36 @@ macro_rules! impl_hook {
             // chain (and its facade gate) decides whether this call is
             // dispatched or bypassed to the real entry point.
             open_coroutine_core::syscall::$syscall($($arg),*)
+        }
+    }
+}
+
+/// Same as `impl_hook!`, for socket-creating APIs returning `SOCKET`: a
+/// successful result is recorded in the fd-kind table so `is_socket` can
+/// answer from the table instead of probing `getsockopt` on every call.
+#[allow(unused_macros)]
+macro_rules! impl_hook_socket {
+    ( $module_name: expr, $field_name: ident, $syscall: ident($($arg: ident: $arg_type: ty),* $(,)?) -> SOCKET ) => {
+        static $field_name: std::sync::OnceLock<extern "system" fn($($arg_type),*) -> SOCKET> =
+            std::sync::OnceLock::new();
+        _ = $field_name.get_or_init(|| unsafe {
+            let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
+            let ptr = minhook::MinHook::create_hook_api($module_name, syscall, $syscall as _)
+                .unwrap_or_else(|_| panic!("hook {syscall} failed !"));
+            assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
+            std::mem::transmute(ptr)
+        });
+        open_coroutine_core::common::constants::register_real_syscall(
+            open_coroutine_core::common::constants::SyscallName::$syscall,
+            (*$field_name.get().expect("hook init failed")) as usize,
+        );
+        #[allow(non_snake_case, suspicious_runtime_symbol_definitions)]
+        extern "system" fn $syscall($($arg: $arg_type),*) -> SOCKET {
+            let r = open_coroutine_core::syscall::$syscall($($arg),*);
+            if r != INVALID_SOCKET {
+                open_coroutine_core::common::fd_info::mark_socket(r);
+            }
+            r
         }
     }
 }
@@ -92,12 +122,12 @@ unsafe fn attach() -> std::io::Result<()> {
             dwmovemethod: SET_FILE_POINTER_MOVE_METHOD,
         ) -> BOOL
     );
-    impl_hook!(
+    impl_hook_socket!(
         "ws2_32.dll",
         ACCEPT,
         accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
     );
-    impl_hook!(
+    impl_hook_socket!(
         "ws2_32.dll",
         WSAACCEPT,
         WSAAccept(
@@ -139,7 +169,7 @@ unsafe fn attach() -> std::io::Result<()> {
         SHUTDOWN,
         shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int
     );
-    impl_hook!(
+    impl_hook_socket!(
         "ws2_32.dll",
         SOCKET,
         socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
@@ -181,7 +211,7 @@ unsafe fn attach() -> std::io::Result<()> {
             lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
         ) -> c_int
     );
-    impl_hook!(
+    impl_hook_socket!(
         "ws2_32.dll",
         WSASOCKETW,
         WSASocketW(
@@ -191,6 +221,32 @@ unsafe fn attach() -> std::io::Result<()> {
             lpprotocolinfo: *const WSAPROTOCOL_INFOW,
             g: c_uint,
             dw_flags: c_uint,
+        ) -> SOCKET
+    );
+    impl_hook_socket!(
+        "ws2_32.dll",
+        WSASOCKETA,
+        WSASocketA(
+            af: c_int,
+            ty: c_int,
+            protocol: IPPROTO,
+            lpprotocolinfo: *const WSAPROTOCOL_INFOA,
+            g: c_uint,
+            dw_flags: c_uint,
+        ) -> SOCKET
+    );
+    impl_hook_socket!(
+        "ws2_32.dll",
+        WSAJOINLEAF,
+        WSAJoinLeaf(
+            s: SOCKET,
+            name: *const SOCKADDR,
+            namelen: c_int,
+            lpcallerdata: *const WSABUF,
+            lpcalleedata: *mut WSABUF,
+            lpsqos: *const QOS,
+            lpgqos: *const QOS,
+            dwflags: c_uint,
         ) -> SOCKET
     );
     impl_hook!(

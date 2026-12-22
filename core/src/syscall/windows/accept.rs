@@ -36,7 +36,7 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
             {
                 let new_state = SyscallState::Suspend(
                     crate::common::now()
-                        .saturating_add(crate::syscall::recv_time_limit(fd))
+                        .saturating_add(crate::common::fd_info::recv_time_limit(fd))
                 );
                 if co.syscall((), syscall, new_state).is_err() {
                     crate::error!(

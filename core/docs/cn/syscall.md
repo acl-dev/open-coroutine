@@ -57,7 +57,9 @@ hook不得改变系统调用语义：
 ## 已hook的系统调用（Windows）
 
 `Sleep`、`CreateFileW`、`SetFilePointerEx`、`accept`、`WSAAccept`、`connect`、`ioctlsocket`、`listen`、`recv`、
-`send`、`shutdown`、`socket`、`setsockopt`、`WSARecv`、`WSASend`、`WSASocketW`、`select`、`WSAPoll`。
+`send`、`shutdown`、`socket`、`setsockopt`、`WSARecv`、`WSASend`、`WSASocketW`、`WSASocketA`、`WSAJoinLeaf`、`select`、`WSAPoll`。
+
+socket创建类detour（`socket`/`WSASocketW`/`WSASocketA`/`WSAJoinLeaf`/`accept`/`WSAAccept`）在成功返回时经`fd_info::mark_socket`登记到socket表；`fd_info::is_socket`优先查表，未命中时用一次`getsockopt(SO_TYPE)`探测并缓存正结果，`closesocket`成功后由`fd_info::remove_fd`移除记录。Windows NIO层宏与unix一致，以`!is_socket(fd)`作为旁路条件。
 
 ## 已知限制
 

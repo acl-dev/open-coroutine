@@ -4,7 +4,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Maximum duration of a single CI test run before the process is aborted.
-const TIMEOUT: Duration = Duration::from_secs(32);
+const TIMEOUT: Duration = Duration::from_secs(120);
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

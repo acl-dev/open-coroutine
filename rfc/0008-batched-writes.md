@@ -4,11 +4,13 @@
 - Audience: implementation agents and reviewers
 - Scope: `core/src/syscall` (unix + windows write dispatch),
   `core/src/io/operator` submission paths, a new opt-in batching
-  facility in core; first consumer: RFC 0003 `trace!` log flush
-- Related: RFC 0002 (fd-kind table), RFC 0003 (logging — consumer,
-  not subject), RFC 0007 (operator unification — **prerequisite**:
-  this RFC builds on the unified `completion_io`/`Operator` contract
-  and lands after it), fileio-part2 (file-IO dispatch this builds on)
+  facility in core; candidate consumer: RFC 0009 `trace!` log flush
+  (deferred / low priority; not a dependency of this RFC)
+- Related: RFC 0002 (fd-kind table), RFC 0009 (logging — optional future
+  consumer, not subject; RFC 0009 may not be scheduled after this RFC),
+  RFC 0007 (operator unification — **prerequisite**: this RFC builds on
+  the unified `completion_io`/`Operator` contract and lands after it),
+  fileio-part2 (file-IO dispatch this builds on)
 
 ## 1. Goal
 
@@ -31,8 +33,11 @@ intercept**:
 - OC-internal writers (log sinks, diagnostics, metrics) that never
   pass through the hooked symbol at all.
 
-The log module (RFC 0003) is the **first consumer**, not the subject:
-its `trace!` flush is exactly the workload this facility exists for.
+The log module (RFC 0009) is a **candidate consumer**, not the subject
+and not a dependency: its `trace!` flush is the motivating workload for
+this facility, but RFC 0009 is deferred/low-priority and may not be
+scheduled after this RFC. This RFC must be useful and testable without
+it.
 
 ### Non-goals
 
@@ -89,9 +94,12 @@ per-op enter is the cost Mechanism A removes, and the removal is much
 simpler than a pending-submission queue because of OC's topology:
 
 - **Submissions are single-producer per event loop.** Coroutines run
-  on their loop thread; foreign threads bypass to `Raw` via
-  `is_bypass()`. Every SQE is pushed by the same thread that will next
-  call `select -> do_select -> submit_and_wait`.
+  on their loop thread. Foreign threads (`is_bypass()`) and nested
+  dispatch frames (`is_reentrant()`) skip facade/completion dispatch,
+  so they never submit SQEs; `is_bypass()` calls still traverse
+  `NIO -> Raw` but the NIO data-plane wait is skipped for them. Every
+  SQE is pushed by the same thread that will next call
+  `select -> do_select -> submit_and_wait`.
 - **The SQ itself is already the pending queue.** `sq.push` is a
   lock-free ring write; nothing reaches the kernel until `enter`.
 - **`do_select` already submits and waits in one enter**
@@ -120,8 +128,9 @@ enter() triggers (all pre-existing points):
   O(ops) to O(loop iterations).
 - **No cross-thread notifier needed for v1**: compio/monoio needed an
   eventfd wake because they accept cross-thread submissions to one
-  driver. OC does not — foreign threads bypass — so the only producer
-  is the thread that owns the select loop. If cross-thread submission
+  driver. OC does not — foreign threads and reentrant frames skip
+  submission dispatch — so the only producer is the thread that owns the
+  select loop. If cross-thread submission
   is ever added, monoio's ring-resident eventfd `Read` op
   (`install_eventfd`) is the reference design.
 - Submit-error timing changes: errors that `submit()` used to surface
@@ -147,11 +156,19 @@ core::io::batch (name TBD):
   flush() -> issues the buffered bytes as write/writev/sendmsg through
              the normal dispatch chain, then suspends the caller
              coroutine until completion (io_uring) or blocks
-             (NIO/Raw fallback)
+             (NIO/Raw fallback); when dispatch is bypassed or reentrant
+             it falls back to the fn-pointer Raw write instead
 ```
 
 - The flush is an ordinary dispatched write of N records' worth of
   bytes — one SQE, one CQE, one suspend/resume for the whole batch.
+- Context rules match the dispatch layer's two predicates: a flush on a
+  foreign thread (`is_bypass()`) skips facade/completion dispatch and
+  goes through NIO to Raw without suspending; a flush issued while
+  `is_reentrant()` (nested inside an active dispatch frame) must not
+  re-enter dispatch and uses the fn-pointer `write_all` fallback.
+  Neither case may submit an SQE from outside the loop-owning coroutine
+  dispatch path.
 - `writev`/`sendmsg` is used when buffered segments are non-contiguous;
   contiguous append buffers collapse to a single `write`.
 - Flush triggers are the caller's contract, but the facility provides
@@ -173,7 +190,7 @@ core::io::batch (name TBD):
 - **Windows**: Mechanism A analogue is batching `WriteFile`/
   `WSASend` overlapped submissions onto fewer `GetQueuedCompletionStatus`
   wakeups — lower value, deferred. Mechanism B works today over
-  `WriteFile` fn-pointers (synchronous, per RFC 0003 §3.7) and upgrades
+  `WriteFile` fn-pointers (synchronous, per RFC 0009 §3.7) and upgrades
   to IOCP-overlapped writes when fileio-part2's Windows half lands.
 - **Unhooked syscalls**: cannot be intercepted, so they participate
   only through Mechanism B's explicit API — which is fine, because the
@@ -192,27 +209,33 @@ core::io::batch (name TBD):
   state can enforce it mechanically (flush-on-conflicting-op) as a
   follow-up.
 - Partial writes: flush loops remaining bytes through the same
-  dispatch path (bounded, same discipline as RFC 0003 §3.8).
+  dispatch path (bounded, same discipline as RFC 0009 §3.8); the
+  fn-pointer fallback uses the same bounded `write_all` continuation.
 - Loss semantics: buffered bytes not yet flushed are the producer's
-  responsibility — for log, RFC 0003's "only `trace!`-class records
+  responsibility — for log, RFC 0009's "only `trace!`-class records
   may be buffered" rule bounds the blast radius; `error!` and above
   bypass the buffer entirely.
 
-### 3.5 First consumer: RFC 0003 `trace!` flush
+### 3.5 Candidate consumer (deferred): RFC 0009 `trace!` flush
 
-RFC 0008's Mechanism B exists because of one concrete workload: with
+RFC 0008's Mechanism B is motivated by one concrete workload: with
 `debug` enabled, per-syscall facade `trace!` lines and entity probes
-emit records at rates where per-record `write(2)` dominates. The log
-module uses the facility as follows (details live in the log RFCs,
-not here):
+emit records at rates where per-record `write(2)` dominates. RFC 0009
+is deferred/low-priority and may not be scheduled after this RFC; if
+it is, the log module would use the facility as follows (details live
+in the log RFCs, not here):
 
 - `trace!` records append to a per-coroutine buffer (TLS, lazily
   allocated, ~8 KiB proposed);
-- flush triggers: buffer full, pre-suspend, coroutine termination;
-- each flush is one dispatched write of the whole batch — suspending
-  under io_uring so sibling coroutines run, or one blocking `write(2)`
-  without it;
-- `error!`/`warn!`/`info!` never buffer (RFC 0003 §3.4 rationale:
+- flush triggers: buffer full, pre-suspend, coroutine termination, plus
+  explicit flush;
+- each safe-point flush is one dispatched write of the whole batch —
+  suspending under io_uring so sibling coroutines run, or one blocking
+  `write(2)` without it; a buffer-full flush while `is_reentrant()` is
+  true uses the fn-pointer `write_all` fallback and never dispatches, and
+  a flush on a foreign thread (`is_bypass()`) skips facade/completion
+  layers and lands on the NIO/Raw path;
+- `error!`/`warn!`/`info!` never buffer (RFC 0009 §3.6/§3.8 rationale:
   steady-state channel must stay synchronous and crash-visible).
 
 Any future high-volume internal writer (metrics dumps, diagnostics,
@@ -227,11 +250,13 @@ rather than inside `core::log`.
   delivery unchanged; ordering vs. same-fd reads preserved; submit
   errors surfacing at enter time handled per §3.1.
 - Mechanism B: buffer append/flush boundaries, oversized record,
-  partial-write continuation, flush-on-conflicting-op, suspend
-  degradation when `dispatch_depth() > 0`.
-- Log integration: `trace!` flood under io_uring shows batched SQEs
-  and coroutine progress during flush; without io_uring shows single
-  `write(2)` per batch.
+  partial-write continuation, flush-on-conflicting-op, degradation when
+  `is_reentrant()` (fn-pointer fallback, no dispatch) or `is_bypass()`
+  (foreign thread, NIO/Raw, no SQE).
+- Mechanism B tests use a synthetic writer so they do not depend on
+  RFC 0009. If RFC 0009 is later scheduled: `trace!` flood under io_uring
+  shows batched SQEs and coroutine progress during flush; without
+  io_uring shows single `write(2)` per batch.
 - `RUST_TEST_THREADS=1` per repo rules.
 
 ## 4. Open questions
