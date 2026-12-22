@@ -2,6 +2,8 @@ use open_coroutine::{maybe_grow, task};
 
 #[open_coroutine::main(event_loop_size = 1, max_size = 1)]
 pub fn main() {
+    #[cfg(feature = "ci")]
+    let _guard = open_coroutine_core::common::ci::Guard::init();
     let join = task!(
         |_| {
             fn recurse(i: u32, p: &mut [u8; 10240]) {

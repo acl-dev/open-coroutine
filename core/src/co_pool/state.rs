@@ -51,6 +51,8 @@ mod tests {
 
     #[test]
     fn test_state() -> std::io::Result<()> {
+        #[cfg(feature = "ci")]
+        let _guard = crate::common::ci::Guard::init();
         let mut pool = CoroutinePool::default();
         _ = pool.stopping()?;
         assert_eq!(PoolState::Stopping, pool.state());

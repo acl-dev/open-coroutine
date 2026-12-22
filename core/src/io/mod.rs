@@ -75,8 +75,6 @@ impl EventLoops {
                 crate::common::constants::CONFIG_BEAN,
                 *config,
             );
-            #[cfg(feature = "ci")]
-            crate::common::ci::init();
             let loops = Self::new(
                 config.event_loop_size(),
                 config.stack_size(),

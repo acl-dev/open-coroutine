@@ -649,6 +649,8 @@ mod tests {
 
     #[test]
     fn test_simple() -> std::io::Result<()> {
+        #[cfg(feature = "ci")]
+        let _guard = crate::common::ci::Guard::init();
         let mut event_loop = EventLoop::default();
         event_loop.set_max_size(1);
         _ = event_loop.submit_task(None, |_| panic!("test panic, just ignore it"), None, None)?;
@@ -666,6 +668,8 @@ mod tests {
 
     #[test]
     fn test_simple_auto() -> std::io::Result<()> {
+        #[cfg(feature = "ci")]
+        let _guard = crate::common::ci::Guard::init();
         let event_loop = EventLoop::default().start()?;
         event_loop.set_max_size(1);
         _ = event_loop.submit_task(None, |_| panic!("test panic, just ignore it"), None, None)?;
