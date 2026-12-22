@@ -41,7 +41,26 @@
       "Exec(fd)",
       "Exec(git merge-base)",
       "Exec(xxd)",
-      "Exec(git)"
+      "Exec(git)",
+      "Exec(prlctl exec)",
+      "Exec(grep)",
+      "Exec(seq)",
+      "Exec(lldb)",
+      "Exec(nm)",
+      "Exec(cat)",
+      "Exec(wc)",
+      "Exec(prlctl list)",
+      "Exec(python3)",
+      "Exec(mkdir)",
+      "Exec(rustup)",
+      "Exec(git fetch)",
+      "Exec(tail)",
+      "Exec(git cherry)",
+      "Exec(git ls-tree)",
+      "Exec(git cat-file)",
+      "Exec(diff)",
+      "Exec(sed)",
+      "Exec(printf)"
     ]
   }
 }
