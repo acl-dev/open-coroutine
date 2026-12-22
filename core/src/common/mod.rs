@@ -19,7 +19,7 @@ pub mod beans;
 /// Cross-platform fd/socket metadata helpers.
 ///
 /// `fd_info` is `pub` only so `open-coroutine-hook` can record socket
-/// creation through [`fd_info::mark_socket`]; every other item stays
+/// creation through `fd_info::mark_socket`; every other item stays
 /// crate-internal.
 #[allow(dead_code)]
 #[doc(hidden)]
