@@ -1,5 +1,10 @@
+#[cfg(feature = "ci")]
+use open_coroutine_core::common::ci::Guard;
+
 #[test]
 fn co_pool_basic() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut pool = open_coroutine_core::co_pool::CoroutinePool::default();
     pool.set_max_size(1);
     assert!(pool.is_empty());
@@ -24,6 +29,8 @@ fn co_pool_basic() -> std::io::Result<()> {
 
 #[test]
 fn co_pool_suspend() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut pool = open_coroutine_core::co_pool::CoroutinePool::default();
     pool.set_max_size(2);
     _ = pool.submit_task(
@@ -56,6 +63,8 @@ fn co_pool_suspend() -> std::io::Result<()> {
 
 #[test]
 fn co_pool_stop() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let pool = open_coroutine_core::co_pool::CoroutinePool::default();
     pool.set_max_size(1);
     _ = pool.submit_task(None, |_| panic!("test panic, just ignore it"), None, None)?;
@@ -73,6 +82,8 @@ fn co_pool_stop() -> std::io::Result<()> {
 
 #[test]
 fn co_pool_cancel() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut pool = open_coroutine_core::co_pool::CoroutinePool::default();
     pool.set_max_size(1);
     assert!(pool.is_empty());

@@ -164,6 +164,8 @@ fn start_client(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) {
 
 #[open_coroutine::main(event_loop_size = 1, max_size = 1)]
 pub fn main() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = open_coroutine_core::common::ci::Guard::init();
     let server_finished_pair = Arc::new((Mutex::new(true), Condvar::new()));
     let server_finished = Arc::clone(&server_finished_pair);
     let server_started_pair = Arc::new((Mutex::new(None), Condvar::new()));

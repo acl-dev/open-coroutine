@@ -5,6 +5,8 @@ use std::time::Duration;
 
 #[open_coroutine::main(event_loop_size = 1, max_size = 1)]
 pub fn main() -> Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = open_coroutine_core::common::ci::Guard::init();
     let join_handle: JoinHandle<Result<()>> = task!(
         |_| {
             const HELLO: &str = "Hello World!";

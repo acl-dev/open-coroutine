@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 #[open_coroutine::main(event_loop_size = 1, max_size = 2)]
 pub fn main() {
+    #[cfg(feature = "ci")]
+    let _guard = open_coroutine_core::common::ci::Guard::init();
     let mutex = Box::leak(Box::new(Mutex::new(0u32)));
     let lock = mutex as *mut Mutex<u32>;
     let locked = Arc::new(AtomicBool::new(false));

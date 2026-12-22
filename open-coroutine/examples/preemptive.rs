@@ -17,6 +17,9 @@ pub fn main() -> std::io::Result<()> {
             use std::sync::{Arc, Condvar, Mutex};
             use std::time::Duration;
 
+            #[cfg(feature = "ci")]
+            let _guard = open_coroutine_core::common::ci::Guard::init();
+
             static mut TEST_FLAG1: bool = true;
             static mut TEST_FLAG2: bool = true;
             let pair = Arc::new((Mutex::new(true), Condvar::new()));
