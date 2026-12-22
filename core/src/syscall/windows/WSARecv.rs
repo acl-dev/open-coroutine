@@ -41,6 +41,17 @@ impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
         use crate::common::constants::{CoroutineState, SyscallState};
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
+        if crate::syscall::is_bypass() {
+            return self.inner.WSARecv(
+                fd,
+                buf,
+                dwbuffercount,
+                lpnumberofbytesrecvd,
+                lpflags,
+                lpoverlapped,
+                lpcompletionroutine,
+            );
+        }
         if let Ok(arc) = crate::io::EventLoops::WSARecv(
             fd,
             buf,

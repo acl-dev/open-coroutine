@@ -34,6 +34,14 @@ impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I
         addresssize: usize,
         dwmilliseconds: c_uint
     ) -> BOOL {
+        if crate::syscall::is_bypass() {
+            return self.inner.WaitOnAddress(
+                address,
+                compareaddress,
+                addresssize,
+                dwmilliseconds,
+            );
+        }
         let timeout = get_timeout_time(Duration::from_millis(dwmilliseconds.into()));
         loop {
             let mut left_time = timeout.saturating_sub(now());
