@@ -62,7 +62,11 @@ if errorlevel 1 (
 rem StreamWriter appends UTF-8 (no BOM) while echoing live to console;
 rem $LASTEXITCODE keeps cargo's exit code for the errorlevel check below.
 powershell -NoProfile -Command "$w=[IO.StreamWriter]::new('%LOG%',$true,[Text.UTF8Encoding]::new($false)); cargo test --target %TARGET% %FEAT% %REL% 2>&1 | ForEach-Object { [string]$_; $w.WriteLine([string]$_) }; $w.Close(); exit $LASTEXITCODE"
-if errorlevel 1 (
+rem cargo propagates a crashed test binary's NTSTATUS exit code (e.g.
+rem 0xC000026F, taskkill's -1) verbatim, which %ERRORLEVEL% reports as a
+rem negative number that `if errorlevel 1` treats as success — compare
+rem against 0 instead so false PASS rows are impossible.
+if not "%ERRORLEVEL%"=="0" (
     echo FAIL %PKG% %FEAT% %REL%
     echo FAIL %PKG% %FEAT% %REL% >> "%LOG%"
     set "FAILED=1"

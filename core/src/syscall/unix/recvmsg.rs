@@ -1,6 +1,7 @@
+use crate::common::fd_info::{is_blocking, recv_time_limit, set_blocking, set_non_blocking};
 use crate::common::now;
 use crate::io::EventLoops;
-use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking, recv_time_limit};
+use crate::syscall::reset_errno;
 use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
 use std::io::{Error, ErrorKind};
@@ -28,6 +29,9 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
         msg: *mut msghdr,
         flags: c_int,
     ) -> ssize_t {
+        if crate::syscall::is_bypass() {
+            return self.inner.recvmsg(fd, msg, flags);
+        }
         let blocking = is_blocking(fd);
         if blocking {
             set_non_blocking(fd);

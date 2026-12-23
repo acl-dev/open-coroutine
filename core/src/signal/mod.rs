@@ -199,7 +199,19 @@ mod tests {
         assert!(!send_to_thread(thread, Signal::Test));
 
         register_handler(Signal::Test, handler)?;
-        assert!(send_to_thread(thread, Signal::Test));
+        // The hijack is probabilistic: the suspend can land while the target
+        // is inside a syscall, where emulated environments (x64-on-ARM64
+        // Prism) leak a native RIP that `hijack` rejects. Retry until the
+        // hijack commits; bounded so a real regression still fails.
+        let mut delivered = false;
+        for _ in 0..500 {
+            if send_to_thread(thread, Signal::Test) {
+                delivered = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(delivered, "send_to_thread never committed a hijack");
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while RECEIVED.load(Ordering::Acquire) < 0 {

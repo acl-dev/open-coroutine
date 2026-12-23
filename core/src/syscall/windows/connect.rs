@@ -1,6 +1,7 @@
+use crate::common::fd_info::{is_blocking, send_time_limit, set_blocking, set_non_blocking};
 use crate::common::now;
 use crate::io::EventLoops;
-use crate::syscall::{is_blocking, reset_errno, set_blocking, set_errno, set_non_blocking, send_time_limit};
+use crate::syscall::{reset_errno, set_errno};
 use std::ffi::c_int;
 use std::io::Error;
 use windows_sys::Win32::Networking::WinSock::{getpeername, getsockopt, SO_ERROR, SOCKADDR, SOCKET, SOL_SOCKET, WSAEALREADY, WSAEINPROGRESS, WSAEINTR, WSAETIMEDOUT, WSAEWOULDBLOCK};
@@ -26,6 +27,9 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
         address: *const SOCKADDR,
         len: c_int,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.connect(fd, address, len);
+        }
         let blocking = is_blocking(fd);
         if blocking {
             set_non_blocking(fd);

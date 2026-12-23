@@ -77,7 +77,13 @@ than `impl_iocp_read!`/`impl_iocp_write!`. The hand-written impls are `IocpAccep
 ## Hooked syscalls (Windows)
 
 `Sleep`, `CreateFileW`, `SetFilePointerEx`, `accept`, `WSAAccept`, `connect`, `ioctlsocket`, `listen`, `recv`,
-`send`, `shutdown`, `socket`, `setsockopt`, `WSARecv`, `WSASend`, `WSASocketW`, `select`, `WSAPoll`.
+`send`, `shutdown`, `socket`, `setsockopt`, `WSARecv`, `WSASend`, `WSASocketW`, `WSASocketA`, `WSAJoinLeaf`, `select`, `WSAPoll`.
+
+Socket-creating detours (`socket`/`WSASocketW`/`WSASocketA`/`WSAJoinLeaf`/`accept`/`WSAAccept`)
+record successful `SOCKET` returns via `fd_info::mark_socket`. `fd_info::is_socket` consults
+the table first and falls back to a single `getsockopt(SO_TYPE)` probe (cached on success);
+`fd_info::remove_fd` drops the entry on `closesocket`. The Windows NIO layer macros gate on
+`!is_socket(fd)` exactly like the unix ones.
 
 ## Known limitations
 

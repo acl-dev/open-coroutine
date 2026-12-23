@@ -21,6 +21,9 @@ impl<I: PthreadMutexLockSyscall> PthreadMutexLockSyscall for NioPthreadMutexLock
         &self,
         lock: *mut pthread_mutex_t,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.pthread_mutex_lock(lock);
+        }
         loop {
             let r = unsafe { (*crate::common::constants::unix::pthread_mutex_trylock)(lock) };
             if 0 == r

@@ -32,6 +32,9 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         errorfds: *mut FD_SET,
         timeout: *mut TIMEVAL,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.select(nfds, readfds, writefds, errorfds, timeout);
+        }
         // TIMEVAL is in microseconds; keep `t` in micros so the slice
         // backoff below is not inflated by 1000x.
         let mut t = if timeout.is_null() {

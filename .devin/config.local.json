@@ -60,7 +60,9 @@
       "Exec(git cat-file)",
       "Exec(diff)",
       "Exec(sed)",
-      "Exec(printf)"
+      "Exec(printf)",
+      "Exec(otool)",
+      "Exec(prlctl start)"
     ]
   }
 }

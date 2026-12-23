@@ -178,7 +178,7 @@ impl<'o> Operator<'o> {
         result
     }
 
-    #[allow(clippy::cast_ptr_alignment)]
+    #[allow(clippy::cast_ptr_alignment, clippy::too_many_lines)]
     fn do_select(
         &self,
         timeout: Option<Duration>,
@@ -242,6 +242,7 @@ impl<'o> Operator<'o> {
                         ) {
                             _ = OVERLAPPED_SOCKETS.remove(&cqe.socket);
                             _ = BOUND_SOCKETS.remove(&cqe.socket);
+                            crate::common::fd_info::remove_fd(cqe.socket);
                             _ = (*windows::closesocket)(cqe.socket);
                         }
                         cqe.result = -c_longlong::from(errno);
@@ -265,6 +266,7 @@ impl<'o> Operator<'o> {
                                     };
                                     _ = OVERLAPPED_SOCKETS.remove(&cqe.socket);
                                     _ = BOUND_SOCKETS.remove(&cqe.socket);
+                                    crate::common::fd_info::remove_fd(cqe.socket);
                                     _ = (*windows::closesocket)(cqe.socket);
                                     -c_longlong::from(errno)
                                 }
@@ -371,6 +373,9 @@ impl<'o> Operator<'o> {
             overlapped.socket = socket;
             overlapped.result = -c_longlong::from(WSAENETDOWN);
             _ = OVERLAPPED_SOCKETS.insert(socket);
+            // `(*windows::WSASocketW)` bypasses the syscall dispatch, so the
+            // hook detour never sees this SOCKET — record it directly.
+            crate::common::fd_info::mark_socket(socket);
             let ret = AcceptEx(
                 fd,
                 socket,
@@ -387,6 +392,7 @@ impl<'o> Operator<'o> {
                     // Reclaim the leaked overlapped and close the pending
                     // socket before reporting the error.
                     Self::reclaim(std::ptr::from_mut(overlapped));
+                    crate::common::fd_info::remove_fd(socket);
                     _ = (*windows::closesocket)(socket);
                     _ = OVERLAPPED_SOCKETS.remove(&socket);
                     return Err(Error::other(format!(

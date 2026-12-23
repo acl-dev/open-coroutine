@@ -165,11 +165,22 @@ ops on untracked sockets are rejected so the caller falls back to NIO
   `REAL_SYSCALLS` registry — the hook-registered original entry point —
   falling back to the direct import when no hook is installed.
 
+**Middle-layer bypass invariant (both platforms):** the hook library is a
+load-time dependency, so detours are live before `EventLoops::init`, and
+`is_bypass()` is true on every plain thread — the facade forwards bypassed
+calls to the middle layer, which must re-check `is_bypass()` and fall
+through to `inner`/Raw *before* touching `EventLoops` (its `wait_*` /
+`event_loop()` paths panic with "EventLoops not init !" inside an
+`extern` frame that cannot unwind → process abort; BUGS.md B19).
+Macro-generated layers enforce this; every hand-written `Nio*`/`Iocp*`
+impl must do it explicitly.
+
 ### Operator and hooked Winsock APIs — known hazard
 
-The hook patches `WSARecv`, `WSASend`, `WSASocketW`, `setsockopt`, `accept`,
-`WSAAccept`, `connect`, `ioctlsocket`, `listen`, `recv`, `send`, `shutdown`,
-`socket`, `select`, `WSAPoll`, `Sleep`, `CreateFileW`, `SetFilePointerEx`
+The hook patches `WSARecv`, `WSASend`, `WSASocketW`, `WSASocketA`,
+`WSAJoinLeaf`, `setsockopt`, `accept`, `WSAAccept`, `connect`,
+`ioctlsocket`, `listen`, `recv`, `send`, `shutdown`, `socket`, `select`,
+`WSAPoll`, `Sleep`, `CreateFileW`, `SetFilePointerEx`
 (see `hook/src/syscall/windows.rs`). Inside the hook DLL, calls to these
 names resolve to the **hooked** entry points.
 
@@ -184,6 +195,13 @@ The Raw layer resolves through `REAL_SYSCALLS` itself; internal callers
 `set_non_blocking_flag`) use the statics. `AcceptEx`, `getsockopt`,
 `CreateIoCompletionPort`, `GetQueuedCompletionStatusEx` are not hooked and
 safe to call directly.
+
+Socket-creating detours (`impl_hook_socket!`) record successful `SOCKET`
+returns via `fd_info::mark_socket` into a per-core-instance table;
+`fd_info::is_socket` answers from it and falls back to one `getsockopt`
+probe (cached on success) for untracked values. `closesocket` drops the
+entry through `fd_info::remove_fd` — socket values are recycled, so stale
+entries would misclassify the next tenant.
 
 ### Known IOCP operator defects
 

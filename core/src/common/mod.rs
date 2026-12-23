@@ -16,6 +16,15 @@ pub(crate) mod macros;
 /// `BeanFactory` impls.
 pub mod beans;
 
+/// Cross-platform fd/socket metadata helpers.
+///
+/// `fd_info` is `pub` only so `open-coroutine-hook` can record socket
+/// creation through `fd_info::mark_socket`; every other item stays
+/// crate-internal.
+#[allow(dead_code)]
+#[doc(hidden)]
+pub mod fd_info;
+
 /// Suppose a thread in a work-stealing scheduler is idle and looking for the next task to run. To
 /// find an available task, it might do the following:
 ///

@@ -135,6 +135,10 @@ pub enum SyscallName {
     #[cfg(windows)]
     WSASocketW,
     #[cfg(windows)]
+    WSASocketA,
+    #[cfg(windows)]
+    WSAJoinLeaf,
+    #[cfg(windows)]
     ioctlsocket,
     send,
     #[cfg(windows)]

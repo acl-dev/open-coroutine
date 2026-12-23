@@ -23,6 +23,9 @@ impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
         fd: c_int,
         how: c_int,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.shutdown(fd, how);
+        }
         _ = match how {
             libc::SHUT_RD => EventLoops::del_read_event(fd),
             libc::SHUT_WR => EventLoops::del_write_event(fd),
