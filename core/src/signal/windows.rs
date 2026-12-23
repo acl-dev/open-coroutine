@@ -110,6 +110,22 @@ fn hijack(thread_id: u32, handler: Handler, signum: u32) -> bool {
 
         cfg_if::cfg_if! {
             if #[cfg(target_arch = "x86_64")] {
+                if !rip_is_hijackable(context.Rip) {
+                    _ = ResumeThread(handle);
+                    _ = CloseHandle(handle);
+                    return false;
+                }
+            } else if #[cfg(target_arch = "x86")] {
+                if !rip_is_hijackable(u64::from(context.Eip)) {
+                    _ = ResumeThread(handle);
+                    _ = CloseHandle(handle);
+                    return false;
+                }
+            }
+        }
+
+        cfg_if::cfg_if! {
+            if #[cfg(target_arch = "x86_64")] {
                 // Push the handler function pointer, its signum argument, and
                 // the original instruction pointer onto the thread's stack.
                 // preempt_asm loads the function pointer and argument from the
@@ -151,6 +167,73 @@ fn hijack(thread_id: u32, handler: Handler, signum: u32) -> bool {
         _ = ResumeThread(handle);
         _ = CloseHandle(handle);
         true
+    }
+}
+
+/// Whether this process is an emulated x64 binary on ARM64 Windows
+/// (Prism). `IsWow64Process2` reports the *native* machine separately
+/// from the process machine; only the emulation case needs the RIP
+/// guard below.
+#[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+fn is_emulated() -> bool {
+    use windows_sys::Win32::System::SystemInformation::{
+        IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_UNKNOWN,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+    static EMULATED: OnceLock<bool> = OnceLock::new();
+    *EMULATED.get_or_init(|| unsafe {
+        let mut process_machine = IMAGE_FILE_MACHINE_UNKNOWN;
+        let mut native_machine = IMAGE_FILE_MACHINE_UNKNOWN;
+        IsWow64Process2(
+            GetCurrentProcess(),
+            &raw mut process_machine,
+            &raw mut native_machine,
+        ) != 0
+            && native_machine == IMAGE_FILE_MACHINE_ARM64
+    })
+}
+
+/// Whether `rip` is safe to return to after `preempt_asm`.
+///
+/// Under x64-on-ARM64 emulation (Prism), `GetThreadContext` can leak a
+/// *native* RIP for a thread caught inside a syscall — it lands inside
+/// ntdll's native stub region rather than at resumable guest code, and
+/// returning there executes host bytes as x86 and crashes the process
+/// (observed: `test_handler_delivery` hangs/crashes the whole test
+/// binary). ntdll is the only module the emulator shares with the
+/// native side, so under emulation RIPs inside it are rejected and the
+/// hijack reports failure for the caller to retry; real x64 Windows
+/// short-circuits and is unaffected.
+#[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+fn rip_is_hijackable(rip: u64) -> bool {
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW};
+    const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x4;
+    const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x2;
+    if !is_emulated() {
+        return true;
+    }
+    unsafe {
+        let mut module: HMODULE = std::ptr::null_mut();
+        if GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            rip as *const u16,
+            &raw mut module,
+        ) == 0
+            || module.is_null()
+        {
+            return false;
+        }
+        let mut buf = [0u16; 260];
+        let n = GetModuleFileNameW(module, buf.as_mut_ptr(), 260);
+        if n == 0 {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        !path
+            .rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("ntdll.dll"))
     }
 }
 
