@@ -17,7 +17,7 @@ struct NioIoctlsocketSyscall<I: IoctlsocketSyscall> {
 }
 
 impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
-    extern "system" fn ioctlsocket(
+    fn ioctlsocket(
         &self,
         fd: SOCKET,
         cmd: c_int,

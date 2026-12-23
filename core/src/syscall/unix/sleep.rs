@@ -18,7 +18,7 @@ struct NioSleepSyscall<I: SleepSyscall> {
 }
 
 impl<I: SleepSyscall> SleepSyscall for NioSleepSyscall<I> {
-    extern "C" fn sleep(
+    fn sleep(
         &self,
         secs: c_uint,
     ) -> c_uint {

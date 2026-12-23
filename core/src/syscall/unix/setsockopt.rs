@@ -18,7 +18,7 @@ struct NioSetsockoptSyscall<I: SetsockoptSyscall> {
 }
 
 impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
-    extern "C" fn setsockopt(
+    fn setsockopt(
         &self,
         socket: c_int,
         level: c_int,

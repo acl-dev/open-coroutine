@@ -28,7 +28,7 @@ struct IocpWSARecvSyscall<I: WSARecvSyscall> {
 
 #[cfg(all(windows, feature = "iocp"))]
 impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
-    extern "system" fn WSARecv(
+    fn WSARecv(
         &self,
         fd: SOCKET,
         buf: *const WSABUF,

@@ -173,6 +173,7 @@ pub enum SyscallName {
     #[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
     statx,
     mmap,
+    /// panic!
     #[cfg(unix)]
     abort,
     #[cfg(unix)]
@@ -211,6 +212,9 @@ pub enum SyscallName {
     fcntl,
     /// panic!
     panicking,
+    /// Itanium C++ ABI unwinder entry — the `panic = "unwind"` path.
+    #[cfg(unix)]
+    _Unwind_RaiseException,
     MAX,
 }
 
@@ -302,7 +306,7 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// `DashMap::new` calls `available_parallelism`, which reads cgroup files
 /// via `read()` on Linux, re-entering the `read` hook's `LazyLock` init on the
 /// same thread). The flat array is indexed by the `SyscallName` discriminant;
-/// `panicking` is the last variant on every target, so it bounds the length.
+/// `MAX` is one past the last variant on every target, so it bounds the length.
 static REAL_SYSCALLS: [AtomicUsize; SyscallName::MAX as usize] =
     [const { AtomicUsize::new(0) }; SyscallName::MAX as usize];
 

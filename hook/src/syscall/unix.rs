@@ -44,7 +44,7 @@ macro_rules! impl_hook {
         }
     };
     ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[allow(suspicious_runtime_symbol_definitions)]
+        #[allow(suspicious_runtime_symbol_definitions, non_snake_case)]
         #[unsafe(no_mangle)]
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
@@ -346,3 +346,10 @@ impl_hook!(
     tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int
 );
 impl_hook!(GETPID, getpid() -> libc::pid_t);
+impl_hook!(ABORT, abort() -> !);
+// TEMP experiment: interpose but route through the core dispatch entry.
+#[allow(non_snake_case, clippy::used_underscore_items)]
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn _Unwind_RaiseException(exception: *mut c_void) -> c_int {
+    open_coroutine_core::syscall::_Unwind_RaiseException(exception)
+}

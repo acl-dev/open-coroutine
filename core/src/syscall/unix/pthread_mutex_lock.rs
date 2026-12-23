@@ -17,7 +17,7 @@ struct NioPthreadMutexLockSyscall<I: PthreadMutexLockSyscall> {
 }
 
 impl<I: PthreadMutexLockSyscall> PthreadMutexLockSyscall for NioPthreadMutexLockSyscall<I> {
-    extern "C" fn pthread_mutex_lock(
+    fn pthread_mutex_lock(
         &self,
         lock: *mut pthread_mutex_t,
     ) -> c_int {

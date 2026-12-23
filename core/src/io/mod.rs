@@ -31,7 +31,7 @@ cfg_if::cfg_if! {
 }
 
 /// 做C兼容时会用到
-pub type UserFunc = extern "C" fn(usize) -> usize;
+pub type UserFunc = extern "C-unwind" fn(usize) -> usize;
 
 mod selector;
 

@@ -19,7 +19,7 @@ struct NioSetsockoptSyscall<I: SetsockoptSyscall> {
 
 #[allow(clippy::cast_ptr_alignment)]
 impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
-    extern "system" fn setsockopt(
+    fn setsockopt(
         &self,
         socket: SOCKET,
         level: c_int,

@@ -8,7 +8,7 @@ macro_rules! impl_syscall {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "C" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
@@ -29,7 +29,7 @@ macro_rules! impl_syscall {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "C" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
@@ -42,7 +42,7 @@ macro_rules! impl_syscall {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "C" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
@@ -58,7 +58,7 @@ macro_rules! impl_syscall2 {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "C" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
@@ -76,7 +76,7 @@ macro_rules! impl_syscall2 {
     };
 }
 
-/// Declares a syscall trait: `trait XSyscall { extern "C" fn name(&self, ..) -> ..; }`.
+/// Declares a syscall trait: `trait XSyscall { fn name(&self, ..) -> ..; }`.
 #[allow(unused_macros, unused_macro_rules)]
 macro_rules! impl_trait {
     (
@@ -84,12 +84,48 @@ macro_rules! impl_trait {
         $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
     ) => {
         trait $trait_name {
-            extern "C" fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
+            fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
         }
     };
 }
 
 macro_rules! impl_facade {
+    // Diverging syscalls (`-> !`, e.g. `abort`): there is no exit path, so the
+    // result binding, exit log and `Running` transition are omitted. This arm
+    // must precede the generic one — `!` also parses as a `ty` fragment.
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> !
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(
+                &self,
+                $($arg: $arg_type),*
+            ) -> ! {
+                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
+                    self.inner.$syscall($($arg, )*);
+                }
+                let _guard = $crate::syscall::ReentrantGuard::new();
+                let syscall_name = $crate::common::constants::SyscallName::$syscall;
+                $crate::info!("enter syscall {}", syscall_name);
+                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                    let new_state = $crate::common::constants::SyscallState::Executing;
+                    if co.syscall((), syscall_name, new_state).is_err() {
+                        $crate::error!("{} change to syscall {} {} failed !",
+                            co.name(), syscall_name, new_state
+                        );
+                    }
+                }
+                self.inner.$syscall($($arg, )*)
+            }
+        }
+    };
     (
         $struct_name:ident, $trait_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
@@ -101,7 +137,7 @@ macro_rules! impl_facade {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -146,7 +182,7 @@ macro_rules! impl_io_uring {
 
         #[cfg(all(target_os = "linux", feature = "io_uring"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -223,7 +259,7 @@ macro_rules! impl_io_uring_read {
 
         #[cfg(all(target_os = "linux", feature = "io_uring"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -312,7 +348,7 @@ macro_rules! impl_io_uring_write {
 
         #[cfg(all(target_os = "linux", feature = "io_uring"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -399,7 +435,7 @@ macro_rules! impl_nio_read {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -464,7 +500,7 @@ macro_rules! impl_nio_read_buf {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $buf: $buf_type,
@@ -542,7 +578,7 @@ macro_rules! impl_nio_read_iovec {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $iov: $iov_type,
@@ -671,7 +707,7 @@ macro_rules! impl_nio_write_buf {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $buf: $buf_type,
@@ -749,7 +785,7 @@ macro_rules! impl_nio_write_iovec {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $iov: $iov_type,
@@ -863,7 +899,7 @@ macro_rules! impl_raw {
         struct $struct_name {}
 
         impl $trait_name for $struct_name {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -887,6 +923,7 @@ syscall_mod!(
     pwrite64;
 );
 syscall_mod!(
+    abort;
     accept;
     close;
     connect;
@@ -999,27 +1036,27 @@ unsafe extern "C" {
     fn errno_location() -> *mut c_int;
 }
 
-pub extern "C" fn reset_errno() {
+pub fn reset_errno() {
     set_errno(0);
 }
 
-pub extern "C" fn set_errno(errno: c_int) {
+pub fn set_errno(errno: c_int) {
     unsafe { errno_location().write(errno) }
 }
 
 /// # Panics
 /// if set fails.
-pub extern "C" fn set_non_blocking(fd: c_int) {
+pub fn set_non_blocking(fd: c_int) {
     assert!(set_non_blocking_flag(fd, true), "set_non_blocking failed !");
 }
 
 /// # Panics
 /// if set fails.
-pub extern "C" fn set_blocking(fd: c_int) {
+pub fn set_blocking(fd: c_int) {
     assert!(set_non_blocking_flag(fd, false), "set_blocking failed !");
 }
 
-extern "C" fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
+fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
@@ -1038,12 +1075,12 @@ extern "C" fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
 }
 
 #[must_use]
-pub extern "C" fn is_blocking(fd: c_int) -> bool {
+pub fn is_blocking(fd: c_int) -> bool {
     !is_non_blocking(fd)
 }
 
 #[must_use]
-pub extern "C" fn is_non_blocking(fd: c_int) -> bool {
+pub fn is_non_blocking(fd: c_int) -> bool {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
@@ -1055,7 +1092,7 @@ pub extern "C" fn is_non_blocking(fd: c_int) -> bool {
 /// Non-socket fds (regular files, pipes, etc.) don't support epoll-based
 /// event notification and should bypass the NIO (non-blocking I/O + event loop) path.
 #[must_use]
-pub extern "C" fn is_socket(fd: c_int) -> bool {
+pub fn is_socket(fd: c_int) -> bool {
     unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
         libc::fstat(fd, &raw mut stat) == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
@@ -1063,7 +1100,7 @@ pub extern "C" fn is_socket(fd: c_int) -> bool {
 }
 
 #[must_use]
-pub extern "C" fn send_time_limit(fd: c_int) -> u64 {
+pub fn send_time_limit(fd: c_int) -> u64 {
     SEND_TIME_LIMIT.get(&fd).map_or_else(
         || unsafe {
             let mut tv: libc::timeval = std::mem::zeroed();
@@ -1092,7 +1129,7 @@ pub extern "C" fn send_time_limit(fd: c_int) -> u64 {
 }
 
 #[must_use]
-pub extern "C" fn recv_time_limit(fd: c_int) -> u64 {
+pub fn recv_time_limit(fd: c_int) -> u64 {
     RECV_TIME_LIMIT.get(&fd).map_or_else(
         || unsafe {
             let mut tv: libc::timeval = std::mem::zeroed();

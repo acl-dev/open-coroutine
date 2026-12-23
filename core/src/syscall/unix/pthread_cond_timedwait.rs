@@ -25,7 +25,7 @@ struct NioPthreadCondTimedwaitSyscall<I: PthreadCondTimedwaitSyscall> {
 impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
     for NioPthreadCondTimedwaitSyscall<I>
 {
-    extern "C" fn pthread_cond_timedwait(
+    fn pthread_cond_timedwait(
         &self,
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,

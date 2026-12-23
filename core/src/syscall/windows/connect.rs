@@ -20,7 +20,7 @@ struct NioConnectSyscall<I: ConnectSyscall> {
 }
 
 impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
-    extern "system" fn connect(
+    fn connect(
         &self,
         fd: SOCKET,
         address: *const SOCKADDR,

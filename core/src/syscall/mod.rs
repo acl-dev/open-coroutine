@@ -105,6 +105,24 @@ macro_rules! impl_unpreemptive_syscall {
         impl_unpreemptive_syscall!(@munch [] [] $trait_name $facade $($rest)*);
     };
     // Tail: the remaining input is `Raw , signature` — emit the definition.
+    // The `-> !` arm must precede the generic one: `!` parses as a `ty`, but a
+    // `ty` fragment is opaque to downstream matchers, so `impl_facade!`'s
+    // diverging arm only matches when `!` is re-emitted as a literal token.
+    (
+        @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
+        $trait_name:ident $facade:ident
+        $raw:ident , $syscall:ident $params:tt -> !
+    ) => {
+        impl_trait!($trait_name, $syscall $params -> !);
+
+        impl_syscall!($facade $(, $chain)* , $raw, $syscall $params -> !);
+
+        impl_facade!($facade, $trait_name, $syscall $params -> !);
+
+        $( $gen ! ( $name , $trait_name , $syscall $params -> ! ) ; )*
+
+        impl_raw!($raw, $trait_name, $syscall $params -> !);
+    };
     (
         @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
         $trait_name:ident $facade:ident
@@ -166,6 +184,9 @@ pub use windows::*;
 #[allow(non_snake_case)]
 #[cfg(windows)]
 mod windows;
+
+pub use unwind::*;
+mod unwind;
 
 #[cfg(test)]
 mod tests {

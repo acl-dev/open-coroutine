@@ -18,7 +18,7 @@ struct NioUsleepSyscall<I: UsleepSyscall> {
 }
 
 impl<I: UsleepSyscall> UsleepSyscall for NioUsleepSyscall<I> {
-    extern "C" fn usleep(
+    fn usleep(
         &self,
         microseconds: c_uint,
     ) -> c_int {

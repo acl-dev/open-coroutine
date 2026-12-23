@@ -18,7 +18,7 @@ struct NioShutdownSyscall<I: ShutdownSyscall> {
 }
 
 impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
-    extern "system" fn shutdown(
+    fn shutdown(
         &self,
         fd: SOCKET,
         how: WINSOCK_SHUTDOWN_HOW,
