@@ -22,7 +22,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_CREATION_DISPOSITION, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
     SET_FILE_POINTER_MOVE_METHOD,
 };
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    CONTEXT, IMAGE_RUNTIME_FUNCTION_ENTRY, KNONVOLATILE_CONTEXT_POINTERS,
+    RTL_VIRTUAL_UNWIND_HANDLER_TYPE, UNWIND_HISTORY_TABLE,
+};
 use windows_sys::Win32::System::IO::OVERLAPPED;
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+use windows_sys::Win32::System::Kernel::EXCEPTION_ROUTINE;
 use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 
 macro_rules! impl_real_syscall {
@@ -210,6 +217,37 @@ impl_real_syscall!(
         nnumberofarguments: u32,
         lparguments: *const usize,
     ) -> ()
+);
+// `std::backtrace` frame walking on Windows: kernel32 forwarders to the
+// ntdll unwind implementation. Signatures mirror the x86_64/arm64ec
+// `windows_sys` declarations (aarch64 uses different entry types).
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RtlCaptureContext(contextrecord: *mut CONTEXT) -> ()
+);
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RtlLookupFunctionEntry(
+        controlpc: u64,
+        imagebase: *mut u64,
+        historytable: *mut UNWIND_HISTORY_TABLE,
+    ) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY
+);
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RtlVirtualUnwind(
+        handlertype: RTL_VIRTUAL_UNWIND_HANDLER_TYPE,
+        imagebase: u64,
+        controlpc: u64,
+        functionentry: *const IMAGE_RUNTIME_FUNCTION_ENTRY,
+        contextrecord: *mut CONTEXT,
+        handlerdata: *mut *mut c_void,
+        establisherframe: *mut u64,
+        contextpointers: *mut KNONVOLATILE_CONTEXT_POINTERS,
+    ) -> EXCEPTION_ROUTINE
 );
 
 #[cfg(target_env = "gnu")]

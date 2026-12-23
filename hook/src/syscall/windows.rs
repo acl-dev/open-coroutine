@@ -235,6 +235,41 @@ unsafe fn attach() -> std::io::Result<()> {
             lparguments: *const usize,
         ) -> ()
     );
+    // `std::backtrace` frame walking on Windows (x86_64/arm64ec only —
+    // aarch64 uses different entry types).
+    #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+    impl_hook!(
+        "kernel32.dll",
+        RTLCAPTURECONTEXT,
+        RtlCaptureContext(
+            contextrecord: *mut windows_sys::Win32::System::Diagnostics::Debug::CONTEXT,
+        ) -> ()
+    );
+    #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+    impl_hook!(
+        "kernel32.dll",
+        RTLLOOKUPFUNCTIONENTRY,
+        RtlLookupFunctionEntry(
+            controlpc: u64,
+            imagebase: *mut u64,
+            historytable: *mut windows_sys::Win32::System::Diagnostics::Debug::UNWIND_HISTORY_TABLE,
+        ) -> *mut windows_sys::Win32::System::Diagnostics::Debug::IMAGE_RUNTIME_FUNCTION_ENTRY
+    );
+    #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+    impl_hook!(
+        "kernel32.dll",
+        RTLVIRTUALUNWIND,
+        RtlVirtualUnwind(
+            handlertype: windows_sys::Win32::System::Diagnostics::Debug::RTL_VIRTUAL_UNWIND_HANDLER_TYPE,
+            imagebase: u64,
+            controlpc: u64,
+            functionentry: *const windows_sys::Win32::System::Diagnostics::Debug::IMAGE_RUNTIME_FUNCTION_ENTRY,
+            contextrecord: *mut windows_sys::Win32::System::Diagnostics::Debug::CONTEXT,
+            handlerdata: *mut *mut c_void,
+            establisherframe: *mut u64,
+            contextpointers: *mut windows_sys::Win32::System::Diagnostics::Debug::KNONVOLATILE_CONTEXT_POINTERS,
+        ) -> windows_sys::Win32::System::Kernel::EXCEPTION_ROUTINE
+    );
     #[cfg(target_env = "gnu")]
     hook_unwind_raise_exception();
 

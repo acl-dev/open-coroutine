@@ -214,11 +214,89 @@ pub enum SyscallName {
     /// and `windows-gnu` (libgcc).
     #[cfg(any(unix, all(windows, target_env = "gnu")))]
     _Unwind_RaiseException,
+    /// Frame-walk entry used by `std::backtrace` on unix (libgcc/libunwind).
+    #[cfg(unix)]
+    _Unwind_Backtrace,
+    /// Current-frame instruction pointer, used by `std::backtrace` frame
+    /// construction on targets with the direct libunwind accessor API.
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        ))
+    ))]
+    _Unwind_GetIP,
+    /// Current-frame stack pointer, used by `std::backtrace` frame construction
+    /// on the direct libunwind accessor API (except Linux s390x).
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        )),
+        not(all(target_os = "linux", target_arch = "s390x"))
+    ))]
+    _Unwind_GetCFA,
+    /// General-register accessor used for the stack pointer on Linux s390x
+    /// because `_Unwind_GetCFA` there returns a biased value.
+    #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+    _Unwind_GetGR,
+    /// Enclosing-function lookup used by `std::backtrace` symbol resolution on
+    /// the direct libunwind accessor API.
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        ))
+    ))]
+    _Unwind_FindEnclosingFunction,
+    /// ARM register accessor backing the `std::backtrace` emulated
+    /// `_Unwind_GetIP`/stack-pointer helpers on low-level ARM targets.
+    #[cfg(all(
+        unix,
+        any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        )
+    ))]
+    _Unwind_VRS_Get,
     /// SEH raise entry — `panic = "unwind"` reaches it through
     /// `_CxxThrowException` on `windows-msvc`; on `windows-gnu` it covers
     /// any SEH exception raised through the Win32 API.
     #[cfg(windows)]
     RaiseException,
+    /// Stack-context capture used by `std::backtrace` on Windows
+    /// (kernel32 forwarder to ntdll).
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "arm64ec")))]
+    RtlCaptureContext,
+    /// Runtime-function lookup used by `std::backtrace` frame walking.
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "arm64ec")))]
+    RtlLookupFunctionEntry,
+    /// Virtual unwind step used by `std::backtrace` frame walking.
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "arm64ec")))]
+    RtlVirtualUnwind,
     MAX,
 }
 

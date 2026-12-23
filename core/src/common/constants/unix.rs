@@ -70,6 +70,33 @@ macro_rules! impl_real_syscall {
     };
 }
 
+macro_rules! impl_real_unwind {
+    ($name:ident($fallback:ident)($($arg:ident : $arg_type:ty),* $(,)?) -> $result:ty) => {
+        #[doc = concat!("Original `", stringify!($name), "` entry point.")]
+        pub static $name: LazyLock<unsafe extern "C-unwind" fn($($arg_type),*) -> $result> =
+            LazyLock::new(|| {
+                let ptr = $crate::common::constants::real_syscall_ptr(
+                    $crate::common::constants::SyscallName::$name,
+                )
+                .or_else(|| unsafe {
+                    let name: &str = $crate::common::constants::SyscallName::$name.into();
+                    let symbol = std::ffi::CString::new(name).expect("syscall name contains NUL");
+                    let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                    (!ptr.is_null()).then_some(ptr as usize)
+                });
+                match ptr {
+                    Some(ptr) => unsafe {
+                        std::mem::transmute::<
+                            usize,
+                            unsafe extern "C-unwind" fn($($arg_type),*) -> $result,
+                        >(ptr)
+                    },
+                    None => $fallback,
+                }
+            });
+    };
+}
+
 impl_real_syscall!(sleep(secs: c_uint) -> c_uint);
 impl_real_syscall!(usleep(microseconds: c_uint) -> c_int);
 impl_real_syscall!(nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int);
@@ -234,33 +261,169 @@ impl_real_syscall!(getpid() -> libc::pid_t);
 impl_real_syscall!(abort() -> !);
 
 unsafe extern "C-unwind" {
-    /// Direct link to the real `_Unwind_RaiseException`, used only as the
-    /// last-resort fallback when neither the hook registry nor
-    /// `dlsym(RTLD_NEXT)` resolves it. `#[link_name]` avoids colliding with
-    /// the static of the same name below.
+    // Direct links to the real unwinder entry points, used only as the
+    // last-resort fallbacks when neither the hook registry nor
+    // `dlsym(RTLD_NEXT)` resolves them. `#[link_name]` avoids colliding with
+    // the statics of the same name below.
     #[link_name = "_Unwind_RaiseException"]
     fn unwind_raise_exception(exception: *mut c_void) -> c_int;
+
+    #[link_name = "_Unwind_Backtrace"]
+    fn unwind_backtrace(
+        trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+        trace_argument: *mut c_void,
+    ) -> c_int;
+
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        ))
+    ))]
+    #[link_name = "_Unwind_GetIP"]
+    fn unwind_get_ip(ctx: *mut c_void) -> usize;
+
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        )),
+        not(all(target_os = "linux", target_arch = "s390x"))
+    ))]
+    #[link_name = "_Unwind_GetCFA"]
+    fn unwind_get_cfa(ctx: *mut c_void) -> usize;
+
+    #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+    #[link_name = "_Unwind_GetGR"]
+    fn unwind_get_gr(ctx: *mut c_void, index: c_int) -> usize;
+
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        ))
+    ))]
+    #[link_name = "_Unwind_FindEnclosingFunction"]
+    fn unwind_find_enclosing_function(pc: *mut c_void) -> *mut c_void;
+
+    #[cfg(all(
+        unix,
+        any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        )
+    ))]
+    #[link_name = "_Unwind_VRS_Get"]
+    fn unwind_vrs_get(
+        ctx: *mut c_void,
+        klass: c_int,
+        word: c_uint,
+        repr: c_int,
+        data: *mut c_void,
+    ) -> c_int;
 }
 
-/// Original `_Unwind_RaiseException` entry point — the Itanium C++ ABI
-/// unwinder behind `panic = "unwind"`. Not a libc symbol (it lives in
-/// libgcc/libunwind), so there is no `libc::` fallback; resolution is
-/// registry → `dlsym(RTLD_NEXT)` → direct link.
-#[allow(clippy::used_underscore_items)]
-pub static _Unwind_RaiseException: LazyLock<unsafe extern "C-unwind" fn(*mut c_void) -> c_int> =
-    LazyLock::new(|| {
-        let ptr = super::real_syscall_ptr(super::SyscallName::_Unwind_RaiseException).or_else(
-            || unsafe {
-                let name: &str = super::SyscallName::_Unwind_RaiseException.into();
-                let symbol = std::ffi::CString::new(name).expect("syscall name contains NUL");
-                let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
-                (!ptr.is_null()).then_some(ptr as usize)
-            },
-        );
-        match ptr {
-            Some(ptr) => unsafe {
-                std::mem::transmute::<usize, unsafe extern "C-unwind" fn(*mut c_void) -> c_int>(ptr)
-            },
-            None => unwind_raise_exception,
-        }
-    });
+impl_real_unwind!(_Unwind_RaiseException(unwind_raise_exception)(exception: *mut c_void) -> c_int);
+
+#[cfg(unix)]
+impl_real_unwind!(
+    _Unwind_Backtrace(unwind_backtrace)(
+        trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+        trace_argument: *mut c_void,
+    ) -> c_int
+);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_real_unwind!(_Unwind_GetIP(unwind_get_ip)(ctx: *mut c_void) -> usize);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )),
+    not(all(target_os = "linux", target_arch = "s390x"))
+))]
+impl_real_unwind!(_Unwind_GetCFA(unwind_get_cfa)(ctx: *mut c_void) -> usize);
+
+#[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+impl_real_unwind!(_Unwind_GetGR(unwind_get_gr)(ctx: *mut c_void, index: c_int) -> usize);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_real_unwind!(
+    _Unwind_FindEnclosingFunction(unwind_find_enclosing_function)(
+        pc: *mut c_void
+    ) -> *mut c_void
+);
+
+#[cfg(all(
+    unix,
+    any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )
+))]
+impl_real_unwind!(
+    _Unwind_VRS_Get(unwind_vrs_get)(
+        ctx: *mut c_void,
+        klass: c_int,
+        word: c_uint,
+        repr: c_int,
+        data: *mut c_void,
+    ) -> c_int
+);

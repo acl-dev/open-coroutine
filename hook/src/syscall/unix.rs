@@ -74,6 +74,44 @@ macro_rules! impl_hook {
     }
 }
 
+// Unwinder entry points are C-unwind: a callback panic may unwind through
+// `_Unwind_Backtrace`. They are not libc symbols, so resolution is
+// `dlsym(RTLD_NEXT)` and the core Raw fallback handles direct linking.
+#[allow(unused_macros)]
+macro_rules! impl_unwind_hook {
+    ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
+        #[allow(
+            suspicious_runtime_symbol_definitions,
+            non_snake_case,
+            clippy::used_underscore_items
+        )]
+        #[unsafe(no_mangle)]
+        pub extern "C-unwind" fn $syscall($($arg: $arg_type),*) -> $result {
+            static $field_name: std::sync::LazyLock<
+                unsafe extern "C-unwind" fn($($arg_type),*) -> $result,
+            > = std::sync::LazyLock::new(|| unsafe {
+                let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
+                let symbol = std::ffi::CString::new(String::from(syscall))
+                    .unwrap_or_else(|_| panic!("can not transfer \"{syscall}\" to CString"));
+                let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
+                // Publish the real entry point so the Raw layer and internal
+                // callers reach it without re-entering this interposed symbol.
+                open_coroutine_core::common::constants::register_real_syscall(
+                    open_coroutine_core::common::constants::SyscallName::$syscall,
+                    ptr as usize,
+                );
+                std::mem::transmute(ptr)
+            });
+            // Resolve and register the real entry point, then hand off to the
+            // dispatch chain unconditionally — the facade layer decides
+            // whether this call is dispatched or bypassed.
+            let _ = std::sync::LazyLock::force(&$field_name);
+            open_coroutine_core::syscall::$syscall($($arg, )*)
+        }
+    }
+}
+
 // The following are supported syscall
 impl_hook!(SLEEP, sleep(secs: c_uint) -> c_uint);
 impl_hook!(USLEEP, usleep(microseconds: c_uint) -> c_int);
@@ -347,9 +385,100 @@ impl_hook!(
 );
 impl_hook!(GETPID, getpid() -> libc::pid_t);
 impl_hook!(ABORT, abort() -> !);
-// TEMP experiment: interpose but route through the core dispatch entry.
-#[allow(non_snake_case, clippy::used_underscore_items)]
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn _Unwind_RaiseException(exception: *mut c_void) -> c_int {
-    open_coroutine_core::syscall::_Unwind_RaiseException(exception)
-}
+
+// Itanium unwinder entry: a successful raise transfers control to a landing
+// pad instead of returning through this hook, so the core wrapper uses the
+// `unwind` facade form that skips `SyscallState` transitions. Resolution and
+// registration are the same as the `std::backtrace` hooks below.
+#[cfg(unix)]
+impl_unwind_hook!(
+    UNWIND_RAISE_EXCEPTION,
+    _Unwind_RaiseException(exception: *mut c_void) -> c_int
+);
+
+// `std::backtrace` frame walking (libunwind/libgcc). `_Unwind_Backtrace`
+// drives the walk; the accessors are called from its callback (and so are
+// reentrant bypasses while that hook is active).
+#[cfg(unix)]
+impl_unwind_hook!(
+    UNWIND_BACKTRACE,
+    _Unwind_Backtrace(
+        trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+        trace_argument: *mut c_void,
+    ) -> c_int
+);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )),
+    not(all(target_os = "linux", target_arch = "s390x"))
+))]
+impl_unwind_hook!(UNWIND_GET_CFA, _Unwind_GetCFA(ctx: *mut c_void) -> usize);
+
+#[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+impl_unwind_hook!(
+    UNWIND_GET_GR,
+    _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
+);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_unwind_hook!(
+    UNWIND_FIND_ENCLOSING_FUNCTION,
+    _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
+);
+
+#[cfg(all(
+    unix,
+    any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )
+))]
+impl_unwind_hook!(
+    UNWIND_VRS_GET,
+    _Unwind_VRS_Get(
+        ctx: *mut c_void,
+        klass: c_int,
+        word: c_uint,
+        repr: c_int,
+        data: *mut c_void,
+    ) -> c_int
+);
