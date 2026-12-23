@@ -23,6 +23,9 @@ impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
         fd: SOCKET,
         how: WINSOCK_SHUTDOWN_HOW,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.shutdown(fd, how);
+        }
         {
             let fd = fd.try_into().expect("overflow");
             _ = match how {

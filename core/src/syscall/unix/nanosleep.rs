@@ -4,32 +4,29 @@ use libc::timespec;
 use std::ffi::c_int;
 use std::time::Duration;
 
-trait NanosleepSyscall {
-    extern "C" fn nanosleep(
-        &self,
-        rqtp: *const timespec,
-        rmtp: *mut timespec,
-    ) -> c_int;
-}
-
-impl_syscall!(NanosleepSyscallFacade, NioNanosleepSyscall,
-    nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int
-);
-
-impl_facade!(NanosleepSyscallFacade, NanosleepSyscall,
+impl_unpreemptive_syscall!(
+    NanosleepSyscall,
+    NanosleepSyscallFacade,
+    NioNanosleepSyscall,
+    RawNanosleepSyscall,
     nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int
 );
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Default)]
-struct NioNanosleepSyscall {}
+#[derive(Debug, Default)]
+struct NioNanosleepSyscall<I: NanosleepSyscall> {
+    inner: I,
+}
 
-impl NanosleepSyscall for NioNanosleepSyscall {
+impl<I: NanosleepSyscall> NanosleepSyscall for NioNanosleepSyscall<I> {
     extern "C" fn nanosleep(
         &self,
         rqtp: *const timespec,
         rmtp: *mut timespec,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.nanosleep(rqtp, rmtp);
+        }
         let rqtp = unsafe { *rqtp };
         if rqtp.tv_sec < 0 || rqtp.tv_nsec < 0 || rqtp.tv_nsec > 999_999_999 {
             set_errno(libc::EINVAL);

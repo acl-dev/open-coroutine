@@ -26,6 +26,9 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
         address: *const SOCKADDR,
         len: c_int,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.connect(fd, address, len);
+        }
         let blocking = is_blocking(fd);
         if blocking {
             set_non_blocking(fd);

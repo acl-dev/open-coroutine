@@ -267,20 +267,37 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
             unsafe {
                 // install SIGSEGV & SIGBUS signal handler
                 let mut set: libc::sigset_t = std::mem::zeroed();
-                assert_eq!(libc::sigemptyset(&raw mut set), 0);
-                assert_eq!(libc::sigaddset(&raw mut set, libc::SIGBUS), 0);
-                assert_eq!(libc::sigaddset(&raw mut set, libc::SIGSEGV), 0);
+                assert_eq!(
+                    (*crate::common::constants::unix::sigemptyset)(&raw mut set),
+                    0
+                );
+                assert_eq!(
+                    (*crate::common::constants::unix::sigaddset)(&raw mut set, libc::SIGBUS),
+                    0
+                );
+                assert_eq!(
+                    (*crate::common::constants::unix::sigaddset)(&raw mut set, libc::SIGSEGV),
+                    0
+                );
                 let mut action: libc::sigaction = std::mem::zeroed();
                 action.sa_sigaction = Self::trap_handler as *const () as usize;
                 action.sa_flags = libc::SA_ONSTACK | libc::SA_SIGINFO;
                 action.sa_mask = set;
                 assert_eq!(
-                    libc::sigaction(libc::SIGBUS, &raw const action, std::ptr::null_mut()),
+                    (*crate::common::constants::unix::sigaction)(
+                        libc::SIGBUS,
+                        &raw const action,
+                        std::ptr::null_mut()
+                    ),
                     0,
                     "install SIGBUS handler failed !"
                 );
                 assert_eq!(
-                    libc::sigaction(libc::SIGSEGV, &raw const action, std::ptr::null_mut()),
+                    (*crate::common::constants::unix::sigaction)(
+                        libc::SIGSEGV,
+                        &raw const action,
+                        std::ptr::null_mut()
+                    ),
                     0,
                     "install SIGSEGV handler failed !"
                 );

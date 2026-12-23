@@ -38,6 +38,9 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
                 left_time
             }
         }
+        if crate::syscall::is_bypass() {
+            return self.inner.pthread_cond_timedwait(cond, lock, abstime);
+        }
 
         #[cfg(feature = "preemptive")]
         if crate::monitor::Monitor::current().is_some() {

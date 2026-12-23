@@ -28,6 +28,9 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
         msg: *mut msghdr,
         flags: c_int,
     ) -> ssize_t {
+        if crate::syscall::is_bypass() {
+            return self.inner.recvmsg(fd, msg, flags);
+        }
         let blocking = is_blocking(fd);
         if blocking {
             set_non_blocking(fd);

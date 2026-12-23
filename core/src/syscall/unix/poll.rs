@@ -24,6 +24,9 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         nfds: nfds_t,
         timeout: c_int,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.poll(fds, nfds, timeout);
+        }
         let mut t = if timeout < 0 { c_int::MAX } else { timeout };
         let mut x = 1;
         let mut r;
