@@ -1,71 +1,117 @@
-//! Unix dispatch for `_Unwind_RaiseException` — a hand-written mirror of the
-//! `impl_trait!`/`impl_facade!`/`impl_syscall!`/`impl_raw!` expansion. Those
-//! macros live in `syscall::unix` and assume syscall semantics, so the chain
-//! (`Facade -> Raw`) is spelled out here.
+//! Unix dispatch for the unwind/backtrace entry points. All of them use
+//! `impl_unpreemptive_syscall!` (`Facade -> Raw`): bypass, reentrant guard,
+//! `SyscallState` transitions and enter/exit logging apply like any other
+//! syscall facade entry.
 
 #![allow(non_snake_case, clippy::used_underscore_items)]
 
 use core::ffi::{c_int, c_void};
-use std::sync::LazyLock;
 
-use crate::common::constants::{self, SyscallName};
+impl_unpreemptive_syscall!(
+    UnwindRaiseExceptionSyscall,
+    UnwindRaiseExceptionSyscallFacade,
+    RawUnwindRaiseExceptionSyscall,
+    _Unwind_RaiseException(exception: *mut c_void) -> c_int
+);
 
-/// Itanium C++ ABI unwinder entry point. `exception` is an opaque
-/// `_Unwind_Exception *`; `_Unwind_Reason_Code` is ABI-compatible with
-/// `c_int` and is only forwarded, never inspected.
-trait UnwindRaiseException {
-    extern "C-unwind" fn _Unwind_RaiseException(&self, exception: *mut c_void) -> c_int;
-}
+#[cfg(unix)]
+impl_unpreemptive_syscall!(
+    UnwindBacktraceSyscall,
+    UnwindBacktraceSyscallFacade,
+    RawUnwindBacktraceSyscall,
+    _Unwind_Backtrace(
+        trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+        trace_argument: *mut c_void,
+    ) -> c_int
+);
 
-#[repr(C)]
-#[derive(Debug, Default)]
-struct UnwindRaiseExceptionFacade<I: UnwindRaiseException> {
-    inner: I,
-}
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_unpreemptive_syscall!(
+    UnwindGetIpSyscall,
+    UnwindGetIpSyscallFacade,
+    RawUnwindGetIpSyscall,
+    _Unwind_GetIP(ctx: *mut c_void) -> usize
+);
 
-impl<I: UnwindRaiseException> UnwindRaiseException for UnwindRaiseExceptionFacade<I> {
-    extern "C-unwind" fn _Unwind_RaiseException(&self, exception: *mut c_void) -> c_int {
-        if crate::syscall::is_bypass() || crate::syscall::is_reentrant() {
-            return self.inner._Unwind_RaiseException(exception);
-        }
-        let _guard = crate::syscall::ReentrantGuard::new();
-        let syscall_name = SyscallName::_Unwind_RaiseException;
-        crate::info!("enter syscall {}", syscall_name);
-        // No `SyscallState::Executing` transition and no exit path: on
-        // success the unwinder never returns here — it installs the landing
-        // pad context and this frame is destroyed during phase 2. The
-        // coroutine is still `Running` user code after `catch_unwind`, so
-        // marking it `Executing` would strand it in the syscall table.
-        let r = self.inner._Unwind_RaiseException(exception);
-        crate::info!(
-            "exit syscall {} {:?} {}",
-            syscall_name,
-            r,
-            std::io::Error::last_os_error()
-        );
-        r
-    }
-}
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )),
+    not(all(target_os = "linux", target_arch = "s390x"))
+))]
+impl_unpreemptive_syscall!(
+    UnwindGetCfaSyscall,
+    UnwindGetCfaSyscallFacade,
+    RawUnwindGetCfaSyscall,
+    _Unwind_GetCFA(ctx: *mut c_void) -> usize
+);
 
-#[repr(C)]
-#[derive(Debug, Copy, Clone, Default)]
-struct RawUnwindRaiseException;
+#[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+impl_unpreemptive_syscall!(
+    UnwindGetGrSyscall,
+    UnwindGetGrSyscallFacade,
+    RawUnwindGetGrSyscall,
+    _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
+);
 
-impl UnwindRaiseException for RawUnwindRaiseException {
-    extern "C-unwind" fn _Unwind_RaiseException(&self, exception: *mut c_void) -> c_int {
-        // Invoke the original entry point resolved once in
-        // `constants::unix` — hook registry, `dlsym(RTLD_NEXT)`, then the
-        // direct link when no hook is installed.
-        unsafe { (*constants::unix::_Unwind_RaiseException)(exception) }
-    }
-}
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_unpreemptive_syscall!(
+    UnwindFindEnclosingFunctionSyscall,
+    UnwindFindEnclosingFunctionSyscallFacade,
+    RawUnwindFindEnclosingFunctionSyscall,
+    _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
+);
 
-static CHAIN: LazyLock<UnwindRaiseExceptionFacade<RawUnwindRaiseException>> =
-    LazyLock::new(Default::default);
-
-/// Dispatch entry point interposed by `open-coroutine-hook`; mirrors the
-/// `impl_syscall!` two-name arm (`Facade -> Raw`).
-#[must_use]
-pub extern "C-unwind" fn _Unwind_RaiseException(exception: *mut c_void) -> c_int {
-    CHAIN._Unwind_RaiseException(exception)
-}
+#[cfg(all(
+    unix,
+    any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )
+))]
+impl_unpreemptive_syscall!(
+    UnwindVrsGetSyscall,
+    UnwindVrsGetSyscallFacade,
+    RawUnwindVrsGetSyscall,
+    _Unwind_VRS_Get(
+        ctx: *mut c_void,
+        klass: c_int,
+        word: libc::c_uint,
+        repr: c_int,
+        data: *mut c_void,
+    ) -> c_int
+);

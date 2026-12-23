@@ -826,6 +826,16 @@ syscall_mod!(
     WaitOnAddress
 );
 
+// `std::backtrace` unwind helpers: kernel32 forwarders whose signatures
+// differ per arch (aarch64 uses `usize`/ARM64 entry types), so they are
+// registered with explicit cfg gates instead of `syscall_mod!`.
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+syscall_mod!(
+    RtlCaptureContext;
+    RtlLookupFunctionEntry;
+    RtlVirtualUnwind;
+);
+
 static NON_BLOCKING: LazyLock<DashSet<SOCKET>> = LazyLock::new(Default::default);
 
 static SEND_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::default);

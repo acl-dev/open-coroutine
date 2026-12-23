@@ -25,6 +25,14 @@ pub(super) extern "C" fn on_preempt(
     {
         return;
     }
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Suspending a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
     //删除对SIGURG信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
     unblock_signal(Signal::Preempt).expect("Failed to remove SIGURG signal mask!");
     if let Some(suspender) = SchedulableSuspender::current() {

@@ -170,8 +170,8 @@ macro_rules! impl_trait {
         $trait_name:ident,
         $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
     ) => {
-        #[allow(clippy::too_many_arguments)]
         trait $trait_name {
+            #[allow(clippy::too_many_arguments)]
             fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
         }
     };
@@ -186,6 +186,7 @@ macro_rules! impl_syscall {
         $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
+        #[allow(clippy::too_many_arguments)]
         #[must_use]
         pub fn $syscall(
             $($arg: $arg_type),*
@@ -210,6 +211,7 @@ macro_rules! impl_syscall {
         $facade_struct_name:ident, $nio_struct_name: ident, $raw_struct_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
+        #[allow(clippy::too_many_arguments)]
         #[must_use]
         pub fn $syscall(
             $($arg: $arg_type),*
@@ -223,6 +225,7 @@ macro_rules! impl_syscall {
         $facade_struct_name:ident, $struct_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
+        #[allow(clippy::too_many_arguments)]
         #[must_use]
         pub fn $syscall(
             $($arg: $arg_type),*
