@@ -61,6 +61,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_SystemInformation",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_WindowsProgramming",
+    "Win32_System_LibraryLoader",
 ] }
 polling = { workspace = true, optional = true }
 

@@ -12,6 +12,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     SET_FILE_POINTER_MOVE_METHOD,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
+#[cfg(target_env = "gnu")]
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
 use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 
@@ -219,8 +221,71 @@ unsafe fn attach() -> std::io::Result<()> {
             dwmilliseconds: c_uint,
         ) -> BOOL
     );
+    // SEH raise entry: `panic = "unwind"` reaches it through
+    // `_CxxThrowException` on msvc; on gnu it covers Win32-raised SEH
+    // exceptions (Rust panics there go through `_Unwind_RaiseException`,
+    // hooked separately below).
+    impl_hook!(
+        "kernel32.dll",
+        RAISEEXCEPTION,
+        RaiseException(
+            dwexceptioncode: u32,
+            dwexceptionflags: u32,
+            nnumberofarguments: u32,
+            lparguments: *const usize,
+        ) -> ()
+    );
+    #[cfg(target_env = "gnu")]
+    hook_unwind_raise_exception();
 
     // Enable the hook
     unsafe { minhook::MinHook::enable_all_hooks() }
         .map_err(|_| Error::other("init all hooks failed !"))
+}
+
+/// `_Unwind_RaiseException` lives in the mingw libgcc DLL whose file name
+/// varies by toolchain (`libgcc_s_{seh,dw2,sjlj}-1.dll`), so the module is
+/// probed by name. When libgcc is linked statically there is no module to
+/// patch and the hook is skipped — the facade still runs, just unhooked.
+#[cfg(target_env = "gnu")]
+fn hook_unwind_raise_exception() {
+    let target = [
+        "libgcc_s_seh-1.dll",
+        "libgcc_s_dw2-1.dll",
+        "libgcc_s_sjlj-1.dll",
+    ]
+    .into_iter()
+    .find_map(|module| {
+        let wide: Vec<u16> = module.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call.
+        let module = unsafe { GetModuleHandleW(wide.as_ptr()) };
+        if module.is_null() {
+            return None;
+        }
+        // SAFETY: `module` is a valid loaded-module handle.
+        unsafe { GetProcAddress(module, b"_Unwind_RaiseException\0".as_ptr()) }.map(|f| f as usize)
+    });
+    let Some(target) = target else {
+        return;
+    };
+    #[allow(non_snake_case, clippy::used_underscore_items)]
+    extern "C-unwind" fn _Unwind_RaiseException(exception: *mut c_void) -> c_int {
+        open_coroutine_core::syscall::_Unwind_RaiseException(exception)
+    }
+    // SAFETY: `target` is the libgcc entry point and the detour matches its
+    // `extern "C" fn(*mut c_void) -> c_int` signature.
+    if let Ok(original) =
+        // SAFETY: see above.
+        unsafe {
+            minhook::MinHook::create_hook(
+                target as *mut c_void,
+                _Unwind_RaiseException as *mut c_void,
+            )
+        }
+    {
+        open_coroutine_core::common::constants::register_real_syscall(
+            open_coroutine_core::common::constants::SyscallName::_Unwind_RaiseException,
+            original as usize,
+        );
+    }
 }
