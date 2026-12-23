@@ -173,6 +173,12 @@ pub enum SyscallName {
     #[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
     statx,
     mmap,
+    #[cfg(unix)]
+    abort,
+    #[cfg(unix)]
+    sigemptyset,
+    #[cfg(unix)]
+    sigaddset,
     munmap,
     sigaction,
     pthread_sigmask,

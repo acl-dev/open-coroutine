@@ -9,7 +9,8 @@
 
 use libc::{
     c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
-    pthread_cond_t, pthread_mutex_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
+    pthread_cond_t, pthread_mutex_t, sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
+    timeval,
 };
 use std::sync::LazyLock;
 
@@ -218,15 +219,16 @@ impl_real_syscall!(munmap(addr: *mut c_void, len: size_t) -> c_int);
 impl_real_syscall!(
     sigaction(signum: c_int, act: *const libc::sigaction, oldact: *mut libc::sigaction) -> c_int
 );
+impl_real_syscall!(sigemptyset(set: *mut sigset_t) -> c_int);
+impl_real_syscall!(sigaddset(set: *mut sigset_t, signum: c_int) -> c_int);
 impl_real_syscall!(
-    pthread_sigmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+    pthread_sigmask(how: c_int, set: *const sigset_t, oldset: *mut sigset_t) -> c_int
 );
-impl_real_syscall!(
-    sigprocmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
-);
+impl_real_syscall!(sigprocmask(how: c_int, set: *const sigset_t, oldset: *mut sigset_t) -> c_int);
 impl_real_syscall!(pthread_kill(thread: libc::pthread_t, sig: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_real_syscall!(gettid() -> libc::pid_t);
 #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
 impl_real_syscall!(tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int);
 impl_real_syscall!(getpid() -> libc::pid_t);
+impl_real_syscall!(abort() -> !);

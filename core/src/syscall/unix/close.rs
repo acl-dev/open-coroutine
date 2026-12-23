@@ -18,6 +18,9 @@ struct NioCloseSyscall<I: CloseSyscall> {
 
 impl<I: CloseSyscall> CloseSyscall for NioCloseSyscall<I> {
     extern "C" fn close(&self, fd: c_int) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.close(fd);
+        }
         _ = EventLoops::del_event(fd);
         self.inner.close(fd)
     }

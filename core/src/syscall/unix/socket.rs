@@ -1,13 +1,6 @@
 use std::ffi::c_int;
 
-trait SocketSyscall {
-    extern "C" fn socket(
-        &self,
-        domain: c_int,
-        ty: c_int,
-        protocol: c_int,
-    ) -> c_int;
-}
+impl_trait!(SocketSyscall, socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int);
 
 impl_syscall2!(SocketSyscallFacade, IoUringSocketSyscall, RawSocketSyscall,
     socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int

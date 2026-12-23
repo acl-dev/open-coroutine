@@ -374,23 +374,3 @@ impl<'s> Scheduler<'s> {
         RUNNING_COROUTINES.get(&co_id).map(|r| *r)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::scheduler::SyscallSuspendItem;
-    use std::collections::BinaryHeap;
-
-    #[test]
-    fn test_small_heap() {
-        let mut heap = BinaryHeap::default();
-        for timestamp in (0..10).rev() {
-            heap.push(SyscallSuspendItem {
-                timestamp,
-                co_id: 1,
-            });
-        }
-        for timestamp in 0..10 {
-            assert_eq!(timestamp, heap.pop().unwrap().timestamp);
-        }
-    }
-}

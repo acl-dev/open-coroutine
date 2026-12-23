@@ -2,7 +2,7 @@ use dashmap::{DashMap, DashSet};
 use std::ffi::c_int;
 use std::sync::LazyLock;
 use windows_sys::Win32::Networking::WinSock::{
-    SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
+    SO_RCVTIMEO, SO_SNDTIMEO, SO_TYPE, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
 };
 
 macro_rules! impl_syscall {
@@ -68,56 +68,6 @@ macro_rules! impl_trait {
     };
 }
 
-/// Same shape as the unix `impl_unpreemptive_syscall!`: middle layers are
-/// short layer-macro calls (`impl_nio_read!(NioXSyscall)`) expanded with the
-/// trait name and signature, or bare idents naming hand-written layer impls.
-/// `impl_syscall!`/`impl_raw!` are always macro-generated; the facade uses
-/// the standard `impl_facade!`.
-#[allow(unused_macros, unused_macro_rules)]
-macro_rules! impl_unpreemptive_syscall {
-    (
-        $trait_name:ident, $facade:ident, $($rest:tt)*
-    ) => {
-        impl_unpreemptive_syscall!(@munch [] [] $trait_name $facade $($rest)*);
-    };
-    (
-        @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
-        $trait_name:ident $facade:ident
-        $raw:ident , $syscall:ident $params:tt -> $ret:ty
-    ) => {
-        impl_trait!($trait_name, $syscall $params -> $ret);
-
-        impl_syscall!($facade $(, $chain)* , $raw, $syscall $params -> $ret);
-
-        impl_facade!($facade, $trait_name, $syscall $params -> $ret);
-
-        $( $gen ! ( $name , $trait_name , $syscall $params -> $ret ) ; )*
-
-        impl_raw!($raw, $trait_name, $syscall $params -> $ret);
-    };
-    (
-        @munch [$($chain:ident)*] [$($specs:tt)*]
-        $trait_name:ident $facade:ident
-        $gen:ident ! ( $name:ident ) , $($rest:tt)*
-    ) => {
-        impl_unpreemptive_syscall!(@munch
-            [ $($chain)* $name ]
-            [ $($specs)* ( $gen , $name ) ]
-            $trait_name $facade $($rest)*
-        );
-    };
-    (
-        @munch [$($chain:ident)*] [$($specs:tt)*]
-        $trait_name:ident $facade:ident
-        $name:ident , $($rest:tt)*
-    ) => {
-        impl_unpreemptive_syscall!(@munch
-            [ $($chain)* $name ] [ $($specs)* ]
-            $trait_name $facade $($rest)*
-        );
-    };
-}
-
 macro_rules! impl_facade {
     (
         $struct_name:ident, $trait_name: ident,
@@ -134,10 +84,8 @@ macro_rules! impl_facade {
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() {
-                    return unsafe {
-                        (*$crate::common::constants::windows::$syscall)($($arg, )*)
-                    };
+                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
+                    return self.inner.$syscall($($arg, )*);
                 }
                 let _guard = $crate::syscall::ReentrantGuard::new();
                 let syscall_name = $crate::common::constants::SyscallName::$syscall;
@@ -193,6 +141,10 @@ macro_rules! impl_iocp {
             ) -> $result {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
+
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($($arg, )*);
+                }
 
                 if let Ok(arc) = $crate::io::EventLoops::$syscall($($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
@@ -277,6 +229,10 @@ macro_rules! impl_iocp_read {
             ) -> $result {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
+
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $($arg, )*);
+                }
 
                 if let Ok(arc) = $crate::io::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
@@ -365,6 +321,10 @@ macro_rules! impl_iocp_write {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $($arg, )*);
+                }
+
                 if let Ok(arc) = $crate::io::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
@@ -446,6 +406,9 @@ macro_rules! impl_nio_read {
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $($arg, )*);
+                }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
                     $crate::syscall::set_non_blocking($fd);
@@ -518,6 +481,9 @@ macro_rules! impl_nio_read_buf {
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
+                }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
                     $crate::syscall::set_non_blocking($fd);
@@ -604,6 +570,9 @@ macro_rules! impl_nio_read_iovec {
                 $recvd: $recvd_type,
                 $($arg: $arg_type),*
             ) -> $result {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $iov, $iovcnt, $recvd, $($arg, )*);
+                }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
                     $crate::syscall::set_non_blocking($fd);
@@ -742,6 +711,9 @@ macro_rules! impl_nio_write_buf {
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
+                }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
                     $crate::syscall::set_non_blocking($fd);
@@ -827,6 +799,9 @@ macro_rules! impl_nio_write_iovec {
                 $sent: $sent_type,
                 $($arg: $arg_type),*
             ) -> $result {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $iov, $iovcnt, $sent, $($arg, )*);
+                }
                 let blocking = $crate::syscall::is_blocking($fd);
                 if blocking {
                     $crate::syscall::set_non_blocking($fd);
@@ -1045,6 +1020,22 @@ pub extern "system" fn is_blocking(fd: SOCKET) -> bool {
 #[must_use]
 pub extern "system" fn is_non_blocking(fd: SOCKET) -> bool {
     NON_BLOCKING.contains(&fd)
+}
+
+#[allow(dead_code)]
+#[must_use]
+pub extern "system" fn is_socket(fd: SOCKET) -> bool {
+    let mut ty = 0;
+    let mut len = c_int::try_from(size_of_val(&ty)).expect("overflow");
+    unsafe {
+        getsockopt(
+            fd,
+            SOL_SOCKET,
+            SO_TYPE,
+            std::ptr::from_mut(&mut ty).cast(),
+            &raw mut len,
+        ) == 0
+    }
 }
 
 #[must_use]

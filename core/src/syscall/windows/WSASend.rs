@@ -41,6 +41,17 @@ impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
         use crate::common::constants::{CoroutineState, SyscallState};
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
+        if crate::syscall::is_bypass() {
+            return self.inner.WSASend(
+                fd,
+                buf,
+                dwbuffercount,
+                lpnumberofbytessent,
+                dwflags,
+                lpoverlapped,
+                lpcompletionroutine,
+            );
+        }
         if let Ok(arc) = crate::io::EventLoops::WSASend(
             fd,
             buf,
