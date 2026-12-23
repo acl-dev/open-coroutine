@@ -2,56 +2,6 @@ use dashmap::DashMap;
 use std::ffi::c_int;
 use std::sync::LazyLock;
 
-macro_rules! impl_syscall {
-    (
-        $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
-                    static CHAIN: std::sync::LazyLock<
-                        $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = std::sync::LazyLock::new(Default::default);
-                } else {
-                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        std::sync::LazyLock::new(Default::default);
-                }
-            }
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-}
-
 macro_rules! impl_syscall2 {
     (
         $facade_struct_name:ident, $iocp_struct_name: ident, $raw_struct_name: ident,
@@ -74,98 +24,6 @@ macro_rules! impl_syscall2 {
             CHAIN.$syscall($($arg, )*)
         }
     };
-}
-
-/// Declares a syscall trait: `trait XSyscall { fn name(&self, ..) -> ..; }`.
-#[allow(unused_macros, unused_macro_rules)]
-macro_rules! impl_trait {
-    (
-        $trait_name:ident,
-        $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
-    ) => {
-        trait $trait_name {
-            fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
-        }
-    };
-}
-
-macro_rules! impl_facade {
-    // Diverging syscalls (`-> !`, e.g. `abort`): there is no exit path, so the
-    // result binding, exit log and `Running` transition are omitted. This arm
-    // must precede the generic one — `!` also parses as a `ty` fragment.
-    (
-        $struct_name:ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> !
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Default)]
-        struct $struct_name<I: $trait_name> {
-            inner: I,
-        }
-
-        impl<I: $trait_name> $trait_name for $struct_name<I> {
-            fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> ! {
-                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
-                    self.inner.$syscall($($arg, )*);
-                }
-                let _guard = $crate::syscall::ReentrantGuard::new();
-                let syscall_name = $crate::common::constants::SyscallName::$syscall;
-                $crate::info!("enter syscall {}", syscall_name);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall_name, new_state).is_err() {
-                        $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall_name, new_state
-                        );
-                    }
-                }
-                self.inner.$syscall($($arg, )*)
-            }
-        }
-    };
-    (
-        $struct_name:ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Default)]
-        struct $struct_name<I: $trait_name> {
-            inner: I,
-        }
-
-        impl<I: $trait_name> $trait_name for $struct_name<I> {
-            fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> $result {
-                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
-                    return self.inner.$syscall($($arg, )*);
-                }
-                let _guard = $crate::syscall::ReentrantGuard::new();
-                let syscall_name = $crate::common::constants::SyscallName::$syscall;
-                $crate::info!("enter syscall {}", syscall_name);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall_name, new_state).is_err() {
-                        $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall_name, new_state
-                        );
-                    }
-                }
-                let r = self.inner.$syscall($($arg, )*);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    if co.running().is_err() {
-                        $crate::error!("{} change to running state failed !", co.name());
-                    }
-                }
-                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, std::io::Error::last_os_error());
-                r
-            }
-        }
-    }
 }
 
 macro_rules! impl_io_uring {
@@ -236,6 +94,8 @@ macro_rules! impl_io_uring {
                             .expect("io_uring errno overflow");
                         $crate::syscall::set_errno(errno);
                         syscall_result = -1;
+                    } else {
+                        $crate::syscall::reset_errno();
                     }
                     return syscall_result;
                 }
@@ -325,6 +185,8 @@ macro_rules! impl_io_uring_read {
                             .expect("io_uring errno overflow");
                         $crate::syscall::set_errno(errno);
                         syscall_result = -1;
+                    } else {
+                        $crate::syscall::reset_errno();
                     }
                     return syscall_result;
                 }
@@ -414,6 +276,8 @@ macro_rules! impl_io_uring_write {
                             .expect("io_uring errno overflow");
                         $crate::syscall::set_errno(errno);
                         syscall_result = -1;
+                    } else {
+                        $crate::syscall::reset_errno();
                     }
                     return syscall_result;
                 }
@@ -884,29 +748,6 @@ macro_rules! impl_nio_write_iovec {
                     $crate::syscall::set_blocking($fd);
                 }
                 r
-            }
-        }
-    }
-}
-
-macro_rules! impl_raw {
-    (
-        $struct_name: ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Copy, Clone, Default)]
-        struct $struct_name {}
-
-        impl $trait_name for $struct_name {
-            fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> $result {
-                // Invoke the original entry point resolved once in
-                // `constants::unix` — registry, `dlsym(RTLD_NEXT)`, then the
-                // plain `libc::` symbol when no hook is installed.
-                unsafe { (*$crate::common::constants::unix::$syscall)($($arg),*) }
             }
         }
     }

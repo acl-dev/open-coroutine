@@ -212,9 +212,15 @@ pub enum SyscallName {
     fcntl,
     /// panic!
     panicking,
-    /// Itanium C++ ABI unwinder entry — the `panic = "unwind"` path.
-    #[cfg(unix)]
+    /// Itanium C++ ABI unwinder entry — the `panic = "unwind"` path on unix
+    /// and `windows-gnu` (libgcc).
+    #[cfg(any(unix, all(windows, target_env = "gnu")))]
     _Unwind_RaiseException,
+    /// SEH raise entry — `panic = "unwind"` reaches it through
+    /// `_CxxThrowException` on `windows-msvc`; on `windows-gnu` it covers
+    /// any SEH exception raised through the Win32 API.
+    #[cfg(windows)]
+    RaiseException,
     MAX,
 }
 

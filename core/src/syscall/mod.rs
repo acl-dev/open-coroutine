@@ -92,7 +92,7 @@ impl Drop for ReentrantGuard {
 /// (`NioCloseSyscall`). Middle names feed the `impl_syscall!` chain in
 /// declaration order: none -> `Facade -> Raw`, one -> `Facade -> Middle ->
 /// Raw`, two -> `Facade -> Io -> Nio -> Raw`.
-#[allow(unused_macros, unused_macro_rules)]
+#[allow(unused_macro_rules)]
 macro_rules! impl_unpreemptive_syscall {
     // The parameter list is captured as a single `tt` group so it can be
     // re-emitted inside the middle-layer repetition below (a repeated
@@ -161,6 +161,194 @@ macro_rules! impl_unpreemptive_syscall {
             $trait_name $facade $($rest)*
         );
     };
+}
+
+/// Declares a syscall trait: `trait XSyscall { fn name(&self, ..) -> ..; }`.
+#[allow(unused_macro_rules)]
+macro_rules! impl_trait {
+    (
+        $trait_name:ident,
+        $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
+    ) => {
+        #[allow(clippy::too_many_arguments)]
+        trait $trait_name {
+            fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
+        }
+    };
+}
+
+/// Builds the static layer chain and the public syscall entry point.
+/// Middle layers are platform completion-IO (`io_uring` on Linux,
+/// `IOCP` on Windows): `Facade -> Io -> Nio -> Raw` when the feature is
+/// enabled, `Facade -> Nio -> Raw` otherwise.
+macro_rules! impl_syscall {
+    (
+        $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[must_use]
+        pub fn $syscall(
+            $($arg: $arg_type),*
+        ) -> $result {
+            cfg_if::cfg_if! {
+                if #[cfg(any(
+                    all(target_os = "linux", feature = "io_uring"),
+                    all(windows, feature = "iocp")
+                ))] {
+                    static CHAIN: std::sync::LazyLock<
+                        $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
+                    > = std::sync::LazyLock::new(Default::default);
+                } else {
+                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                        std::sync::LazyLock::new(Default::default);
+                }
+            }
+            CHAIN.$syscall($($arg, )*)
+        }
+    };
+    (
+        $facade_struct_name:ident, $nio_struct_name: ident, $raw_struct_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[must_use]
+        pub fn $syscall(
+            $($arg: $arg_type),*
+        ) -> $result {
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
+                std::sync::LazyLock::new(Default::default);
+            CHAIN.$syscall($($arg, )*)
+        }
+    };
+    (
+        $facade_struct_name:ident, $struct_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[must_use]
+        pub fn $syscall(
+            $($arg: $arg_type),*
+        ) -> $result {
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
+                std::sync::LazyLock::new(Default::default);
+            CHAIN.$syscall($($arg, )*)
+        }
+    };
+}
+
+#[allow(unused_macro_rules)]
+macro_rules! impl_facade {
+    // Diverging syscalls (`-> !`, e.g. `abort`): there is no exit path, so the
+    // result binding, exit log and `Running` transition are omitted. This arm
+    // must precede the generic one — `!` also parses as a `ty` fragment.
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> !
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(
+                &self,
+                $($arg: $arg_type),*
+            ) -> ! {
+                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
+                    self.inner.$syscall($($arg, )*);
+                }
+                let _guard = $crate::syscall::ReentrantGuard::new();
+                let syscall_name = $crate::common::constants::SyscallName::$syscall;
+                $crate::info!("enter syscall {}", syscall_name);
+                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                    let new_state = $crate::common::constants::SyscallState::Executing;
+                    if co.syscall((), syscall_name, new_state).is_err() {
+                        $crate::error!("{} change to syscall {} {} failed !",
+                            co.name(), syscall_name, new_state
+                        );
+                    }
+                }
+                self.inner.$syscall($($arg, )*)
+            }
+        }
+    };
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(
+                &self,
+                $($arg: $arg_type),*
+            ) -> $result {
+                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
+                    return self.inner.$syscall($($arg, )*);
+                }
+                let _guard = $crate::syscall::ReentrantGuard::new();
+                let syscall_name = $crate::common::constants::SyscallName::$syscall;
+                $crate::info!("enter syscall {}", syscall_name);
+                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                    let new_state = $crate::common::constants::SyscallState::Executing;
+                    if co.syscall((), syscall_name, new_state).is_err() {
+                        $crate::error!("{} change to syscall {} {} failed !",
+                            co.name(), syscall_name, new_state
+                        );
+                    }
+                }
+                let r = self.inner.$syscall($($arg, )*);
+                // Coroutine bookkeeping and logging run below the syscall
+                // layers and can clobber the thread's errno/last-error, so
+                // the syscall's value is preserved across them.
+                let saved_errno = std::io::Error::last_os_error();
+                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                    if co.running().is_err() {
+                        $crate::error!("{} change to running state failed !", co.name());
+                    }
+                }
+                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, saved_errno);
+                if let Some(e) = saved_errno.raw_os_error() {
+                    $crate::syscall::set_errno(e.try_into().unwrap_or_default());
+                }
+                r
+            }
+        }
+    }
+}
+
+macro_rules! impl_raw {
+    (
+        $struct_name: ident, $trait_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Copy, Clone, Default)]
+        struct $struct_name {}
+
+        impl $trait_name for $struct_name {
+            fn $syscall(
+                &self,
+                $($arg: $arg_type),*
+            ) -> $result {
+                // Invoke the original entry point resolved once in
+                // `constants::unix`/`constants::windows` — the hook registry
+                // first, then `dlsym(RTLD_NEXT)`/the direct import when no
+                // hook is installed.
+                cfg_if::cfg_if! {
+                    if #[cfg(unix)] {
+                        unsafe { (*$crate::common::constants::unix::$syscall)($($arg),*) }
+                    } else {
+                        unsafe { (*$crate::common::constants::windows::$syscall)($($arg),*) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 macro_rules! syscall_mod {

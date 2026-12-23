@@ -5,121 +5,6 @@ use windows_sys::Win32::Networking::WinSock::{
     SO_RCVTIMEO, SO_SNDTIMEO, SO_TYPE, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
 };
 
-macro_rules! impl_syscall {
-    (
-        $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(all(windows, feature = "iocp"))] {
-                    static CHAIN: std::sync::LazyLock<
-                        $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = std::sync::LazyLock::new(Default::default);
-                } else {
-                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        std::sync::LazyLock::new(Default::default);
-                }
-            }
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-}
-
-/// Declares a syscall trait: `trait XSyscall { fn name(&self, ..) -> ..; }`.
-#[allow(unused_macros, unused_macro_rules)]
-macro_rules! impl_trait {
-    (
-        $trait_name:ident,
-        $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
-    ) => {
-        trait $trait_name {
-            fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
-        }
-    };
-}
-
-macro_rules! impl_facade {
-    (
-        $struct_name:ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Default)]
-        struct $struct_name<I: $trait_name> {
-            inner: I,
-        }
-
-        impl<I: $trait_name> $trait_name for $struct_name<I> {
-            fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> $result {
-                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
-                    return self.inner.$syscall($($arg, )*);
-                }
-                let _guard = $crate::syscall::ReentrantGuard::new();
-                let syscall_name = $crate::common::constants::SyscallName::$syscall;
-                $crate::info!("enter syscall {}", syscall_name);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall_name, new_state).is_err() {
-                        $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall_name, new_state
-                        );
-                    }
-                }
-                let r = self.inner.$syscall($($arg, )*);
-                // Save errno immediately—logging and coroutine bookkeeping
-                // call Win32 APIs (e.g. CreateFileW) that clobber GetLastError().
-                let saved_errno = std::io::Error::last_os_error();
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    if co.running().is_err() {
-                        $crate::error!("{} change to running state failed !", co.name());
-                    }
-                }
-                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, saved_errno);
-                // Restore errno so callers see the correct error.
-                if let Some(e) = saved_errno.raw_os_error() {
-                    $crate::syscall::set_errno(
-                        u32::try_from(e).unwrap_or_default()
-                    );
-                }
-                r
-            }
-        }
-    }
-}
-
 #[allow(unused_macros)]
 macro_rules! impl_iocp {
     (
@@ -199,6 +84,7 @@ macro_rules! impl_iocp {
                         $crate::syscall::set_errno((-syscall_result).try_into().expect("errno overflow"));
                         return <$result>::try_from(-1).unwrap_or_else(|_| <$result>::MAX);
                     }
+                    $crate::syscall::reset_errno();
                     return <$result>::try_from(syscall_result).expect("overflow");
                 }
                 self.inner.$syscall($($arg, )*)
@@ -290,6 +176,7 @@ macro_rules! impl_iocp_read {
                         $crate::syscall::set_errno((-syscall_result).try_into().expect("errno overflow"));
                         return <$result>::try_from(-1).unwrap_or_else(|_| <$result>::MAX);
                     }
+                    $crate::syscall::reset_errno();
                     return <$result>::try_from(syscall_result).expect("overflow");
                 }
                 self.inner.$syscall($fd, $($arg, )*)
@@ -381,6 +268,7 @@ macro_rules! impl_iocp_write {
                         $crate::syscall::set_errno((-syscall_result).try_into().expect("errno overflow"));
                         return <$result>::try_from(-1).unwrap_or_else(|_| <$result>::MAX);
                     }
+                    $crate::syscall::reset_errno();
                     return <$result>::try_from(syscall_result).expect("overflow");
                 }
                 self.inner.$syscall($fd, $($arg, )*)
@@ -910,29 +798,6 @@ macro_rules! impl_nio_write_iovec {
                     }
                 }
                 r
-            }
-        }
-    }
-}
-
-macro_rules! impl_raw {
-    (
-        $struct_name: ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Copy, Clone, Default)]
-        struct $struct_name {}
-
-        impl $trait_name for $struct_name {
-            fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> $result {
-                // Invoke the original entry point resolved once in
-                // `constants::windows` — the minhook trampoline registered by
-                // open-coroutine-hook, or the direct import when unhooked.
-                unsafe { (*$crate::common::constants::windows::$syscall)($($arg),*) }
             }
         }
     }
