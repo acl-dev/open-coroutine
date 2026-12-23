@@ -1,7 +1,6 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::MONITOR_BEAN;
 use crate::common::{CondvarBlocker, get_timeout_time, now};
-use crate::scheduler::SchedulableCoroutine;
 use crate::{catch, error, impl_current_for, impl_display_by_debug, info};
 use std::cell::{Cell, UnsafeCell};
 use std::fmt::Debug;
@@ -116,35 +115,6 @@ impl Monitor {
         match self.state.get() {
             MonitorState::Created => {
                 self.state.set(MonitorState::Running);
-                // install panic hook
-                std::panic::set_hook(Box::new(|panic_hook_info| {
-                    let syscall_name = crate::common::constants::SyscallName::panicking;
-                    if let Some(co) = SchedulableCoroutine::current() {
-                        let new_state = crate::common::constants::SyscallState::Executing;
-                        if co.syscall((), syscall_name, new_state).is_err() {
-                            error!(
-                                "{} change to syscall {} {} failed !",
-                                co.name(),
-                                syscall_name,
-                                new_state
-                            );
-                        }
-                    }
-                    eprintln!(
-                        "panic hooked in open-coroutine, thread '{}' {}",
-                        std::thread::current().name().unwrap_or("unknown"),
-                        panic_hook_info
-                    );
-                    eprintln!(
-                        "stack backtrace:\n{}",
-                        std::backtrace::Backtrace::force_capture()
-                    );
-                    if let Some(co) = SchedulableCoroutine::current()
-                        && co.running().is_err()
-                    {
-                        error!("{} change to running state failed !", co.name());
-                    }
-                }));
                 crate::signal::register_handler(
                     crate::signal::Signal::Preempt,
                     platform::on_preempt,

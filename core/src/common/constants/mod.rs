@@ -173,9 +173,6 @@ pub enum SyscallName {
     #[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
     statx,
     mmap,
-    /// panic!
-    #[cfg(unix)]
-    abort,
     #[cfg(unix)]
     sigemptyset,
     #[cfg(unix)]
@@ -211,7 +208,8 @@ pub enum SyscallName {
     #[cfg(unix)]
     fcntl,
     /// panic!
-    panicking,
+    #[cfg(unix)]
+    abort,
     /// Itanium C++ ABI unwinder entry — the `panic = "unwind"` path on unix
     /// and `windows-gnu` (libgcc).
     #[cfg(any(unix, all(windows, target_env = "gnu")))]
