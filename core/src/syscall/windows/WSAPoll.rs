@@ -19,7 +19,7 @@ struct NioPollSyscall<I: PollSyscall> {
 }
 
 impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
-    extern "system" fn WSAPoll(
+    fn WSAPoll(
         &self,
         fds: *mut WSAPOLLFD,
         nfds: c_uint,

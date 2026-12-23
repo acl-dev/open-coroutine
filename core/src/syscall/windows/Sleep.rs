@@ -16,7 +16,7 @@ struct NioSleepSyscall<I: SleepSyscall> {
 }
 
 impl<I: SleepSyscall> SleepSyscall for NioSleepSyscall<I> {
-    extern "system" fn Sleep(&self, dw_milliseconds: u32) {
+    fn Sleep(&self, dw_milliseconds: u32) {
         if crate::syscall::is_bypass() {
             return self.inner.Sleep(dw_milliseconds);
         }

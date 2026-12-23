@@ -20,7 +20,7 @@ struct IocpAcceptSyscall<I: AcceptSyscall> {
 
 #[cfg(all(windows, feature = "iocp"))]
 impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
-    extern "system" fn accept(
+    fn accept(
         &self,
         fd: SOCKET,
         address: *mut SOCKADDR,

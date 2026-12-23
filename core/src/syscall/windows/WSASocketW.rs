@@ -25,7 +25,7 @@ struct NioWSASocketWSyscall<I: WSASocketWSyscall> {
 }
 
 impl<I: WSASocketWSyscall> WSASocketWSyscall for NioWSASocketWSyscall<I> {
-    extern "system" fn WSASocketW(
+    fn WSASocketW(
         &self,
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,

@@ -16,7 +16,7 @@ struct NioSocketSyscall<I: SocketSyscall> {
 }
 
 impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
-    extern "system" fn socket(
+    fn socket(
         &self,
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,

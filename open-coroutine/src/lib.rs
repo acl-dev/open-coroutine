@@ -64,7 +64,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::ops::Deref;
 use std::time::Duration;
 
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     fn open_coroutine_init(config: Config) -> c_int;
 
     fn open_coroutine_stop(secs: c_uint) -> c_int;
@@ -78,7 +78,7 @@ unsafe extern "C" {
 }
 
 #[allow(improper_ctypes)]
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     fn task_crate(
         f: UserTaskFunc,
         param: usize,
@@ -126,7 +126,9 @@ pub fn crate_task<P: 'static, R: 'static, F: FnOnce(P) -> R>(
     param: P,
     priority: c_longlong,
 ) -> JoinHandle<R> {
-    extern "C" fn task_main<P: 'static, R: 'static, F: FnOnce(P) -> R>(input: usize) -> usize {
+    extern "C-unwind" fn task_main<P: 'static, R: 'static, F: FnOnce(P) -> R>(
+        input: usize,
+    ) -> usize {
         unsafe {
             let ptr = &mut *((input as *mut c_void).cast::<(F, P)>());
             let data = std::ptr::read_unaligned(ptr);
@@ -282,7 +284,7 @@ pub fn maybe_grow<R: 'static, F: FnOnce() -> R>(
     stack_size: usize,
     f: F,
 ) -> std::io::Result<R> {
-    extern "C" fn execute_on_stack<R: 'static, F: FnOnce() -> R>(input: usize) -> usize {
+    extern "C-unwind" fn execute_on_stack<R: 'static, F: FnOnce() -> R>(input: usize) -> usize {
         unsafe {
             let ptr = &mut *((input as *mut c_void).cast::<F>());
             let data = std::ptr::read_unaligned(ptr);

@@ -23,7 +23,7 @@ struct WriteSyscallFacade<I: WriteSyscall> {
 }
 
 impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
-    extern "C" fn write(
+    fn write(
         &self,
         fd: c_int,
         buf: *const c_void,

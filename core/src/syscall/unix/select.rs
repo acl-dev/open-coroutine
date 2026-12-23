@@ -24,7 +24,7 @@ struct NioSelectSyscall<I: SelectSyscall> {
 }
 
 impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
-    extern "C" fn select(
+    fn select(
         &self,
         nfds: c_int,
         readfds: *mut fd_set,

@@ -27,7 +27,7 @@ struct NioWaitOnAddressSyscall<I: WaitOnAddressSyscall> {
 }
 
 impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I> {
-    extern "system" fn WaitOnAddress(
+    fn WaitOnAddress(
         &self,
         address: *const c_void,
         compareaddress: *const c_void,

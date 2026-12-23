@@ -22,7 +22,7 @@ struct NioRecvmsgSyscall<I: RecvmsgSyscall> {
 
 impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
     #[allow(clippy::too_many_lines)]
-    extern "C" fn recvmsg(
+    fn recvmsg(
         &self,
         fd: c_int,
         msg: *mut msghdr,

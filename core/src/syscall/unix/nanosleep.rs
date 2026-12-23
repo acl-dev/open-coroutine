@@ -19,7 +19,7 @@ struct NioNanosleepSyscall<I: NanosleepSyscall> {
 }
 
 impl<I: NanosleepSyscall> NanosleepSyscall for NioNanosleepSyscall<I> {
-    extern "C" fn nanosleep(
+    fn nanosleep(
         &self,
         rqtp: *const timespec,
         rmtp: *mut timespec,

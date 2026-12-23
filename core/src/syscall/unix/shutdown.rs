@@ -18,7 +18,7 @@ struct NioShutdownSyscall<I: ShutdownSyscall> {
 }
 
 impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
-    extern "C" fn shutdown(
+    fn shutdown(
         &self,
         fd: c_int,
         how: c_int,

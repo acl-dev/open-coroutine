@@ -232,3 +232,35 @@ impl_real_syscall!(gettid() -> libc::pid_t);
 impl_real_syscall!(tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int);
 impl_real_syscall!(getpid() -> libc::pid_t);
 impl_real_syscall!(abort() -> !);
+
+unsafe extern "C-unwind" {
+    /// Direct link to the real `_Unwind_RaiseException`, used only as the
+    /// last-resort fallback when neither the hook registry nor
+    /// `dlsym(RTLD_NEXT)` resolves it. `#[link_name]` avoids colliding with
+    /// the static of the same name below.
+    #[link_name = "_Unwind_RaiseException"]
+    fn unwind_raise_exception(exception: *mut c_void) -> c_int;
+}
+
+/// Original `_Unwind_RaiseException` entry point — the Itanium C++ ABI
+/// unwinder behind `panic = "unwind"`. Not a libc symbol (it lives in
+/// libgcc/libunwind), so there is no `libc::` fallback; resolution is
+/// registry → `dlsym(RTLD_NEXT)` → direct link.
+#[allow(clippy::used_underscore_items)]
+pub static _Unwind_RaiseException: LazyLock<unsafe extern "C-unwind" fn(*mut c_void) -> c_int> =
+    LazyLock::new(|| {
+        let ptr = super::real_syscall_ptr(super::SyscallName::_Unwind_RaiseException).or_else(
+            || unsafe {
+                let name: &str = super::SyscallName::_Unwind_RaiseException.into();
+                let symbol = std::ffi::CString::new(name).expect("syscall name contains NUL");
+                let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                (!ptr.is_null()).then_some(ptr as usize)
+            },
+        );
+        match ptr {
+            Some(ptr) => unsafe {
+                std::mem::transmute::<usize, unsafe extern "C-unwind" fn(*mut c_void) -> c_int>(ptr)
+            },
+            None => unwind_raise_exception,
+        }
+    });

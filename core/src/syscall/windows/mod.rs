@@ -11,7 +11,7 @@ macro_rules! impl_syscall {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "system" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
@@ -32,7 +32,7 @@ macro_rules! impl_syscall {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "system" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
@@ -45,7 +45,7 @@ macro_rules! impl_syscall {
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "system" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
@@ -55,7 +55,7 @@ macro_rules! impl_syscall {
     };
 }
 
-/// Declares a syscall trait: `trait XSyscall { extern "system" fn name(&self, ..) -> ..; }`.
+/// Declares a syscall trait: `trait XSyscall { fn name(&self, ..) -> ..; }`.
 #[allow(unused_macros, unused_macro_rules)]
 macro_rules! impl_trait {
     (
@@ -63,7 +63,7 @@ macro_rules! impl_trait {
         $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
     ) => {
         trait $trait_name {
-            extern "system" fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
+            fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
         }
     };
 }
@@ -80,7 +80,7 @@ macro_rules! impl_facade {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -135,7 +135,7 @@ macro_rules! impl_iocp {
 
         #[cfg(all(windows, feature = "iocp"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -222,7 +222,7 @@ macro_rules! impl_iocp_read {
 
         #[cfg(all(windows, feature = "iocp"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -313,7 +313,7 @@ macro_rules! impl_iocp_write {
 
         #[cfg(all(windows, feature = "iocp"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -401,7 +401,7 @@ macro_rules! impl_nio_read {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -474,7 +474,7 @@ macro_rules! impl_nio_read_buf {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $buf: $buf_type,
@@ -562,7 +562,7 @@ macro_rules! impl_nio_read_iovec {
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             #[allow(clippy::too_many_lines)]
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $iov: $iov_type,
@@ -704,7 +704,7 @@ macro_rules! impl_nio_write_buf {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $buf: $buf_type,
@@ -791,7 +791,7 @@ macro_rules! impl_nio_write_iovec {
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             #[allow(clippy::too_many_lines)]
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $iov: $iov_type,
@@ -925,7 +925,7 @@ macro_rules! impl_raw {
         struct $struct_name {}
 
         impl $trait_name for $struct_name {
-            extern "system" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
@@ -967,27 +967,27 @@ static SEND_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::
 
 static RECV_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::default);
 
-pub extern "system" fn reset_errno() {
+pub fn reset_errno() {
     set_errno(0);
 }
 
-pub extern "system" fn set_errno(errno: windows_sys::Win32::Foundation::WIN32_ERROR) {
+pub fn set_errno(errno: windows_sys::Win32::Foundation::WIN32_ERROR) {
     unsafe { windows_sys::Win32::Foundation::SetLastError(errno) }
 }
 
 /// # Panics
 /// if set fails.
-pub extern "system" fn set_non_blocking(fd: SOCKET) {
+pub fn set_non_blocking(fd: SOCKET) {
     assert!(set_non_blocking_flag(fd, true), "set_non_blocking failed !");
 }
 
 /// # Panics
 /// if set fails.
-pub extern "system" fn set_blocking(fd: SOCKET) {
+pub fn set_blocking(fd: SOCKET) {
     assert!(set_non_blocking_flag(fd, false), "set_blocking failed !");
 }
 
-extern "system" fn set_non_blocking_flag(fd: SOCKET, on: bool) -> bool {
+fn set_non_blocking_flag(fd: SOCKET, on: bool) -> bool {
     let non_blocking = is_non_blocking(fd);
     if non_blocking == on {
         return true;
@@ -1013,18 +1013,18 @@ extern "system" fn set_non_blocking_flag(fd: SOCKET, on: bool) -> bool {
 }
 
 #[must_use]
-pub extern "system" fn is_blocking(fd: SOCKET) -> bool {
+pub fn is_blocking(fd: SOCKET) -> bool {
     !is_non_blocking(fd)
 }
 
 #[must_use]
-pub extern "system" fn is_non_blocking(fd: SOCKET) -> bool {
+pub fn is_non_blocking(fd: SOCKET) -> bool {
     NON_BLOCKING.contains(&fd)
 }
 
 #[allow(dead_code)]
 #[must_use]
-pub extern "system" fn is_socket(fd: SOCKET) -> bool {
+pub fn is_socket(fd: SOCKET) -> bool {
     let mut ty = 0;
     let mut len = c_int::try_from(size_of_val(&ty)).expect("overflow");
     unsafe {
@@ -1039,7 +1039,7 @@ pub extern "system" fn is_socket(fd: SOCKET) -> bool {
 }
 
 #[must_use]
-pub extern "system" fn send_time_limit(fd: SOCKET) -> u64 {
+pub fn send_time_limit(fd: SOCKET) -> u64 {
     *SEND_TIME_LIMIT.entry(fd).or_insert_with(|| {
         let mut ms = 0;
         let mut len = c_int::try_from(size_of_val(&ms)).expect("overflow");
@@ -1072,7 +1072,7 @@ pub extern "system" fn send_time_limit(fd: SOCKET) -> u64 {
 }
 
 #[must_use]
-pub extern "system" fn recv_time_limit(fd: SOCKET) -> u64 {
+pub fn recv_time_limit(fd: SOCKET) -> u64 {
     RECV_TIME_LIMIT.get(&fd).map_or_else(
         || {
             let mut ms = 0;

@@ -22,7 +22,7 @@ struct NioSendmsgSyscall<I: SendmsgSyscall> {
 
 impl<I: SendmsgSyscall> SendmsgSyscall for NioSendmsgSyscall<I> {
     #[allow(clippy::too_many_lines)]
-    extern "C" fn sendmsg(
+    fn sendmsg(
         &self,
         fd: c_int,
         msg: *const msghdr,

@@ -4,7 +4,7 @@ use std::ffi::c_longlong;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// 做C兼容时会用到
-pub type UserTaskFunc = extern "C" fn(usize) -> usize;
+pub type UserTaskFunc = extern "C-unwind" fn(usize) -> usize;
 
 /// The task impls.
 #[repr(C)]

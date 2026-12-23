@@ -20,7 +20,7 @@ struct NioClosesocketSyscall<I: ClosesocketSyscall>  {
 }
 
 impl<I: ClosesocketSyscall> ClosesocketSyscall for NioClosesocketSyscall<I>  {
-    extern "system" fn closesocket(&self, s: SOCKET) -> c_int {
+    fn closesocket(&self, s: SOCKET) -> c_int {
         // Invoke the original entry point resolved once in
         // `constants::windows` — the minhook trampoline registered by
         // open-coroutine-hook, or the direct import when unhooked.

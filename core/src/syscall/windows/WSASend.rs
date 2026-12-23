@@ -28,7 +28,7 @@ struct IocpWSASendSyscall<I: WSASendSyscall> {
 
 #[cfg(all(windows, feature = "iocp"))]
 impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
-    extern "system" fn WSASend(
+    fn WSASend(
         &self,
         fd: SOCKET,
         buf: *const WSABUF,
