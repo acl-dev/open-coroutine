@@ -13,12 +13,12 @@ macro_rules! impl_iocp {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             fn $syscall(
                 &self,
@@ -101,12 +101,12 @@ macro_rules! impl_iocp_read {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             fn $syscall(
                 &self,
@@ -193,12 +193,12 @@ macro_rules! impl_iocp_write {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             fn $syscall(
                 &self,

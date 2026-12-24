@@ -18,7 +18,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 cfg_if::cfg_if! {
-    if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+    if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
         use dashmap::DashMap;
         use libc::{epoll_event, iovec, mode_t, msghdr, off_t, size_t, sockaddr, socklen_t};
         use std::ffi::{c_char, c_longlong, c_uint, c_void};
@@ -26,7 +26,7 @@ cfg_if::cfg_if! {
 }
 
 cfg_if::cfg_if! {
-    if #[cfg(all(windows, feature = "iocp"))] {
+    if #[cfg(all(windows, feature = "completion_io"))] {
         use dashmap::DashMap;
         use std::ffi::{c_longlong, c_uint};
         use windows_sys::core::{PCSTR, PSTR};
@@ -45,14 +45,14 @@ pub(crate) struct EventLoop<'e> {
     shared_stop: Arc<(Mutex<AtomicUsize>, Condvar)>,
     cpu: usize,
     #[cfg(any(
-        all(target_os = "linux", feature = "io_uring"),
-        all(windows, feature = "iocp")
+        all(target_os = "linux", feature = "completion_io"),
+        all(windows, feature = "completion_io")
     ))]
     operator: crate::io::operator::Operator<'e>,
     #[allow(clippy::type_complexity)]
     #[cfg(any(
-        all(target_os = "linux", feature = "io_uring"),
-        all(windows, feature = "iocp")
+        all(target_os = "linux", feature = "completion_io"),
+        all(windows, feature = "completion_io")
     ))]
     syscall_wait_table: DashMap<u64, Arc<(Mutex<Option<c_longlong>>, Condvar)>>,
     selector: Poller,
@@ -124,13 +124,13 @@ impl<'e> EventLoop<'e> {
             shared_stop,
             cpu,
             #[cfg(any(
-                all(target_os = "linux", feature = "io_uring"),
-                all(windows, feature = "iocp")
+                all(target_os = "linux", feature = "completion_io"),
+                all(windows, feature = "completion_io")
             ))]
             operator: crate::io::operator::Operator::new(cpu)?,
             #[cfg(any(
-                all(target_os = "linux", feature = "io_uring"),
-                all(windows, feature = "iocp")
+                all(target_os = "linux", feature = "completion_io"),
+                all(windows, feature = "completion_io")
             ))]
             syscall_wait_table: DashMap::new(),
             selector: Poller::new()?,
@@ -257,13 +257,13 @@ impl<'e> EventLoop<'e> {
         }
 
         cfg_if::cfg_if! {
-            if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+            if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
                 match self.adapt_io_uring(left_time) {
                     Ok(t) => left_time = t,
                     Err(ref e) if e.kind() == ErrorKind::Interrupted => {}
                     Err(e) => return Err(e),
                 }
-            } else if #[cfg(all(windows, feature = "iocp"))] {
+            } else if #[cfg(all(windows, feature = "completion_io"))] {
                 left_time = self.adapt_iocp(left_time)?;
             }
         }
@@ -286,7 +286,7 @@ impl<'e> EventLoop<'e> {
         Ok(())
     }
 
-    #[cfg(all(target_os = "linux", feature = "io_uring"))]
+    #[cfg(all(target_os = "linux", feature = "completion_io"))]
     fn adapt_io_uring(&self, mut left_time: Option<Duration>) -> std::io::Result<Option<Duration>> {
         if crate::io::operator::support_io_uring() {
             // use io_uring
@@ -317,7 +317,7 @@ impl<'e> EventLoop<'e> {
         Ok(left_time)
     }
 
-    #[cfg(all(windows, feature = "iocp"))]
+    #[cfg(all(windows, feature = "completion_io"))]
     fn adapt_iocp(&self, mut left_time: Option<Duration>) -> std::io::Result<Option<Duration>> {
         // use IOCP
         let (count, mut cq, left) = self.operator.select(left_time, 0)?;
@@ -497,7 +497,7 @@ impl_display_by_debug!(EventLoop<'e>);
 
 macro_rules! impl_io_uring {
     ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl EventLoop<'_> {
             pub(super) fn $syscall(
                 &self,
@@ -581,7 +581,7 @@ impl_io_uring!(
 
 macro_rules! impl_iocp {
     ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl EventLoop<'_> {
             #[allow(non_snake_case, clippy::too_many_arguments)]
             pub(super) fn $syscall(

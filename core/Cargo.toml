@@ -95,14 +95,8 @@ preemptive = ["korosensei"]
 # Provide io API abstraction and implementation.
 io = ["korosensei", "polling", "mio", "crossbeam-utils", "core_affinity"]
 
-# Provide io_uring adaptation, this feature only works in linux.
-io_uring = ["io", "io-uring"]
-
-# Provide IOCP adaptation, this feature only works in windows.
-iocp = ["io"]
-
 # Provide completion IO adaptation
-completion_io = ["io_uring", "iocp"]
+completion_io = ["io", "io-uring"]
 
 # Provide syscall implementation.
 syscall = ["io"]

@@ -21,12 +21,12 @@ impl_unpreemptive_syscall!(
 
 #[repr(C)]
 #[derive(Debug, Default)]
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 struct IocpWSARecvSyscall<I: WSARecvSyscall> {
     inner: I,
 }
 
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
     fn WSARecv(
         &self,

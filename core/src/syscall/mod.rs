@@ -193,8 +193,8 @@ macro_rules! impl_syscall {
         ) -> $result {
             cfg_if::cfg_if! {
                 if #[cfg(any(
-                    all(target_os = "linux", feature = "io_uring"),
-                    all(windows, feature = "iocp")
+                    all(target_os = "linux", feature = "completion_io"),
+                    all(windows, feature = "completion_io")
                 ))] {
                     static CHAIN: std::sync::LazyLock<
                         $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>

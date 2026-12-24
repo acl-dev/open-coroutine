@@ -23,7 +23,7 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
         protocol: IPPROTO,
     ) -> SOCKET {
         cfg_if::cfg_if! {
-            if #[cfg(all(windows, feature = "iocp"))] {
+            if #[cfg(all(windows, feature = "completion_io"))] {
                 // `socket` cannot express `WSA_FLAG_OVERLAPPED`; go through
                 // the original `WSASocketW` entry point so the socket supports
                 // overlapped I/O without re-entering the hook detour.

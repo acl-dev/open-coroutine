@@ -33,10 +33,10 @@ Facade -> Nio   -> Raw              (其他情况)
 | Nio     | 非阻塞模拟：`set_non_blocking` + 事件循环等待 + 重试循环 |
 | Raw     | 通过`REAL_SYSCALLS`（hook注册的原始入口）调用真实函数；未加载hook时走FFI导入 |
 
-`Iocp`层仅在Windows且`feature = "iocp"`时存在。socket数据面已接通：`accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`走`Facade -> Iocp -> Nio -> Raw`；
+`Iocp`层仅在Windows且`feature = "completion_io"`时存在。socket数据面已接通：`accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`走`Facade -> Iocp -> Nio -> Raw`；
 `socket`/`WSASocketW`创建`WSA_FLAG_OVERLAPPED` socket并登记到`io::operator::OVERLAPPED_SOCKETS`，`Iocp`层按绝对超时时间（`recv`/`send`超时）挂起，超时返回`WSAETIMEDOUT`。
 仍走NIO的：`connect`、`select`/`WSAPoll`、文件IO（`CreateFileW`/`SetFilePointerEx`）以及`async_cancel`（`CancelIoEx`未实现）。
-Linux上对应的是`io_uring`（`feature = "io_uring"`）；其他平台链路退化为`Facade -> Nio -> Raw`。
+Linux上对应的是`io_uring`（`feature = "completion_io"`）；其他平台链路退化为`Facade -> Nio -> Raw`。
 
 ## 平台后端
 
@@ -61,7 +61,7 @@ hook不得改变系统调用语义：
 
 ## 已知限制
 
-- `connect`、`select`/`WSAPoll`以及文件IO（`CreateFileW`/`SetFilePointerEx`）即使开启`feature = "iocp"`也仍走NIO后端。
+- `connect`、`select`/`WSAPoll`以及文件IO（`CreateFileW`/`SetFilePointerEx`）即使开启`feature = "completion_io"`也仍走NIO后端。
 - `Operator::async_cancel`返回`ErrorKind::Unsupported`（`CancelIoEx`未实现）。
 - `connect`超时把`WSAETIMEDOUT`映射回`WSAEINPROGRESS`——见BUGS.md B7。
 - `WSAPoll`与NIO模拟的边界情况尚未完整验证——见BUGS.md B8。

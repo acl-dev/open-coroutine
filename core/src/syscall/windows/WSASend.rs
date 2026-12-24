@@ -21,12 +21,12 @@ impl_unpreemptive_syscall!(
 
 #[repr(C)]
 #[derive(Debug, Default)]
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 struct IocpWSASendSyscall<I: WSASendSyscall> {
     inner: I,
 }
 
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
     fn WSASend(
         &self,

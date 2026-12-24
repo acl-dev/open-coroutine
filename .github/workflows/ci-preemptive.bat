@@ -29,10 +29,10 @@ call :run core "--features preemptive,ci" ""
 call :run core "--features preemptive,ci" "--release"
 call :run open-coroutine "--features preemptive,ci" ""
 call :run open-coroutine "--features preemptive,ci" "--release"
-call :run core "--no-default-features --features iocp,preemptive,ci" ""
-call :run core "--no-default-features --features iocp,preemptive,ci" "--release"
-call :run open-coroutine "--no-default-features --features iocp,preemptive,ci" ""
-call :run open-coroutine "--no-default-features --features iocp,preemptive,ci" "--release"
+call :run core "--no-default-features --features completion_io,preemptive,ci" ""
+call :run core "--no-default-features --features completion_io,preemptive,ci" "--release"
+call :run open-coroutine "--no-default-features --features completion_io,preemptive,ci" ""
+call :run open-coroutine "--no-default-features --features completion_io,preemptive,ci" "--release"
 
 if defined FAILED exit /b 1
 echo ALL DONE

@@ -7,8 +7,8 @@
 #
 # The guest script runs the real ci.sh + ci-preemptive.sh for
 # aarch64-unknown-linux-gnu (CROSS=0: native arch, unlike CI's x86_64
-# ubuntu runners which cross). ci.sh only runs io_uring rows on
-# x86_64-linux, so the io_uring rows are extra aarch64 coverage on top
+# ubuntu runners which cross). ci.sh only runs completion_io rows on
+# x86_64-linux, so the completion_io rows are extra aarch64 coverage on top
 # of CI parity.
 #
 # RUSTUP_TOOLCHAIN is forwarded into the guest when set (the guest
@@ -93,7 +93,7 @@ ROOT="${1:?repo root arg required}"
 export CARGO_TARGET_DIR=/home/parallels/oc-target
 export CROSS=0 TARGET=aarch64-unknown-linux-gnu OS=linux PROJECT_DIR="$ROOT"
 export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
-# The io_uring rows below run `cargo test` directly (not through ci*.sh),
+# The completion_io rows below run `cargo test` directly (not through ci*.sh),
 # so these must be set here too: pool tests share a process-global task
 # queue and fail when run in parallel.
 export RUST_TEST_THREADS=1
@@ -133,12 +133,12 @@ step() { # step <label> <logfile> <cmd...>
 step ci.sh "$LOG_CI" sh "$ROOT/.github/workflows/ci.sh"
 step ci-preemptive.sh "$LOG_PRE" sh "$ROOT/.github/workflows/ci-preemptive.sh"
 
-# Extra io_uring coverage (ci.sh gates these on x86_64-linux only)
+# Extra completion_io coverage (ci.sh gates these on x86_64-linux only)
 for pkg in core open-coroutine; do
   cd "$ROOT/$pkg" || exit 1
   for spec in \
-    "io_uring,ci|" \
-    "io_uring,preemptive,ci|"; do
+    "completion_io,ci|" \
+    "completion_io,preemptive,ci|"; do
     feat="${spec%%|*}"
     case "$feat" in
       *preemptive*) log="$LOG_PRE" ;;
