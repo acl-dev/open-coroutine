@@ -37,14 +37,14 @@ Facade -> Nio   -> Raw              (otherwise)
 | Nio     | non-blocking emulation: `set_non_blocking` + event-loop wait + retry loop |
 | Raw     | invokes the real function resolved from `REAL_SYSCALLS` (hook-registered original entry point), or the FFI import when no hook is loaded |
 
-The `Iocp` layer exists only on Windows with `feature = "iocp"`. The socket data plane is
+The `Iocp` layer exists only on Windows with `feature = "completion_io"`. The socket data plane is
 wired: `accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend` use `Facade -> Iocp -> Nio -> Raw`;
 `socket`/`WSASocketW` create `WSA_FLAG_OVERLAPPED` sockets tracked in
 `io::operator::OVERLAPPED_SOCKETS`, and the `Iocp` layer suspends on an absolute deadline
 (`recv`/`send` timeout), returning `WSAETIMEDOUT` on timeout. Still NIO: `connect`,
 `select`/`WSAPoll`, file IO (`CreateFileW`/`SetFilePointerEx`), and `async_cancel`
 (`CancelIoEx` is unimplemented). On Linux the equivalent slot is `io_uring`
-(`feature = "io_uring"`); on other platforms the chain degrades to `Facade -> Nio -> Raw`.
+(`feature = "completion_io"`); on other platforms the chain degrades to `Facade -> Nio -> Raw`.
 
 ## Platform backends
 
@@ -82,7 +82,7 @@ than `impl_iocp_read!`/`impl_iocp_write!`. The hand-written impls are `IocpAccep
 ## Known limitations
 
 - `connect`, `select`/`WSAPoll`, and file IO (`CreateFileW`/`SetFilePointerEx`) still use the
-  NIO backend even with `feature = "iocp"`.
+  NIO backend even with `feature = "completion_io"`.
 - `Operator::async_cancel` returns `ErrorKind::Unsupported` (`CancelIoEx` is unimplemented).
 - `connect` maps `WSAETIMEDOUT` back to `WSAEINPROGRESS` on timeout — see BUGS.md B7.
 - `WSAPoll` and NIO emulation edge cases are not exhaustively verified — see BUGS.md B8.

@@ -143,9 +143,9 @@ the executable's. Consequences:
 
 - 3-arg: `Facade -> Nio -> Raw`
 - 4-arg: `Facade -> Iocp -> Nio -> Raw` (only compiled under
-  `all(windows, feature = "iocp")`)
+  `all(windows, feature = "completion_io")`)
 
-With `feature = "iocp"` the socket data plane is wired: `accept`/`WSAAccept`
+With `feature = "completion_io"` the socket data plane is wired: `accept`/`WSAAccept`
 (`impl_iocp_read!`), `recv`/`send` (`impl_iocp_read!`/`impl_iocp_write!`),
 and `WSARecv`/`WSASend` (hand-written `Iocp*` impls — their success return is
 0 with the byte count written through `lpnumberofbytes*`, not the transferred

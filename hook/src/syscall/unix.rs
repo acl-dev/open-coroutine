@@ -178,7 +178,8 @@ impl_hook!(
         addrlen: *mut socklen_t,
     ) -> ssize_t
 );
-#[cfg(not(all(target_os = "linux", feature = "io_uring")))]
+// todo 理论上可以去掉这个，核心还是operator层提交之前没有检查
+#[cfg(not(all(target_os = "linux", feature = "completion_io")))]
 impl_hook!(
     READ,
     read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t

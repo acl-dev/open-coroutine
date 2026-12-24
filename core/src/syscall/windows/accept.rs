@@ -13,12 +13,12 @@ impl_unpreemptive_syscall!(
 
 #[repr(C)]
 #[derive(Debug, Default)]
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 struct IocpAcceptSyscall<I: AcceptSyscall> {
     inner: I,
 }
 
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
     fn accept(
         &self,

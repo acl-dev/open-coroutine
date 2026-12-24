@@ -12,7 +12,7 @@ macro_rules! impl_syscall2 {
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+                if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
                     static CHAIN: std::sync::LazyLock<
                         $facade_struct_name<$iocp_struct_name<$raw_struct_name>>
                     > = std::sync::LazyLock::new(Default::default);
@@ -33,12 +33,12 @@ macro_rules! impl_io_uring {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             fn $syscall(
                 &self,
@@ -112,12 +112,12 @@ macro_rules! impl_io_uring_read {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             fn $syscall(
                 &self,
@@ -203,12 +203,12 @@ macro_rules! impl_io_uring_write {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
             fn $syscall(
                 &self,

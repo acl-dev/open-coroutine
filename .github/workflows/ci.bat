@@ -33,10 +33,10 @@ call :run core "--features ci" ""
 call :run core "--features ci" "--release"
 call :run open-coroutine "--features ci" ""
 call :run open-coroutine "--features ci" "--release"
-call :run core "--no-default-features --features iocp,ci" ""
-call :run core "--no-default-features --features iocp,ci" "--release"
-call :run open-coroutine "--no-default-features --features iocp,ci" ""
-call :run open-coroutine "--no-default-features --features iocp,ci" "--release"
+call :run core "--no-default-features --features completion_io,ci" ""
+call :run core "--no-default-features --features completion_io,ci" "--release"
+call :run open-coroutine "--no-default-features --features completion_io,ci" ""
+call :run open-coroutine "--no-default-features --features completion_io,ci" "--release"
 
 if defined FAILED exit /b 1
 echo ALL DONE

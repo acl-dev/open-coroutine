@@ -48,12 +48,6 @@ preemptive = ["open-coroutine-core/preemptive"]
 # Provide io API abstraction and implementation.
 io = ["open-coroutine-core/io"]
 
-# Provide io_uring adaptation, this feature only works in linux.
-io_uring = ["open-coroutine-core/io_uring"]
-
-# Provide IOCP adaptation, this feature only works in windows.
-iocp = ["open-coroutine-core/iocp"]
-
 # Provide completion IO adaptation
 completion_io = ["open-coroutine-core/completion_io"]
 

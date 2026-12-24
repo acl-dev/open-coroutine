@@ -12,14 +12,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 cfg_if::cfg_if! {
-    if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+    if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
         use libc::{epoll_event, iovec, mode_t, msghdr, off_t, size_t, sockaddr, socklen_t};
         use std::ffi::{c_char, c_uint, c_void};
     }
 }
 
 cfg_if::cfg_if! {
-    if #[cfg(all(windows, feature = "iocp"))] {
+    if #[cfg(all(windows, feature = "completion_io"))] {
         use std::ffi::c_uint;
         use windows_sys::core::{PCSTR, PSTR};
         use windows_sys::Win32::Networking::WinSock::{
@@ -37,8 +37,8 @@ mod selector;
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(any(
-    all(target_os = "linux", feature = "io_uring"),
-    all(windows, feature = "iocp")
+    all(target_os = "linux", feature = "completion_io"),
+    all(windows, feature = "completion_io")
 ))]
 pub(crate) mod operator;
 
@@ -280,7 +280,7 @@ impl EventLoops {
 
 macro_rules! impl_io_uring {
     ( $syscall: ident($($arg: ident: $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl EventLoops {
             #[allow(missing_docs)]
             pub fn $syscall(
@@ -352,7 +352,7 @@ impl_io_uring!(
 macro_rules! impl_iocp {
     ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
         #[allow(non_snake_case)]
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl EventLoops {
             #[allow(missing_docs)]
             pub fn $syscall(

@@ -43,30 +43,30 @@ cd "${PROJECT_DIR}"/open-coroutine
 "${CARGO}" clean
 "${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
 
-# test io_uring
+# test completion_io on linux
 if [ "${TARGET}" = "x86_64-unknown-linux-gnu" ]; then
     cd "${PROJECT_DIR}"/core
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci --release
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
     cd "${PROJECT_DIR}"/open-coroutine
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features io_uring,preemptive,ci --release
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
 fi
 
-# test IOCP
+# test completion_io on windows
 if [ "${OS}" = "windows-latest" ]; then
     cd "${PROJECT_DIR}"/core
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci --release
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
     cd "${PROJECT_DIR}"/open-coroutine
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features iocp,preemptive,ci --release
+    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
 fi
