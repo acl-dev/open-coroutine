@@ -40,9 +40,9 @@ fn coroutine_backtrace() -> std::io::Result<()> {
     let _guard = Guard::init();
     let mut coroutine = co!(|suspender, input| {
         assert_eq!(1, input);
-        println!("{:?}", backtrace::Backtrace::new());
+        println!("{}", std::backtrace::Backtrace::force_capture());
         assert_eq!(3, suspender.suspend_with(2));
-        println!("{:?}", backtrace::Backtrace::new());
+        println!("{}", std::backtrace::Backtrace::force_capture());
         4
     })?;
     assert_eq!(CoroutineState::Suspend(2, 0), coroutine.resume_with(1)?);

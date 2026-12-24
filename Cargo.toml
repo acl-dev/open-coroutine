@@ -49,7 +49,6 @@ io-uring = "0.7"
 windows-sys = "0.101"
 anyhow = "1.0"
 slab = "0.4"
-backtrace = "0.3"
 minhook = "0.9"
 psm = "0.1"
 

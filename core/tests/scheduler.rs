@@ -37,7 +37,7 @@ fn scheduler_backtrace() -> std::io::Result<()> {
     _ = scheduler.submit_co(|_, _| None, None, None)?;
     _ = scheduler.submit_co(
         |_, _| {
-            println!("{:?}", backtrace::Backtrace::new());
+            println!("{}", std::backtrace::Backtrace::force_capture());
             None
         },
         None,
