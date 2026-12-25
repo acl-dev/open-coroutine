@@ -7,7 +7,7 @@
 //! schedule step.
 #![allow(dead_code)]
 
-use crate::common::constants::SyscallState;
+use crate::common::constants::{CURRENT_EVENT_BUS_KEY, SyscallState};
 use crate::common::reentrant::ReentrantGuard;
 use crate::coroutine::local::CoroutineLocal;
 use crate::impl_current_for;
@@ -132,7 +132,7 @@ impl Filter {
     }
 }
 
-/// Event passed to subscribers. `executor_ctx` is filled by the publishing bus.
+/// Event passed to subscribers.
 #[derive(Debug)]
 pub(crate) struct Event<'a, 'c> {
     pub(crate) kind: EventKind,
@@ -141,7 +141,6 @@ pub(crate) struct Event<'a, 'c> {
     pub(crate) new: StateTag,
     pub(crate) local: &'a CoroutineLocal<'c>,
     pub(crate) owner: Option<&'a str>,
-    pub(crate) executor_ctx: *const (),
 }
 
 pub(crate) trait Subscriber: Debug {
@@ -228,7 +227,6 @@ impl Drop for PublishFinishGuard<'_> {
 /// Per-scheduler synchronous event bus.
 pub(crate) struct EventBus {
     name: String,
-    executor_ctx: Cell<*const ()>,
     entries: RefCell<Vec<Option<Box<Entry>>>>,
     dispatching: Cell<bool>,
     pending_removals: RefCell<Vec<(usize, u64)>>,
@@ -238,7 +236,6 @@ impl Debug for EventBus {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EventBus")
             .field("name", &self.name)
-            .field("executor_ctx", &self.executor_ctx.get())
             .field("entries", &self.entries.borrow().len())
             .field("dispatching", &self.dispatching.get())
             .field("pending_removals", &self.pending_removals.borrow().len())
@@ -250,15 +247,10 @@ impl EventBus {
     pub(crate) fn new(name: String) -> Self {
         Self {
             name,
-            executor_ctx: Cell::new(std::ptr::null()),
             entries: RefCell::new(Vec::new()),
             dispatching: Cell::new(false),
             pending_removals: RefCell::new(Vec::new()),
         }
-    }
-
-    pub(crate) fn set_executor_ctx(&self, ctx: *const ()) {
-        self.executor_ctx.set(ctx);
     }
 
     /// Registers a subscriber. Fails when filters are invalid or the declared
@@ -414,7 +406,7 @@ impl EventBus {
         }
     }
 
-    pub(crate) fn publish(&self, mut event: Event<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn publish(&self, event: &Event<'_, '_>) -> Result<(), Error> {
         let Some(_guard) = ReentrantGuard::try_new(EVENT_PUBLISH_KEY) else {
             return Err(bus_error(EventBusError::ReentrantPublish {
                 kind: event.kind,
@@ -423,7 +415,6 @@ impl EventBus {
         };
         self.dispatching.set(true);
         let _finish = PublishFinishGuard { bus: self };
-        event.executor_ctx = self.executor_ctx.get();
 
         let len = self.entries.borrow().len();
         for index in 0..len {
@@ -441,11 +432,11 @@ impl EventBus {
             // removals during dispatch are deferred, so the boxed entry stays
             // alive and stable while borrowed here.
             let entry = unsafe { &*entry_ptr };
-            if !entry.filters.iter().any(|filter| filter.matches(&event)) {
+            if !entry.filters.iter().any(|filter| filter.matches(event)) {
                 continue;
             }
             _ = crate::catch!(
-                || entry.subscriber.on_event(&event),
+                || entry.subscriber.on_event(event),
                 format!("Event subscriber on {} failed without message", self.name),
                 format!("EventBus {}", self.name)
             );
@@ -454,11 +445,12 @@ impl EventBus {
     }
 }
 
-impl_current_for!(EVENT_BUS, EventBus);
+impl_current_for!(EVENT_BUS, EventBus, CURRENT_EVENT_BUS_KEY);
 
-/// Publishes an event to the thread's active bus. Coroutines running without a
-/// scheduler bus (standalone/test coroutines) simply have no subscribers.
-pub(crate) fn publish(event: Event<'_, '_>) -> Result<(), Error> {
+/// Publishes an event to the active bus: the running coroutine's injected bus,
+/// or the thread's entered bus outside coroutine execution. Coroutines running
+/// without a scheduler bus (standalone/test coroutines) have no subscribers.
+pub(crate) fn publish(event: &Event<'_, '_>) -> Result<(), Error> {
     EventBus::current().map_or(Ok(()), |bus| bus.publish(event))
 }
 

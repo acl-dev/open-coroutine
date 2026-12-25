@@ -1,7 +1,9 @@
 use crate::co_pool::creator::CoroutineCreator;
 use crate::co_pool::task::Task;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{AtomicPoolState, PoolState};
+use crate::common::constants::{
+    AtomicPoolState, CURRENT_COROUTINE_POOL_KEY, OWNER_CTX_KEY, PoolState,
+};
 use crate::common::event::{CoIdFilter, EventKind, Filter, SubscriptionGuard};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{CondvarBlocker, get_timeout_time, now};
@@ -136,7 +138,11 @@ impl DerefMut for CoroutinePool<'_> {
 
 impl_for_named!(CoroutinePool<'p>);
 
-impl_current_for!(COROUTINE_POOL, CoroutinePool<'p>);
+impl_current_for!(
+    COROUTINE_POOL,
+    CoroutinePool<'p>,
+    CURRENT_COROUTINE_POOL_KEY
+);
 
 impl_display_by_debug!(CoroutinePool<'p>);
 
@@ -183,6 +189,14 @@ impl<'p> CoroutinePool<'p> {
 
     fn owner_name(&self) -> &str {
         self.workers.name()
+    }
+
+    pub(crate) fn set_event_loop_ctx(&self, ctx: *const ()) {
+        self.workers.set_event_loop_ctx(ctx);
+    }
+
+    fn increment_running(&self) {
+        _ = self.running.fetch_add(1, Ordering::Release);
     }
 
     /// Set the minimum coroutine number in this pool.
@@ -403,18 +417,16 @@ impl<'p> CoroutinePool<'p> {
             return Ok(());
         }
         let create_time = now();
-        self.submit_worker_co(
+        self.submit_co_inner(
             move |suspender, ()| {
+                let mut accounted_pool: *const () = std::ptr::null();
                 loop {
-                    let ctx = Scheduler::current_executor_ctx();
-                    if ctx.is_null() {
-                        return None;
+                    let pool = Self::current()?;
+                    let current_pool = std::ptr::from_ref(pool).cast::<()>();
+                    if accounted_pool != current_pool {
+                        pool.rebind_worker_pool(current_pool);
+                        accounted_pool = current_pool;
                     }
-                    // SAFETY: `CoroutinePool::try_timeout_schedule_task` installs
-                    // its live `self` pointer in the Scheduler execution context
-                    // for the whole synchronous scheduling step; local workers
-                    // only run inside that step on the owning scheduler.
-                    let pool = unsafe { &*ctx.cast::<CoroutinePool>() };
                     if pool.try_run().is_some() {
                         pool.reset_pop_fail_times();
                         continue;
@@ -443,6 +455,31 @@ impl<'p> CoroutinePool<'p> {
         )
     }
 
+    /// Rebind a worker coroutine's ownership to the pool currently executing
+    /// it. Moves the `running` accounting from the previous pool (which may
+    /// have been stopped after the worker was stolen) to `self`.
+    fn rebind_worker_pool(&self, current_pool: *const ()) {
+        let Some(co) = SchedulableCoroutine::current() else {
+            return;
+        };
+        let local = &co.local;
+        match local.get_ptr(OWNER_CTX_KEY) {
+            Some(owner) if owner == current_pool.cast() => {}
+            Some(owner) => {
+                // SAFETY: the previous pool still counts this live worker in
+                // `running`, so its memory is alive until this decrement.
+                unsafe {
+                    (*owner.cast::<Self>()).decrement_running();
+                }
+                self.increment_running();
+                _ = local.set_ptr(OWNER_CTX_KEY, current_pool.cast());
+            }
+            None => {
+                _ = local.set_ptr(OWNER_CTX_KEY, current_pool.cast());
+            }
+        }
+    }
+
     /// Try to create a coroutine in this pool.
     ///
     /// # Errors
@@ -453,16 +490,7 @@ impl<'p> CoroutinePool<'p> {
         stack_size: Option<usize>,
         priority: Option<c_longlong>,
     ) -> std::io::Result<()> {
-        self.submit_co_inner(f, stack_size, priority, false)
-    }
-
-    fn submit_worker_co(
-        &self,
-        f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
-        stack_size: Option<usize>,
-        priority: Option<c_longlong>,
-    ) -> std::io::Result<()> {
-        self.submit_co_inner(f, stack_size, priority, true)
+        self.submit_co_inner(f, stack_size, priority)
     }
 
     fn submit_co_inner(
@@ -470,7 +498,6 @@ impl<'p> CoroutinePool<'p> {
         f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
         stack_size: Option<usize>,
         priority: Option<c_longlong>,
-        local: bool,
     ) -> std::io::Result<()> {
         if self.get_running_size() >= self.get_max_size() {
             trace!(
@@ -481,14 +508,14 @@ impl<'p> CoroutinePool<'p> {
                 "The coroutine pool has reached its maximum size !",
             ));
         }
-        let result = if local {
-            self.deref().submit_local_co(f, stack_size, priority)
-        } else {
-            self.deref().submit_co(f, stack_size, priority)
-        };
-        result.map(|_| {
-            _ = self.running.fetch_add(1, Ordering::Release);
-        })
+        _ = self.workers.submit_co_with_owner(
+            f,
+            stack_size,
+            priority,
+            std::ptr::from_ref(self).cast(),
+        )?;
+        self.increment_running();
+        Ok(())
     }
 
     fn reset_pop_fail_times(&self) {
@@ -615,7 +642,7 @@ impl<'p> CoroutinePool<'p> {
     pub fn try_timeout_schedule_task(&mut self, timeout_time: u64) -> std::io::Result<u64> {
         let _current = Self::enter_current(self);
         self.workers
-            .set_executor_ctx(std::ptr::from_ref(self).cast::<()>());
+            .set_pool_ctx(std::ptr::from_ref(self).cast::<()>());
         match self.state() {
             PoolState::Running | PoolState::Stopping => {
                 drop(self.try_grow());

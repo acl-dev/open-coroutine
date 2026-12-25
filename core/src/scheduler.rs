@@ -1,5 +1,8 @@
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, SyscallState};
+use crate::common::constants::{
+    CURRENT_COROUTINE_POOL_KEY, CURRENT_EVENT_BUS_KEY, CURRENT_EVENT_LOOP_KEY,
+    CURRENT_SCHEDULER_KEY, CoroutineState, OWNER_CTX_KEY, SyscallState,
+};
 use crate::common::event::{self, EventBus, Filter, Subscriber, SubscriptionGuard};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
@@ -7,9 +10,9 @@ use crate::coroutine::Coroutine;
 use crate::coroutine::suspender::Suspender;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
-use std::cell::{Cell, RefCell};
-use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::ffi::c_longlong;
+use std::cell::Cell;
+use std::collections::{BinaryHeap, HashMap};
+use std::ffi::{c_longlong, c_void};
 use std::io::Error;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -84,8 +87,6 @@ static RUNNING_COROUTINES: LazyLock<DashMap<u64, usize>> = LazyLock::new(DashMap
 
 static CANCEL_COROUTINES: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
-const LOCAL_WORKER_KEY: &str = "open_coroutine_local_worker";
-
 /// The scheduler impls.
 #[repr(C)]
 #[derive(Debug)]
@@ -94,12 +95,12 @@ pub struct Scheduler<'s> {
     stack_size: AtomicUsize,
     #[doc = include_str!("../docs/en/ordered-work-steal.md")]
     ready: OrderedLocalQueue<'s, SchedulableCoroutine<'s>>,
-    local_ready: RefCell<VecDeque<SchedulableCoroutine<'s>>>,
     suspend: BinaryHeap<SuspendItem<'s>>,
     syscall: DashMap<u64, SchedulableCoroutine<'s>>,
     syscall_suspend: BinaryHeap<SyscallSuspendItem>,
     events: Box<EventBus>,
     owner_ctx: Cell<*const ()>,
+    event_loop_ctx: Cell<*const ()>,
 }
 
 impl Default for Scheduler<'_> {
@@ -126,11 +127,6 @@ impl Drop for Scheduler<'_> {
             self.ready
         );
         assert!(
-            self.local_ready.borrow().is_empty(),
-            "There are still local coroutines to be carried out in the local queue:{:#?} !",
-            self.local_ready
-        );
-        assert!(
             self.suspend.is_empty(),
             "There are still coroutines to be carried out in the suspend queue:{:#?} !",
             self.suspend
@@ -145,7 +141,7 @@ impl Drop for Scheduler<'_> {
 
 impl_for_named!(Scheduler<'s>);
 
-impl_current_for!(SCHEDULER, Scheduler<'s>);
+impl_current_for!(SCHEDULER, Scheduler<'s>, CURRENT_SCHEDULER_KEY);
 
 impl_display_by_debug!(Scheduler<'s>);
 
@@ -162,12 +158,12 @@ impl<'s> Scheduler<'s> {
                 crate::common::constants::COROUTINE_GLOBAL_QUEUE_BEAN,
             )
             .local_queue(),
-            local_ready: RefCell::new(VecDeque::new()),
             suspend: BinaryHeap::default(),
             syscall: DashMap::default(),
             syscall_suspend: BinaryHeap::default(),
             events,
             owner_ctx: Cell::new(std::ptr::null()),
+            event_loop_ctx: Cell::new(std::ptr::null()),
         }
     }
 
@@ -176,13 +172,12 @@ impl<'s> Scheduler<'s> {
         &self.name
     }
 
-    pub(crate) fn set_executor_ctx(&self, ctx: *const ()) {
+    pub(crate) fn set_pool_ctx(&self, ctx: *const ()) {
         self.owner_ctx.set(ctx);
-        self.events.set_executor_ctx(ctx);
     }
 
-    pub(crate) fn current_executor_ctx() -> *const () {
-        Self::current().map_or(std::ptr::null(), |scheduler| scheduler.owner_ctx.get())
+    pub(crate) fn set_event_loop_ctx(&self, ctx: *const ()) {
+        self.event_loop_ctx.set(ctx);
     }
 
     pub(crate) fn subscribe_event(
@@ -212,18 +207,20 @@ impl<'s> Scheduler<'s> {
         stack_size: Option<usize>,
         priority: Option<c_longlong>,
     ) -> std::io::Result<u64> {
-        self.submit_co_inner(f, stack_size, priority, false)
+        self.submit_co_inner(f, stack_size, priority, std::ptr::null())
     }
 
-    /// Submit an internal worker coroutine that stays on this scheduler's
-    /// local ready queue and is never stolen by other schedulers.
-    pub(crate) fn submit_local_co(
+    /// Submit a coroutine owned by `owner_ctx`; the opaque pointer is kept in
+    /// the coroutine's local so higher layers can account it even if the
+    /// coroutine is later stolen by another scheduler.
+    pub(crate) fn submit_co_with_owner(
         &self,
         f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
         stack_size: Option<usize>,
         priority: Option<c_longlong>,
+        owner_ctx: *const (),
     ) -> std::io::Result<u64> {
-        self.submit_co_inner(f, stack_size, priority, true)
+        self.submit_co_inner(f, stack_size, priority, owner_ctx)
     }
 
     fn submit_co_inner(
@@ -231,7 +228,7 @@ impl<'s> Scheduler<'s> {
         f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
         stack_size: Option<usize>,
         priority: Option<c_longlong>,
-        local: bool,
+        owner_ctx: *const (),
     ) -> std::io::Result<u64> {
         let co = co!(
             Some(format!("{}@{}", self.name(), uuid::Uuid::new_v4())),
@@ -239,28 +236,48 @@ impl<'s> Scheduler<'s> {
             Some(stack_size.unwrap_or(self.stack_size())),
             priority
         )?;
-        Ok(self.register_co(co, local))
+        Ok(self.register_co(co, owner_ctx))
     }
 
-    fn register_co(&self, co: SchedulableCoroutine<'s>, local: bool) -> u64 {
-        if local {
-            _ = co.local.put(LOCAL_WORKER_KEY, ());
+    fn register_co(&self, co: SchedulableCoroutine<'s>, owner_ctx: *const ()) -> u64 {
+        if !owner_ctx.is_null() {
+            _ = co.local.set_ptr(OWNER_CTX_KEY, owner_ctx.cast());
         }
         event::bind_owner(&co.local, &self.name);
         let co_id = co.id;
-        if local {
-            self.local_ready.borrow_mut().push_back(co);
-        } else {
-            self.ready.push(co);
-        }
+        self.ready.push(co);
         co_id
     }
 
     fn push_ready(&self, coroutine: SchedulableCoroutine<'s>) {
-        if coroutine.local.get::<()>(LOCAL_WORKER_KEY).is_some() {
-            self.local_ready.borrow_mut().push_back(coroutine);
+        self.ready.push(coroutine);
+    }
+
+    /// Inject the executing context into the coroutine local before resuming it.
+    /// Every resume overwrites the previous values, so a coroutine stolen by
+    /// another scheduler always observes the scheduler/pool/event-loop that is
+    /// actually running it.
+    fn bind_coroutine_context(&self, coroutine: &SchedulableCoroutine<'s>) {
+        let local = &coroutine.local;
+        _ = local.set_ptr(
+            CURRENT_SCHEDULER_KEY,
+            std::ptr::from_ref(self).cast::<c_void>(),
+        );
+        _ = local.set_ptr(
+            CURRENT_EVENT_BUS_KEY,
+            std::ptr::from_ref(self.events.as_ref()).cast::<c_void>(),
+        );
+        let pool_ctx = self.owner_ctx.get();
+        if pool_ctx.is_null() {
+            _ = local.remove_ptr(CURRENT_COROUTINE_POOL_KEY);
         } else {
-            self.ready.push(coroutine);
+            _ = local.set_ptr(CURRENT_COROUTINE_POOL_KEY, pool_ctx.cast());
+        }
+        let event_loop_ctx = self.event_loop_ctx.get();
+        if event_loop_ctx.is_null() {
+            _ = local.remove_ptr(CURRENT_EVENT_LOOP_KEY);
+        } else {
+            _ = local.set_ptr(CURRENT_EVENT_LOOP_KEY, event_loop_ctx.cast());
         }
     }
 
@@ -269,7 +286,7 @@ impl<'s> Scheduler<'s> {
     /// Allow multiple threads to concurrently submit coroutine to the scheduler,
     /// but only allow one thread to execute scheduling.
     pub fn submit_raw_co(&self, co: SchedulableCoroutine<'s>) -> std::io::Result<u64> {
-        Ok(self.register_co(co, false))
+        Ok(self.register_co(co, std::ptr::null()))
     }
 
     /// Resume a coroutine from the syscall table to the ready queue,
@@ -341,15 +358,14 @@ impl<'s> Scheduler<'s> {
                 return Ok((0, results));
             }
             self.check_ready()?;
-            // schedule coroutines: local workers first, then stealable ready queue
-            let local = self.local_ready.borrow_mut().pop_front();
-            if let Some(mut coroutine) = local.or_else(|| self.ready.pop()) {
+            if let Some(mut coroutine) = self.ready.pop() {
                 let co_id = coroutine.id;
                 if CANCEL_COROUTINES.contains(&co_id) {
                     _ = CANCEL_COROUTINES.remove(&co_id);
                     warn!("Cancel coroutine:{} successfully !", co_id);
                     continue;
                 }
+                self.bind_coroutine_context(&coroutine);
                 _ = RUNNING_COROUTINES.insert(co_id, crate::signal::current_thread_id());
                 match coroutine.resume().inspect(|_| {
                     _ = RUNNING_COROUTINES.remove(&co_id);

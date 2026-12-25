@@ -1,4 +1,5 @@
 use crate::co_pool::CoroutinePool;
+use crate::common::constants::{CURRENT_COROUTINE_POOL_KEY, OWNER_CTX_KEY};
 use crate::common::event::{Event, EventKind, Subscriber};
 
 #[repr(C)]
@@ -7,21 +8,37 @@ pub(crate) struct CoroutineCreator {}
 
 impl Subscriber for CoroutineCreator {
     fn on_event(&self, event: &Event<'_, '_>) {
-        let ctx = event.executor_ctx;
-        if ctx.is_null() {
+        let Some(owner_ptr) = event.local.get_ptr(OWNER_CTX_KEY) else {
             return;
-        }
-        // SAFETY: only CoroutinePool registers this subscriber and sets
-        // `executor_ctx` to its live `self` pointer for the synchronous
-        // scheduling step on this single-threaded bus.
-        let pool = unsafe { &*ctx.cast::<CoroutinePool>() };
-        if event.kind == EventKind::SUSPEND || event.kind == EventKind::SYSCALL {
-            _ = pool.try_grow();
-        } else if event.kind == EventKind::COMPLETE {
-            pool.decrement_running();
-        } else if event.kind == EventKind::CANCELED || event.kind == EventKind::ERROR {
-            pool.decrement_running();
-            _ = pool.try_grow();
+        };
+        let current = event.local.get_ptr(CURRENT_COROUTINE_POOL_KEY);
+        match event.kind {
+            EventKind::SUSPEND | EventKind::SYSCALL => {
+                let Some(ptr) = current else {
+                    return;
+                };
+                // SAFETY: the scheduler injects the executing pool pointer
+                // into the coroutine local before resuming it and restores it
+                // on every resume; it is live for the synchronous dispatch.
+                let pool = unsafe { &*ptr.cast::<CoroutinePool>() };
+                _ = pool.try_grow();
+            }
+            EventKind::COMPLETE | EventKind::CANCELED | EventKind::ERROR => {
+                // SAFETY: the owner pool incremented `running` when it
+                // submitted this coroutine and keeps itself alive until the
+                // coroutine completes and decrements it.
+                let owner = unsafe { &*owner_ptr.cast::<CoroutinePool>() };
+                owner.decrement_running();
+                _ = event.local.remove_ptr(OWNER_CTX_KEY);
+                if event.kind != EventKind::COMPLETE
+                    && let Some(ptr) = current
+                {
+                    // SAFETY: same as the SUSPEND/SYSCALL arm.
+                    let pool = unsafe { &*ptr.cast::<CoroutinePool>() };
+                    _ = pool.try_grow();
+                }
+            }
+            _ => {}
         }
     }
 }

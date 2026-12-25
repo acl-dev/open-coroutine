@@ -23,6 +23,21 @@ pub const MONITOR_BEAN: &str = "monitorBean";
 /// Config bean name.
 pub const CONFIG_BEAN: &str = "configBean";
 
+/// Coroutine-local key for the executing scheduler pointer.
+pub const CURRENT_SCHEDULER_KEY: &str = "open_coroutine_current_scheduler";
+
+/// Coroutine-local key for the executing event bus pointer.
+pub const CURRENT_EVENT_BUS_KEY: &str = "open_coroutine_current_event_bus";
+
+/// Coroutine-local key for the executing coroutine pool pointer.
+pub const CURRENT_COROUTINE_POOL_KEY: &str = "open_coroutine_current_coroutine_pool";
+
+/// Coroutine-local key for the executing event loop pointer.
+pub const CURRENT_EVENT_LOOP_KEY: &str = "open_coroutine_current_event_loop";
+
+/// Coroutine-local key for the owner context bound at submit time.
+pub const OWNER_CTX_KEY: &str = "open_coroutine_owner_ctx";
+
 /// Default time slice.
 pub const SLICE: Duration = Duration::from_millis(10);
 

@@ -1,6 +1,8 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
+use crate::common::constants::{
+    CURRENT_EVENT_LOOP_KEY, CoroutineState, PoolState, SLICE, SyscallName, SyscallState,
+};
 use crate::io::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
 use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
@@ -185,6 +187,8 @@ impl<'e> EventLoop<'e> {
     }
 
     pub(super) fn wait_event(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
+        self.pool
+            .set_event_loop_ctx(std::ptr::from_ref(self).cast());
         let left_time = if SchedulableCoroutine::current().is_some() {
             timeout
         } else if let Some(time) = timeout {
@@ -491,7 +495,7 @@ impl<'e> EventLoop<'e> {
     }
 }
 
-impl_current_for!(EVENT_LOOP, EventLoop<'e>);
+impl_current_for!(EVENT_LOOP, EventLoop<'e>, CURRENT_EVENT_LOOP_KEY);
 
 impl_display_by_debug!(EventLoop<'e>);
 

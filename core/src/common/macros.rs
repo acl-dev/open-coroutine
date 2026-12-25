@@ -86,6 +86,7 @@ macro_rules! impl_current_for {
     (
         $name:ident,
         $struct_name:ident$(<$($generic:tt $( : $trait_tt1: tt $( + $trait_tt2: tt)*)?),+>)?
+        $(, $local_key:expr)?
     ) => {
         thread_local! {
             // `Cell<*const c_void>` has no drop glue, so `current()` never
@@ -131,9 +132,22 @@ macro_rules! impl_current_for {
             }
 
             /// Get the current if has.
+            ///
+            /// For coroutine-scoped types the value injected into the running
+            /// coroutine's local overrides the thread-local fallback.
             #[must_use]
             #[allow(unreachable_pub, dead_code)]
             pub fn current<'current>() -> Option<&'current Self> {
+                $(
+                    if let Some(co) = $crate::scheduler::SchedulableCoroutine::current()
+                        && let Some(ptr) = co.local.get_ptr($local_key)
+                    {
+                        // SAFETY: the scheduler injects a live pointer before
+                        // resuming the coroutine and overwrites it on every
+                        // resume, so it stays valid while the coroutine runs.
+                        return Some(unsafe { &*ptr.cast::<Self>() });
+                    }
+                )?
                 $name
                     .try_with(|c| {
                         let ptr = c.get();
