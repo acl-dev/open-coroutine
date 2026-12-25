@@ -95,10 +95,6 @@ When the coroutine is successfully completed, the state will change from `Runnin
 during the coroutine execution, and the user doesn't handle the panic, the state will change from `Running` to `Error`,
 the panic message will be recorded at the same time.
 
-## `Listener` Design
-
-To enhance extension, we provide the `Listener` API, which notifies `Listener` whenever Coroutine state changes.
-
 ## `CoroutineLocal` Design
 
 The design intention of `ThreadLocal` is to solve thread safety issues in multi-thread environments. In multi-thread

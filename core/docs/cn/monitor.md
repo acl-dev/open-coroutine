@@ -56,11 +56,11 @@ fn main() -> std::io::Result<()> {
 sequenceDiagram
     actor 用户线程
     participant 协程
-    participant MonitorListener
+    participant EventSubscriber
     participant Monitor线程
     用户线程 ->>+ 协程: Coroutine::resume_with
-    协程 ->>+ MonitorListener: Listener::on_state_changed
-    MonitorListener ->>+ Monitor线程: Monitor::submit
+    协程 ->>+ EventSubscriber: EventBus state event
+    EventSubscriber ->>+ Monitor线程: Monitor::submit
     Monitor线程 ->>+ Monitor线程: libc::sigaction
     alt 发生抢占
         协程 ->> 协程: 协程状态变为Running超过10ms
@@ -70,10 +70,10 @@ sequenceDiagram
         协程 ->> 用户线程: 协程已被抢占
     else 未发生抢占
         协程 ->> 协程: 协程状态变为Suspend/Syscall/Complete/Error
-        协程 ->>+ MonitorListener: Listener::on_state_changed
-        MonitorListener ->>+ Monitor线程: Monitor::remove
-        Monitor线程 ->>+ MonitorListener: 返回
-        MonitorListener ->>+ 协程: 返回
+        协程 ->>+ EventSubscriber: EventBus state event
+        EventSubscriber ->>+ Monitor线程: Monitor::remove
+        Monitor线程 ->>+ EventSubscriber: 返回
+        EventSubscriber ->>+ 协程: 返回
         协程 ->> 用户线程: 返回
     end
 ```

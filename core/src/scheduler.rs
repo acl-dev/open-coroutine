@@ -4,7 +4,6 @@ use crate::common::event::{self, EventBus, Filter, Subscriber, SubscriptionGuard
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
 use crate::coroutine::Coroutine;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::suspender::Suspender;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
@@ -96,7 +95,6 @@ pub struct Scheduler<'s> {
     name: String,
     id: u64,
     stack_size: AtomicUsize,
-    listeners: VecDeque<&'s dyn Listener<(), Option<usize>>>,
     #[doc = include_str!("../docs/en/ordered-work-steal.md")]
     ready: OrderedLocalQueue<'s, SchedulableCoroutine<'s>>,
     local_ready: RefCell<VecDeque<SchedulableCoroutine<'s>>>,
@@ -160,11 +158,11 @@ impl<'s> Scheduler<'s> {
     #[must_use]
     pub fn new(name: String, stack_size: usize) -> Self {
         let id = NEXT_SCHEDULER_ID.fetch_add(1, Ordering::Relaxed);
+        let events = Box::new(EventBus::new(name.clone()));
         Scheduler {
             name,
             id,
             stack_size: AtomicUsize::new(stack_size),
-            listeners: VecDeque::new(),
             ready: BeanFactory::get_or_default::<OrderedWorkStealQueue<SchedulableCoroutine>>(
                 crate::common::constants::COROUTINE_GLOBAL_QUEUE_BEAN,
             )
@@ -173,7 +171,7 @@ impl<'s> Scheduler<'s> {
             suspend: BinaryHeap::default(),
             syscall: DashMap::default(),
             syscall_suspend: BinaryHeap::default(),
-            events: Box::new(EventBus::new(id)),
+            events,
             owner_ctx: Cell::new(std::ptr::null()),
         }
     }
@@ -253,15 +251,12 @@ impl<'s> Scheduler<'s> {
         Ok(self.register_co(co, local))
     }
 
-    fn register_co(&self, mut co: SchedulableCoroutine<'s>, local: bool) -> u64 {
+    fn register_co(&self, co: SchedulableCoroutine<'s>, local: bool) -> u64 {
         if local {
             _ = co.local.put(LOCAL_WORKER_KEY, ());
         }
         event::bind_owner(&co.local, self.id);
         event::bind_executor(&co.local, self.id);
-        for listener in self.listeners.clone() {
-            co.add_raw_listener(listener);
-        }
         let co_id = co.id;
         if local {
             self.local_ready.borrow_mut().push_back(co);
@@ -277,11 +272,6 @@ impl<'s> Scheduler<'s> {
         } else {
             self.ready.push(coroutine);
         }
-    }
-
-    /// Add a listener to this scheduler.
-    pub fn add_listener(&mut self, listener: impl Listener<(), Option<usize>> + 's) {
-        self.listeners.push_back(Box::leak(Box::new(listener)));
     }
 
     /// Submit a raw coroutine, then the coroutine will be push into ready queue.

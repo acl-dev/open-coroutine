@@ -22,7 +22,6 @@ pub(crate) const OWNER_TOKEN_KEY: &str = "open_coroutine_owner_token";
 /// (`Cell<u64>`).
 pub(crate) const EXEC_CTX_KEY: &str = "open_coroutine_exec_ctx";
 
-static NEXT_BUS_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Event kind bit flags. One bit per concrete event kind; masks combine bits.
@@ -229,8 +228,7 @@ impl Drop for PublishGuard<'_> {
 
 /// Per-scheduler synchronous event bus.
 pub(crate) struct EventBus {
-    id: u64,
-    executor_id: u64,
+    name: String,
     executor_ctx: Cell<*const ()>,
     entries: RefCell<Vec<Option<Box<Entry>>>>,
     publishing_depth: Cell<u32>,
@@ -240,8 +238,7 @@ pub(crate) struct EventBus {
 impl Debug for EventBus {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EventBus")
-            .field("id", &self.id)
-            .field("executor_id", &self.executor_id)
+            .field("name", &self.name)
             .field("executor_ctx", &self.executor_ctx.get())
             .field("entries", &self.entries.borrow().len())
             .field("publishing_depth", &self.publishing_depth.get())
@@ -251,19 +248,14 @@ impl Debug for EventBus {
 }
 
 impl EventBus {
-    pub(crate) fn new(executor_id: u64) -> Self {
+    pub(crate) fn new(name: String) -> Self {
         Self {
-            id: NEXT_BUS_ID.fetch_add(1, Ordering::Relaxed),
-            executor_id,
+            name,
             executor_ctx: Cell::new(std::ptr::null()),
             entries: RefCell::new(Vec::new()),
             publishing_depth: Cell::new(0),
             pending_removals: RefCell::new(Vec::new()),
         }
-    }
-
-    pub(crate) fn executor_id(&self) -> u64 {
-        self.executor_id
     }
 
     pub(crate) fn set_executor_ctx(&self, ctx: *const ()) {
@@ -432,7 +424,6 @@ impl EventBus {
         }
         self.publishing_depth.set(1);
         let _guard = PublishGuard { bus: self };
-        event.executor_id = self.executor_id;
         event.executor_ctx = self.executor_ctx.get();
 
         let len = self.entries.borrow().len();
@@ -456,8 +447,8 @@ impl EventBus {
             }
             _ = crate::catch!(
                 || entry.subscriber.on_event(&event),
-                format!("Event subscriber {} failed without message", self.id),
-                format!("EventBus {}", self.id)
+                format!("Event subscriber on {} failed without message", self.name),
+                format!("EventBus {}", self.name)
             );
         }
         Ok(())

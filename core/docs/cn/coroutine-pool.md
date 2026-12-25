@@ -71,7 +71,7 @@ sequenceDiagram
             alt 执行中
                 Task ->>+ WorkerCoroutine: 被抢占或进入系统调用
                 WorkerCoroutine ->>+ WorkerCoroutine: 协程状态变为Suspend/Syscall
-                WorkerCoroutine ->>+ CoroutineCreator: Listener::on_state_changed
+                WorkerCoroutine ->>+ CoroutineCreator: EventBus state event
                 CoroutineCreator ->>+ WorkerCoroutine: 仅在协程池未达到最大池大小时创建工作协程
             end
             alt 运行成功
@@ -80,7 +80,7 @@ sequenceDiagram
             alt 运行失败
                 Task ->>+ WorkerCoroutine: 任务异常退出
                 WorkerCoroutine ->>+ WorkerCoroutine: 协程状态变为Error
-                WorkerCoroutine ->>+ CoroutineCreator: Listener::on_state_changed
+                WorkerCoroutine ->>+ CoroutineCreator: EventBus state event
                 CoroutineCreator ->>+ CoroutineCreator: 减少当前协程计数
                 CoroutineCreator ->>+ WorkerCoroutine: 仅在协程池未达到最大池大小时重新创建工作协程
             end

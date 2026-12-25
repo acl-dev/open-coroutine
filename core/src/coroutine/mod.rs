@@ -1,6 +1,5 @@
 use crate::common::constants::CoroutineState;
 use crate::common::ordered_work_steal::Ordered;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::{impl_current_for, impl_display_by_debug, impl_for_named};
 use std::collections::VecDeque;
@@ -13,9 +12,6 @@ pub mod suspender;
 
 /// Coroutine local abstraction.
 pub mod local;
-
-/// Coroutine listener abstraction and impl.
-pub mod listener;
 
 #[cfg(feature = "korosensei")]
 pub use korosensei::Coroutine;
@@ -60,7 +56,7 @@ pub struct StackInfo {
 /// Coroutine state abstraction and impl.
 mod state;
 
-impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
+impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
     /// Get the name of this coroutine.
     pub fn name(&self) -> &str {
         &self.name
@@ -79,11 +75,6 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
         Return: Copy,
     {
         self.state.get()
-    }
-
-    /// Add a listener to this coroutine.
-    pub fn add_listener(&mut self, listener: impl Listener<Yield, Return> + 'c) {
-        self.add_raw_listener(Box::leak(Box::new(listener)));
     }
 
     /// Queries the amount of remaining stack as interpreted by this coroutine.

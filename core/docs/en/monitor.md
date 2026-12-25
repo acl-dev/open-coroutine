@@ -63,11 +63,11 @@ be preempted when it has been running for a long time.
 sequenceDiagram
     actor User Thread
     participant Coroutine
-    participant MonitorListener
+    participant EventSubscriber
     participant Monitor Thread
     User Thread ->>+ Coroutine: Coroutine::resume_with
-    Coroutine ->>+ MonitorListener: Listener::on_state_changed
-    MonitorListener ->>+ Monitor Thread: Monitor::submit
+    Coroutine ->>+ EventSubscriber: EventBus state event
+    EventSubscriber ->>+ Monitor Thread: Monitor::submit
     Monitor Thread ->>+ Monitor Thread: libc::sigaction
     alt Preempting has occurred
         Coroutine ->> Coroutine: Resumed and the coroutine state is Running for more than 10ms
@@ -77,10 +77,10 @@ sequenceDiagram
         Coroutine ->> User Thread: coroutine has been preempted
     else No preempting
         Coroutine ->> Coroutine: The coroutine state changes to Suspend/Syscall/Complete/Error
-        Coroutine ->>+ MonitorListener: Listener::on_state_changed
-        MonitorListener ->>+ Monitor Thread: Monitor::remove
-        Monitor Thread ->>+ MonitorListener: return
-        MonitorListener ->>+ Coroutine: return
+        Coroutine ->>+ EventSubscriber: EventBus state event
+        EventSubscriber ->>+ Monitor Thread: Monitor::remove
+        Monitor Thread ->>+ EventSubscriber: return
+        EventSubscriber ->>+ Coroutine: return
         Coroutine ->> User Thread: return
     end
 ```

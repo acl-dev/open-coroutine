@@ -1,6 +1,5 @@
 use crate::common::constants::CoroutineState;
 use crate::coroutine::StackInfo;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::coroutine::suspender::Suspender;
 use crate::{catch, warn};
@@ -29,12 +28,11 @@ pub struct Coroutine<'c, Param, Yield, Return> {
     inner: corosensei::Coroutine<Param, Yield, Result<Return, &'static str>, DefaultStack>,
     pub(crate) state: Cell<CoroutineState<Yield, Return>>,
     stack_infos: UnsafeCell<VecDeque<StackInfo>>,
-    pub(crate) listeners: VecDeque<&'c dyn Listener<Yield, Return>>,
     pub(crate) local: CoroutineLocal<'c>,
     pub(crate) priority: Option<c_longlong>,
 }
 
-impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
+impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
     cfg_if::cfg_if! {
         if #[cfg(unix)] {
             #[allow(clippy::too_many_lines)]
@@ -311,10 +309,6 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
         }
     }
 
-    pub(crate) fn add_raw_listener(&mut self, listener: &'c dyn Listener<Yield, Return>) {
-        self.listeners.push_back(listener);
-    }
-
     pub(crate) fn stack_infos_ref(&self) -> &VecDeque<StackInfo> {
         unsafe {
             self.stack_infos
@@ -465,7 +459,6 @@ where
             inner,
             stack_infos,
             state: Cell::new(CoroutineState::Ready),
-            listeners: VecDeque::default(),
             local: CoroutineLocal::default(),
             priority,
         };
