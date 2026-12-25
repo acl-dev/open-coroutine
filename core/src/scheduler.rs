@@ -280,7 +280,7 @@ impl<'s> Scheduler<'s> {
     /// # Errors
     /// if change to ready fails.
     pub fn try_resume(&self, co_id: u64) {
-        let _bus = event::enter_bus(&self.events);
+        let _bus = EventBus::enter_current(&self.events);
         if let Some((_, co)) = self.syscall.remove(&co_id) {
             match co.state() {
                 CoroutineState::Syscall(val, syscall_name, SyscallState::Suspend(_)) => {
@@ -332,7 +332,7 @@ impl<'s> Scheduler<'s> {
         &mut self,
         timeout_time: u64,
     ) -> std::io::Result<(u64, HashMap<u64, Result<Option<usize>, &str>>)> {
-        let _bus = event::enter_bus(&self.events);
+        let _bus = EventBus::enter_current(&self.events);
         let _current = Self::enter_current(self);
         let mut results = HashMap::new();
         loop {

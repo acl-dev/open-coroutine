@@ -10,6 +10,7 @@
 use crate::common::constants::SyscallState;
 use crate::common::reentrant::ReentrantGuard;
 use crate::coroutine::local::CoroutineLocal;
+use crate::impl_current_for;
 use std::cell::{Cell, RefCell};
 use std::fmt::{Debug, Formatter};
 use std::io::Error;
@@ -453,37 +454,12 @@ impl EventBus {
     }
 }
 
-thread_local! {
-    static CURRENT_BUS: Cell<*const EventBus> = const { Cell::new(std::ptr::null()) };
-}
-
-/// Installs this bus as the thread's active event bus until the guard drops.
-pub(crate) struct BusGuard {
-    previous: *const EventBus,
-}
-
-impl Drop for BusGuard {
-    fn drop(&mut self) {
-        CURRENT_BUS.with(|cell| cell.set(self.previous));
-    }
-}
-
-pub(crate) fn enter_bus(bus: &EventBus) -> BusGuard {
-    let previous = CURRENT_BUS.with(|cell| cell.replace(std::ptr::from_ref(bus)));
-    BusGuard { previous }
-}
+impl_current_for!(EVENT_BUS, EventBus);
 
 /// Publishes an event to the thread's active bus. Coroutines running without a
 /// scheduler bus (standalone/test coroutines) simply have no subscribers.
 pub(crate) fn publish(event: Event<'_, '_>) -> Result<(), Error> {
-    let bus = CURRENT_BUS.with(Cell::get);
-    if bus.is_null() {
-        return Ok(());
-    }
-    // SAFETY: `BusGuard` keeps the pointer valid on this thread for the whole
-    // synchronous schedule step; the bus is single-threaded and not aliased
-    // mutably while publishing.
-    unsafe { (&*bus).publish(event) }
+    EventBus::current().map_or(Ok(()), |bus| bus.publish(event))
 }
 
 pub(crate) fn bind_owner(local: &CoroutineLocal<'_>, owner: &str) {
