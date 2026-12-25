@@ -12,7 +12,7 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::ffi::c_longlong;
 use std::io::Error;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// A type for Scheduler.
@@ -84,8 +84,6 @@ static RUNNING_COROUTINES: LazyLock<DashMap<u64, usize>> = LazyLock::new(DashMap
 
 static CANCEL_COROUTINES: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
-static NEXT_SCHEDULER_ID: AtomicU64 = AtomicU64::new(1);
-
 const LOCAL_WORKER_KEY: &str = "open_coroutine_local_worker";
 
 /// The scheduler impls.
@@ -93,7 +91,6 @@ const LOCAL_WORKER_KEY: &str = "open_coroutine_local_worker";
 #[derive(Debug)]
 pub struct Scheduler<'s> {
     name: String,
-    id: u64,
     stack_size: AtomicUsize,
     #[doc = include_str!("../docs/en/ordered-work-steal.md")]
     ready: OrderedLocalQueue<'s, SchedulableCoroutine<'s>>,
@@ -157,11 +154,9 @@ impl<'s> Scheduler<'s> {
     /// Creates a new scheduler.
     #[must_use]
     pub fn new(name: String, stack_size: usize) -> Self {
-        let id = NEXT_SCHEDULER_ID.fetch_add(1, Ordering::Relaxed);
         let events = Box::new(EventBus::new(name.clone()));
         Scheduler {
             name,
-            id,
             stack_size: AtomicUsize::new(stack_size),
             ready: BeanFactory::get_or_default::<OrderedWorkStealQueue<SchedulableCoroutine>>(
                 crate::common::constants::COROUTINE_GLOBAL_QUEUE_BEAN,
@@ -179,10 +174,6 @@ impl<'s> Scheduler<'s> {
     /// Get the name of this scheduler.
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    pub(crate) fn id(&self) -> u64 {
-        self.id
     }
 
     pub(crate) fn set_executor_ctx(&self, ctx: *const ()) {
@@ -255,8 +246,7 @@ impl<'s> Scheduler<'s> {
         if local {
             _ = co.local.put(LOCAL_WORKER_KEY, ());
         }
-        event::bind_owner(&co.local, self.id);
-        event::bind_executor(&co.local, self.id);
+        event::bind_owner(&co.local, &self.name);
         let co_id = co.id;
         if local {
             self.local_ready.borrow_mut().push_back(co);
@@ -292,7 +282,6 @@ impl<'s> Scheduler<'s> {
     pub fn try_resume(&self, co_id: u64) {
         let _bus = event::enter_bus(&self.events);
         if let Some((_, co)) = self.syscall.remove(&co_id) {
-            event::bind_executor(&co.local, self.id);
             match co.state() {
                 CoroutineState::Syscall(val, syscall_name, SyscallState::Suspend(_)) => {
                     co.syscall(val, syscall_name, SyscallState::Callback)
@@ -361,7 +350,6 @@ impl<'s> Scheduler<'s> {
                     warn!("Cancel coroutine:{} successfully !", co_id);
                     continue;
                 }
-                event::bind_executor(&coroutine.local, self.id);
                 _ = RUNNING_COROUTINES.insert(co_id, crate::signal::current_thread_id());
                 match coroutine.resume().inspect(|_| {
                     _ = RUNNING_COROUTINES.remove(&co_id);
@@ -419,7 +407,6 @@ impl<'s> Scheduler<'s> {
                 break;
             }
             if let Some(item) = self.suspend.pop() {
-                event::bind_executor(&item.coroutine.local, self.id);
                 item.coroutine.ready()?;
                 self.push_ready(item.coroutine);
             }
@@ -434,7 +421,6 @@ impl<'s> Scheduler<'s> {
             {
                 match co.state() {
                     CoroutineState::Syscall(val, syscall_name, SyscallState::Suspend(_)) => {
-                        event::bind_executor(&co.local, self.id);
                         co.syscall(val, syscall_name, SyscallState::Timeout)?;
                         self.push_ready(co);
                     }

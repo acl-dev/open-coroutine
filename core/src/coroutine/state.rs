@@ -39,14 +39,14 @@ where
         }
         let (kind, new_tag) = state_parts(&new_state);
         let (_, old_tag) = state_parts(&old_state);
+        let local = &self.local;
         if let Err(err) = event::publish(Event {
             kind,
             co_id: self.id,
             old: old_tag,
             new: new_tag,
-            local: &self.local,
-            owner_id: event::owner_id(&self.local),
-            executor_id: event::executor_id(&self.local),
+            local,
+            owner: event::owner_name(local),
             executor_ctx: std::ptr::null(),
         }) {
             error!("{} publish event failed: {err}", self.name());

@@ -31,22 +31,22 @@ static RUNNING_TASKS: LazyLock<DashMap<u64, u64>> = LazyLock::new(DashMap::new);
 
 static CANCEL_TASKS: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
 struct TaskKey {
-    owner_token: u64,
+    owner_name: String,
     task_id: u64,
 }
 
 impl TaskKey {
-    const fn new(owner_token: u64, task_id: u64) -> Self {
+    fn new(owner_name: String, task_id: u64) -> Self {
         Self {
-            owner_token,
+            owner_name,
             task_id,
         }
     }
 }
 
-/// Task results routed by `(owner_token, task_id)` so tasks stolen by another
+/// Task results routed by `(owner_name, task_id)` so tasks stolen by another
 /// scheduler's worker still deliver to the submitting pool's `JoinHandle`.
 static TASK_RESULTS: LazyLock<DashMap<TaskKey, Result<Option<usize>, &'static str>>> =
     LazyLock::new(DashMap::new);
@@ -181,8 +181,8 @@ impl<'p> CoroutinePool<'p> {
         }
     }
 
-    fn owner_token(&self) -> u64 {
-        self.workers.id()
+    fn owner_name(&self) -> &str {
+        self.workers.name()
     }
 
     /// Set the minimum coroutine number in this pool.
@@ -269,15 +269,14 @@ impl<'p> CoroutinePool<'p> {
 
     fn do_clean(&mut self) {
         // clean up remaining wait tasks owned by this pool
-        let owner_token = self.owner_token();
         let keys: Vec<TaskKey> = TASK_WAITS
             .iter()
-            .filter(|entry| entry.key().owner_token == owner_token)
-            .map(|entry| *entry.key())
+            .filter(|entry| entry.key().owner_name == self.owner_name())
+            .map(|entry| entry.key().clone())
             .collect();
         for key in keys {
-            _ = TASK_RESULTS.insert(key, Err("The coroutine pool has stopped"));
-            Self::notify_key(key);
+            _ = TASK_RESULTS.insert(key.clone(), Err("The coroutine pool has stopped"));
+            Self::notify_key(&key);
         }
     }
 
@@ -304,7 +303,7 @@ impl<'p> CoroutinePool<'p> {
             param,
             priority,
         );
-        task.set_owner_token(self.owner_token());
+        task.set_owner_name(self.owner_name());
         let task_id = task.id();
         self.submit_raw_task(task);
         Ok(task_id)
@@ -322,13 +321,13 @@ impl<'p> CoroutinePool<'p> {
     /// Attempt to obtain task results with the given `task_id`.
     pub fn try_take_task_result(&self, task_id: u64) -> Option<Result<Option<usize>, &'p str>> {
         TASK_RESULTS
-            .remove(&TaskKey::new(self.owner_token(), task_id))
+            .remove(&TaskKey::new(self.owner_name().to_owned(), task_id))
             .map(|(_, r)| r)
     }
 
     /// clean the task result data.
     pub fn clean_task_result(&self, task_id: u64) {
-        let key = TaskKey::new(self.owner_token(), task_id);
+        let key = TaskKey::new(self.owner_name().to_owned(), task_id);
         if TASK_RESULTS.remove(&key).is_some() {
             return;
         }
@@ -346,9 +345,9 @@ impl<'p> CoroutinePool<'p> {
         task_id: u64,
         wait_time: Duration,
     ) -> std::io::Result<Result<Option<usize>, &str>> {
-        let key = TaskKey::new(self.owner_token(), task_id);
+        let key = TaskKey::new(self.owner_name().to_owned(), task_id);
         if let Some(r) = self.try_take_task_result(task_id) {
-            Self::notify_key(key);
+            Self::notify_key(&key);
             return Ok(r);
         }
         if SchedulableCoroutine::current().is_some() {
@@ -367,7 +366,7 @@ impl<'p> CoroutinePool<'p> {
             arc.clone()
         } else {
             let arc = Arc::new((Mutex::new(true), Condvar::new()));
-            assert!(TASK_WAITS.insert(key, arc.clone()).is_none());
+            assert!(TASK_WAITS.insert(key.clone(), arc.clone()).is_none());
             arc
         };
         let (lock, cvar) = &*arc;
@@ -380,7 +379,7 @@ impl<'p> CoroutinePool<'p> {
             .map_err(|e| Error::other(format!("{e}")))?,
         );
         if let Some(r) = self.try_take_task_result(task_id) {
-            Self::notify_key(key);
+            Self::notify_key(&key);
             return Ok(r);
         }
         Err(Error::new(ErrorKind::TimedOut, "wait timeout"))
@@ -499,7 +498,7 @@ impl<'p> CoroutinePool<'p> {
     fn try_run(&self) -> Option<()> {
         self.task_queue.pop().map(|task| {
             let task_id = task.id();
-            let key = TaskKey::new(task.owner_token(), task_id);
+            let key = TaskKey::new(task.owner_name().to_owned(), task_id);
             if CANCEL_TASKS.contains(&task_id) {
                 _ = CANCEL_TASKS.remove(&task_id);
                 warn!("Cancel task:{} successfully !", task_id);
@@ -514,15 +513,15 @@ impl<'p> CoroutinePool<'p> {
                 return;
             }
             assert!(
-                TASK_RESULTS.insert(key, result).is_none(),
+                TASK_RESULTS.insert(key.clone(), result).is_none(),
                 "The previous result was not retrieved in a timely manner"
             );
-            Self::notify_key(key);
+            Self::notify_key(&key);
         })
     }
 
-    fn notify_key(key: TaskKey) {
-        if let Some((_, arc)) = TASK_WAITS.remove(&key) {
+    fn notify_key(key: &TaskKey) {
+        if let Some((_, arc)) = TASK_WAITS.remove(key) {
             let (lock, cvar) = &*arc;
             let mut pending = lock.lock().expect("notify task failed");
             *pending = false;

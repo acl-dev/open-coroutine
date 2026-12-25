@@ -17,11 +17,8 @@ use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Coroutine-local key holding the owning pool/scheduler token (`u64`).
+/// Coroutine-local key holding the owning scheduler name (`String`).
 pub(crate) const OWNER_TOKEN_KEY: &str = "open_coroutine_owner_token";
-/// Coroutine-local key holding the current executor scheduler token
-/// (`Cell<u64>`).
-pub(crate) const EXEC_CTX_KEY: &str = "open_coroutine_exec_ctx";
 
 const EVENT_PUBLISH_KEY: &str = "open_coroutine_event_publish_depth";
 
@@ -134,8 +131,7 @@ impl Filter {
     }
 }
 
-/// Event passed to subscribers. `executor_id`/`executor_ctx` are filled by
-/// the publishing bus.
+/// Event passed to subscribers. `executor_ctx` is filled by the publishing bus.
 #[derive(Debug)]
 pub(crate) struct Event<'a, 'c> {
     pub(crate) kind: EventKind,
@@ -143,8 +139,7 @@ pub(crate) struct Event<'a, 'c> {
     pub(crate) old: StateTag,
     pub(crate) new: StateTag,
     pub(crate) local: &'a CoroutineLocal<'c>,
-    pub(crate) owner_id: u64,
-    pub(crate) executor_id: u64,
+    pub(crate) owner: Option<&'a str>,
     pub(crate) executor_ctx: *const (),
 }
 
@@ -491,24 +486,12 @@ pub(crate) fn publish(event: Event<'_, '_>) -> Result<(), Error> {
     unsafe { (&*bus).publish(event) }
 }
 
-pub(crate) fn bind_owner(local: &CoroutineLocal<'_>, owner_id: u64) {
-    if local.get::<u64>(OWNER_TOKEN_KEY).is_none() {
-        _ = local.put(OWNER_TOKEN_KEY, owner_id);
+pub(crate) fn bind_owner(local: &CoroutineLocal<'_>, owner: &str) {
+    if local.get::<String>(OWNER_TOKEN_KEY).is_none() {
+        _ = local.put(OWNER_TOKEN_KEY, owner.to_owned());
     }
 }
 
-pub(crate) fn bind_executor(local: &CoroutineLocal<'_>, executor_id: u64) {
-    if let Some(ctx) = local.get::<Cell<u64>>(EXEC_CTX_KEY) {
-        ctx.set(executor_id);
-    } else {
-        _ = local.put(EXEC_CTX_KEY, Cell::new(executor_id));
-    }
-}
-
-pub(crate) fn owner_id(local: &CoroutineLocal<'_>) -> u64 {
-    local.get::<u64>(OWNER_TOKEN_KEY).copied().unwrap_or(0)
-}
-
-pub(crate) fn executor_id(local: &CoroutineLocal<'_>) -> u64 {
-    local.get::<Cell<u64>>(EXEC_CTX_KEY).map_or(0, Cell::get)
+pub(crate) fn owner_name<'a>(local: &'a CoroutineLocal<'_>) -> Option<&'a str> {
+    local.get::<String>(OWNER_TOKEN_KEY).map(String::as_str)
 }
