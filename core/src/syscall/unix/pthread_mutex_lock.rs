@@ -1,19 +1,12 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use libc::pthread_mutex_t;
 use std::ffi::c_int;
 
-trait PthreadMutexLockSyscall {
-    extern "C" fn pthread_mutex_lock(
-        &self,
-        lock: *mut pthread_mutex_t,
-    ) -> c_int;
-}
-
-impl_syscall!(PthreadMutexLockSyscallFacade, NioPthreadMutexLockSyscall, RawPthreadMutexLockSyscall,
-    pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
-);
-
-impl_facade!(PthreadMutexLockSyscallFacade, PthreadMutexLockSyscall,
+impl_unpreemptive_syscall!(
+    PthreadMutexLockSyscall,
+    PthreadMutexLockSyscallFacade,
+    NioPthreadMutexLockSyscall,
+    RawPthreadMutexLockSyscall,
     pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
 );
 
@@ -24,10 +17,13 @@ struct NioPthreadMutexLockSyscall<I: PthreadMutexLockSyscall> {
 }
 
 impl<I: PthreadMutexLockSyscall> PthreadMutexLockSyscall for NioPthreadMutexLockSyscall<I> {
-    extern "C" fn pthread_mutex_lock(
+    fn pthread_mutex_lock(
         &self,
         lock: *mut pthread_mutex_t,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.pthread_mutex_lock(lock);
+        }
         loop {
             let r = unsafe { (*crate::common::constants::unix::pthread_mutex_trylock)(lock) };
             if 0 == r
@@ -39,7 +35,3 @@ impl<I: PthreadMutexLockSyscall> PthreadMutexLockSyscall for NioPthreadMutexLock
         }
     }
 }
-
-impl_raw!(RawPthreadMutexLockSyscall, PthreadMutexLockSyscall,
-    pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
-);

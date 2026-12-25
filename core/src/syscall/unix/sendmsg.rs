@@ -1,28 +1,16 @@
 use crate::common::now;
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking, send_time_limit};
 use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
 use std::io::{Error, ErrorKind};
 
-trait SendmsgSyscall {
-    extern "C" fn sendmsg(
-        &self,
-        fd: c_int,
-        msg: *const msghdr,
-        flags: c_int,
-    ) -> ssize_t;
-}
-
-impl_syscall!(SendmsgSyscallFacade, IoUringSendmsgSyscall, NioSendmsgSyscall, RawSendmsgSyscall,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);
-
-impl_facade!(SendmsgSyscallFacade, SendmsgSyscall,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);
-
-impl_io_uring_write!(IoUringSendmsgSyscall, SendmsgSyscall,
+impl_unpreemptive_syscall!(
+    SendmsgSyscall,
+    SendmsgSyscallFacade,
+    impl_io_uring_write!(IoUringSendmsgSyscall),
+    NioSendmsgSyscall,
+    RawSendmsgSyscall,
     sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
 );
 
@@ -34,12 +22,15 @@ struct NioSendmsgSyscall<I: SendmsgSyscall> {
 
 impl<I: SendmsgSyscall> SendmsgSyscall for NioSendmsgSyscall<I> {
     #[allow(clippy::too_many_lines)]
-    extern "C" fn sendmsg(
+    fn sendmsg(
         &self,
         fd: c_int,
         msg: *const msghdr,
         flags: c_int,
     ) -> ssize_t {
+        if crate::syscall::is_bypass() {
+            return self.inner.sendmsg(fd, msg, flags);
+        }
         let blocking = is_blocking(fd);
         if blocking {
             set_non_blocking(fd);
@@ -143,7 +134,3 @@ impl<I: SendmsgSyscall> SendmsgSyscall for NioSendmsgSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawSendmsgSyscall, SendmsgSyscall,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);

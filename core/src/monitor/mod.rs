@@ -1,9 +1,6 @@
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, MONITOR_BEAN};
+use crate::common::constants::MONITOR_BEAN;
 use crate::common::{CondvarBlocker, get_timeout_time, now};
-use crate::coroutine::listener::Listener;
-use crate::coroutine::local::CoroutineLocal;
-use crate::scheduler::SchedulableCoroutine;
 use crate::{catch, error, impl_current_for, impl_display_by_debug, info};
 use std::cell::{Cell, UnsafeCell};
 use std::fmt::Debug;
@@ -118,36 +115,10 @@ impl Monitor {
         match self.state.get() {
             MonitorState::Created => {
                 self.state.set(MonitorState::Running);
-                // install panic hook
-                std::panic::set_hook(Box::new(|panic_hook_info| {
-                    let syscall_name = crate::common::constants::SyscallName::panicking;
-                    if let Some(co) = SchedulableCoroutine::current() {
-                        let new_state = crate::common::constants::SyscallState::Executing;
-                        if co.syscall((), syscall_name, new_state).is_err() {
-                            error!(
-                                "{} change to syscall {} {} failed !",
-                                co.name(),
-                                syscall_name,
-                                new_state
-                            );
-                        }
-                    }
-                    eprintln!(
-                        "panic hooked in open-coroutine, thread '{}' {}",
-                        std::thread::current().name().unwrap_or("unknown"),
-                        panic_hook_info
-                    );
-                    eprintln!(
-                        "stack backtrace:\n{}",
-                        std::backtrace::Backtrace::force_capture()
-                    );
-                    if let Some(co) = SchedulableCoroutine::current()
-                        && co.running().is_err()
-                    {
-                        error!("{} change to running state failed !", co.name());
-                    }
-                }));
-                platform::install()?;
+                crate::signal::register_handler(
+                    crate::signal::Signal::Preempt,
+                    platform::on_preempt,
+                )?;
                 // start the monitor thread
                 let monitor = unsafe { &mut *self.thread.get() };
                 *monitor = MaybeUninit::new(
@@ -194,9 +165,9 @@ impl Monitor {
                     }
                     //实际上只对陷入重度计算的协程发送信号抢占
                     //对于陷入执行系统调用的协程不发送信号(如果发送信号，会打断系统调用，进而降低总体性能)
-                    // MonitorListener::on_state_changed removes the node
-                    // when the coroutine transitions to Suspend.
-                    if !platform::preempt(thread) {
+                    // The RAII preemption guard in `Coroutine::resume_with`
+                    // removes the node when the coroutine's resume span ends.
+                    if !crate::signal::send_to_thread(thread, crate::signal::Signal::Preempt) {
                         error!(
                             "Attempt to preempt scheduling for thread:{} failed !",
                             thread
@@ -280,7 +251,7 @@ impl Monitor {
         if cached != usize::MAX {
             return Ok(cached);
         }
-        let thread = platform::current_thread_id();
+        let thread = crate::signal::current_thread_id();
         for (c, chunk_ptr) in instance.notify_chunks.iter().enumerate() {
             let mut ptr = chunk_ptr.load(Ordering::Acquire);
             if ptr.is_null() {
@@ -333,39 +304,25 @@ impl Monitor {
 
 impl_current_for!(MONITOR, Monitor);
 
-#[repr(C)]
+/// RAII guard for the preemption notify node of one `resume_with` span.
+///
+/// Created on the scheduling stack before entering the coroutine; dropping it
+/// removes the node when `raw_resume` returns (yield, syscall, completion,
+/// error, or unwind).
 #[derive(Debug)]
-pub(crate) struct MonitorListener;
+pub(crate) struct PreemptOnce {
+    node: NotifyNode,
+}
 
-const NOTIFY_NODE: &str = "MONITOR_NODE";
+impl PreemptOnce {
+    pub(crate) fn new() -> std::io::Result<PreemptOnce> {
+        let timestamp = get_timeout_time(Duration::from_millis(10));
+        Monitor::submit(timestamp).map(|node| PreemptOnce { node })
+    }
+}
 
-impl<Yield, Return> Listener<Yield, Return> for MonitorListener {
-    fn on_state_changed(
-        &self,
-        local: &CoroutineLocal,
-        _: CoroutineState<Yield, Return>,
-        new_state: CoroutineState<Yield, Return>,
-    ) {
-        if Monitor::current().is_some() {
-            return;
-        }
-        match new_state {
-            CoroutineState::Ready => {}
-            CoroutineState::Running => {
-                let timestamp = get_timeout_time(Duration::from_millis(10));
-                if let Ok(node) = Monitor::submit(timestamp) {
-                    _ = local.put(NOTIFY_NODE, node);
-                }
-            }
-            CoroutineState::Suspend(_, _)
-            | CoroutineState::Syscall(_, _, _)
-            | CoroutineState::Cancelled
-            | CoroutineState::Complete(_)
-            | CoroutineState::Error(_) => {
-                if let Some(node) = local.get(NOTIFY_NODE) {
-                    _ = Monitor::remove(node);
-                }
-            }
-        }
+impl Drop for PreemptOnce {
+    fn drop(&mut self) {
+        _ = Monitor::remove(&self.node);
     }
 }

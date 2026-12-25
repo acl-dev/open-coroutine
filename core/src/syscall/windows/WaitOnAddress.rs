@@ -3,30 +3,15 @@ use std::time::Duration;
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{ERROR_TIMEOUT, FALSE, TRUE};
 use crate::common::{get_timeout_time, now};
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::reset_errno;
 use crate::syscall::set_errno;
 
-trait WaitOnAddressSyscall {
-    extern "system" fn WaitOnAddress(
-        &self,
-        address: *const c_void,
-        compareaddress: *const c_void,
-        addresssize: usize,
-        dwmilliseconds: c_uint
-    ) -> BOOL;
-}
-
-impl_syscall!(WaitOnAddressSyscallFacade, NioWaitOnAddressSyscall, RawWaitOnAddressSyscall,
-    WaitOnAddress(
-        address: *const c_void,
-        compareaddress: *const c_void,
-        addresssize: usize,
-        dwmilliseconds: c_uint
-    ) -> BOOL
-);
-
-impl_facade!(WaitOnAddressSyscallFacade, WaitOnAddressSyscall,
+impl_unpreemptive_syscall!(
+    WaitOnAddressSyscall,
+    WaitOnAddressSyscallFacade,
+    NioWaitOnAddressSyscall,
+    RawWaitOnAddressSyscall,
     WaitOnAddress(
         address: *const c_void,
         compareaddress: *const c_void,
@@ -42,13 +27,21 @@ struct NioWaitOnAddressSyscall<I: WaitOnAddressSyscall> {
 }
 
 impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I> {
-    extern "system" fn WaitOnAddress(
+    fn WaitOnAddress(
         &self,
         address: *const c_void,
         compareaddress: *const c_void,
         addresssize: usize,
         dwmilliseconds: c_uint
     ) -> BOOL {
+        if crate::syscall::is_bypass() {
+            return self.inner.WaitOnAddress(
+                address,
+                compareaddress,
+                addresssize,
+                dwmilliseconds,
+            );
+        }
         let timeout = get_timeout_time(Duration::from_millis(dwmilliseconds.into()));
         loop {
             let mut left_time = timeout.saturating_sub(now());
@@ -87,12 +80,3 @@ impl<I: WaitOnAddressSyscall> WaitOnAddressSyscall for NioWaitOnAddressSyscall<I
         }
     }
 }
-
-impl_raw!(RawWaitOnAddressSyscall, WaitOnAddressSyscall,
-    WaitOnAddress(
-        address: *const c_void,
-        compareaddress: *const c_void,
-        addresssize: usize,
-        dwmilliseconds: c_uint
-    ) -> BOOL
-);

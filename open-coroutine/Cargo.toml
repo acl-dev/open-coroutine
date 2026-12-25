@@ -55,15 +55,8 @@ ci = ["open-coroutine-hook/ci", "open-coroutine-core/ci"]
 # Enable for default.
 preemptive = ["open-coroutine-hook/preemptive", "open-coroutine-core/preemptive"]
 
-# Provide net API abstraction and implementation.
-net = ["open-coroutine-hook/net", "open-coroutine-core/net"]
-
-# Provide io_uring abstraction and implementation.
-# This feature only works in linux.
-io_uring = ["open-coroutine-hook/io_uring", "open-coroutine-core/io_uring"]
-
-# Provide IOCP adaptation, this feature only works in windows.
-iocp = ["open-coroutine-hook/iocp", "open-coroutine-core/iocp"]
+# Provide io API abstraction and implementation.
+io = ["open-coroutine-hook/io", "open-coroutine-core/io"]
 
 # Provide completion IO adaptation
 completion_io = ["open-coroutine-hook/completion_io", "open-coroutine-core/completion_io"]

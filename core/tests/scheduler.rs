@@ -1,8 +1,13 @@
 use open_coroutine_core::scheduler::Scheduler;
 use std::time::Duration;
 
+#[cfg(feature = "ci")]
+use open_coroutine_core::common::ci::Guard;
+
 #[test]
 fn scheduler_basic() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut scheduler = Scheduler::default();
     _ = scheduler.submit_co(
         |_, _| {
@@ -24,14 +29,15 @@ fn scheduler_basic() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(feature = "preemptive"))]
 #[test]
 fn scheduler_backtrace() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut scheduler = Scheduler::default();
     _ = scheduler.submit_co(|_, _| None, None, None)?;
     _ = scheduler.submit_co(
         |_, _| {
-            println!("{:?}", backtrace::Backtrace::new());
+            println!("{}", std::backtrace::Backtrace::force_capture());
             None
         },
         None,
@@ -43,6 +49,8 @@ fn scheduler_backtrace() -> std::io::Result<()> {
 
 #[test]
 fn scheduler_suspend() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut scheduler = Scheduler::default();
     _ = scheduler.submit_co(
         |suspender, _| {
@@ -70,6 +78,8 @@ fn scheduler_suspend() -> std::io::Result<()> {
 
 #[test]
 fn scheduler_delay() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut scheduler = Scheduler::default();
     _ = scheduler.submit_co(
         |suspender, _| {
@@ -87,9 +97,10 @@ fn scheduler_delay() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(feature = "preemptive"))]
 #[test]
 fn scheduler_listener() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     use open_coroutine_core::coroutine::listener::Listener;
     use open_coroutine_core::coroutine::local::CoroutineLocal;
     use open_coroutine_core::scheduler::SchedulableCoroutineState;
@@ -132,6 +143,8 @@ fn scheduler_listener() -> std::io::Result<()> {
 
 #[test]
 fn scheduler_try_cancel_coroutine() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut scheduler = Scheduler::default();
     let co_id = scheduler.submit_co(
         |suspender, _| {

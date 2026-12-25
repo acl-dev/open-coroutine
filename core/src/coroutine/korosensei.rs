@@ -15,9 +15,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Error;
 
 cfg_if::cfg_if! {
-    if #[cfg(unix)] {
-        use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
-    } else if #[cfg(windows)] {
+    if #[cfg(windows)] {
         use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_STACK_OVERFLOW};
         use windows_sys::Win32::System::Diagnostics::Debug::{AddVectoredExceptionHandler, EXCEPTION_POINTERS};
     }
@@ -266,20 +264,43 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
             .is_ok()
         {
             #[cfg(unix)]
-            {
+            unsafe {
                 // install SIGSEGV & SIGBUS signal handler
-                let mut set = SigSet::empty();
-                set.add(Signal::SIGBUS);
-                set.add(Signal::SIGSEGV);
-                let sa = SigAction::new(
-                    SigHandler::SigAction(Self::trap_handler),
-                    SaFlags::SA_ONSTACK,
-                    set,
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                assert_eq!(
+                    (*crate::common::constants::unix::sigemptyset)(&raw mut set),
+                    0
                 );
-                unsafe {
-                    _ = sigaction(Signal::SIGBUS, &sa).expect("install SIGBUS handler failed !");
-                    _ = sigaction(Signal::SIGSEGV, &sa).expect("install SIGSEGV handler failed !");
-                }
+                assert_eq!(
+                    (*crate::common::constants::unix::sigaddset)(&raw mut set, libc::SIGBUS),
+                    0
+                );
+                assert_eq!(
+                    (*crate::common::constants::unix::sigaddset)(&raw mut set, libc::SIGSEGV),
+                    0
+                );
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = Self::trap_handler as *const () as usize;
+                action.sa_flags = libc::SA_ONSTACK | libc::SA_SIGINFO;
+                action.sa_mask = set;
+                assert_eq!(
+                    (*crate::common::constants::unix::sigaction)(
+                        libc::SIGBUS,
+                        &raw const action,
+                        std::ptr::null_mut()
+                    ),
+                    0,
+                    "install SIGBUS handler failed !"
+                );
+                assert_eq!(
+                    (*crate::common::constants::unix::sigaction)(
+                        libc::SIGSEGV,
+                        &raw const action,
+                        std::ptr::null_mut()
+                    ),
+                    0,
+                    "install SIGSEGV handler failed !"
+                );
             }
             #[cfg(windows)]
             assert!(
@@ -438,8 +459,7 @@ where
         let mut hasher = DefaultHasher::new();
         name.hash(&mut hasher);
         let id = hasher.finish();
-        #[allow(unused_mut)]
-        let mut co = Coroutine {
+        let co = Coroutine {
             id,
             name,
             inner,
@@ -449,14 +469,6 @@ where
             local: CoroutineLocal::default(),
             priority,
         };
-        cfg_if::cfg_if! {
-            if #[cfg(feature = "preemptive")] {
-                let type_id = std::any::TypeId::of::<()>();
-                if std::any::TypeId::of::<Param>() == type_id && std::any::TypeId::of::<Yield>() == type_id {
-                    co.add_listener(crate::monitor::MonitorListener);
-                }
-            }
-        }
         Ok(co)
     }
 

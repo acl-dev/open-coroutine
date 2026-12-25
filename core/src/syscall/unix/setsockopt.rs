@@ -3,22 +3,11 @@ use libc::{socklen_t, timeval};
 use crate::syscall::get_time_limit;
 use crate::syscall::unix::{RECV_TIME_LIMIT, SEND_TIME_LIMIT};
 
-trait SetsockoptSyscall {
-    extern "C" fn setsockopt(
-        &self,
-        socket: c_int,
-        level: c_int,
-        name: c_int,
-        value: *const c_void,
-        option_len: socklen_t
-    ) -> c_int;
-}
-
-impl_syscall!(SetsockoptSyscallFacade, NioSetsockoptSyscall, RawSetsockoptSyscall,
-    setsockopt(socket: c_int, level: c_int, name: c_int, value: *const c_void, option_len: socklen_t) -> c_int
-);
-
-impl_facade!(SetsockoptSyscallFacade, SetsockoptSyscall,
+impl_unpreemptive_syscall!(
+    SetsockoptSyscall,
+    SetsockoptSyscallFacade,
+    NioSetsockoptSyscall,
+    RawSetsockoptSyscall,
     setsockopt(socket: c_int, level: c_int, name: c_int, value: *const c_void, option_len: socklen_t) -> c_int
 );
 
@@ -29,7 +18,7 @@ struct NioSetsockoptSyscall<I: SetsockoptSyscall> {
 }
 
 impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
-    extern "C" fn setsockopt(
+    fn setsockopt(
         &self,
         socket: c_int,
         level: c_int,
@@ -48,7 +37,3 @@ impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawSetsockoptSyscall, SetsockoptSyscall,
-    setsockopt(socket: c_int, level: c_int, name: c_int, value: *const c_void, option_len: socklen_t) -> c_int
-);

@@ -8,6 +8,8 @@
 
 #![allow(non_upper_case_globals)]
 
+#[cfg(target_env = "gnu")]
+use std::ffi::c_int;
 use std::ffi::c_void;
 use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::HANDLE;
@@ -20,7 +22,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_CREATION_DISPOSITION, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
     SET_FILE_POINTER_MOVE_METHOD,
 };
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    CONTEXT, IMAGE_RUNTIME_FUNCTION_ENTRY, KNONVOLATILE_CONTEXT_POINTERS,
+    RTL_VIRTUAL_UNWIND_HANDLER_TYPE, UNWIND_HISTORY_TABLE,
+};
 use windows_sys::Win32::System::IO::OVERLAPPED;
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+use windows_sys::Win32::System::Kernel::EXCEPTION_ROUTINE;
 use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 
 macro_rules! impl_real_syscall {
@@ -200,3 +209,94 @@ impl_real_syscall!(
         dwmilliseconds: u32,
     ) -> BOOL
 );
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RaiseException(
+        dwexceptioncode: u32,
+        dwexceptionflags: u32,
+        nnumberofarguments: u32,
+        lparguments: *const usize,
+    ) -> ()
+);
+// `std::backtrace` frame walking on Windows: kernel32 forwarders to the
+// ntdll unwind implementation. Signatures mirror the x86_64/arm64ec
+// `windows_sys` declarations (aarch64 uses different entry types).
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RtlCaptureContext(contextrecord: *mut CONTEXT) -> ()
+);
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RtlLookupFunctionEntry(
+        controlpc: u64,
+        imagebase: *mut u64,
+        historytable: *mut UNWIND_HISTORY_TABLE,
+    ) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY
+);
+#[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
+impl_real_syscall!(
+    windows_sys::Win32::System::Diagnostics::Debug,
+    RtlVirtualUnwind(
+        handlertype: RTL_VIRTUAL_UNWIND_HANDLER_TYPE,
+        imagebase: u64,
+        controlpc: u64,
+        functionentry: *const IMAGE_RUNTIME_FUNCTION_ENTRY,
+        contextrecord: *mut CONTEXT,
+        handlerdata: *mut *mut c_void,
+        establisherframe: *mut u64,
+        contextpointers: *mut KNONVOLATILE_CONTEXT_POINTERS,
+    ) -> EXCEPTION_ROUTINE
+);
+
+#[cfg(target_env = "gnu")]
+unsafe extern "C-unwind" {
+    /// Direct link to libgcc's `_Unwind_RaiseException`, used only as the
+    /// last-resort fallback when neither the hook registry nor
+    /// `GetProcAddress` resolves it. `#[link_name]` avoids colliding with
+    /// the static of the same name below.
+    #[link_name = "_Unwind_RaiseException"]
+    fn unwind_raise_exception(exception: *mut c_void) -> c_int;
+}
+
+/// Original `_Unwind_RaiseException` entry point on `windows-gnu` — the
+/// Itanium C++ ABI unwinder behind `panic = "unwind"` (libgcc). The hosting
+/// DLL name varies by toolchain (`libgcc_s_{seh,dw2,sjlj}-1.dll`), so
+/// resolution is registry → `GetProcAddress` over the known module names →
+/// the direct link, which the hook cdylib satisfies through its own libgcc
+/// import.
+#[cfg(target_env = "gnu")]
+#[allow(clippy::used_underscore_items)]
+pub static _Unwind_RaiseException: LazyLock<unsafe extern "C-unwind" fn(*mut c_void) -> c_int> =
+    LazyLock::new(|| {
+        let ptr = super::real_syscall_ptr(super::SyscallName::_Unwind_RaiseException).or_else(
+            || unsafe {
+                [
+                    "libgcc_s_seh-1.dll",
+                    "libgcc_s_dw2-1.dll",
+                    "libgcc_s_sjlj-1.dll",
+                ]
+                .into_iter()
+                .find_map(|module| {
+                    let wide: Vec<u16> = module.encode_utf16().chain([0]).collect();
+                    let module =
+                        windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(wide.as_ptr());
+                    if module.is_null() {
+                        return None;
+                    }
+                    windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+                        module,
+                        b"_Unwind_RaiseException\0".as_ptr(),
+                    )
+                    .map(|f| f as usize)
+                })
+            },
+        );
+        match ptr {
+            Some(ptr) => unsafe {
+                std::mem::transmute::<usize, unsafe extern "C-unwind" fn(*mut c_void) -> c_int>(ptr)
+            },
+            None => unwind_raise_exception,
+        }
+    });

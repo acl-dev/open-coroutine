@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::coroutine::suspender::Suspender;
-use crate::net::event_loop::EventLoop;
-use crate::net::join::JoinHandle;
+use crate::io::event_loop::EventLoop;
+use crate::io::join::JoinHandle;
 use crate::{error, info};
 use std::collections::VecDeque;
 use std::ffi::{c_int, c_longlong};
@@ -12,14 +12,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 cfg_if::cfg_if! {
-    if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+    if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
         use libc::{epoll_event, iovec, mode_t, msghdr, off_t, size_t, sockaddr, socklen_t};
         use std::ffi::{c_char, c_uint, c_void};
     }
 }
 
 cfg_if::cfg_if! {
-    if #[cfg(all(windows, feature = "iocp"))] {
+    if #[cfg(all(windows, feature = "completion_io"))] {
         use std::ffi::c_uint;
         use windows_sys::core::{PCSTR, PSTR};
         use windows_sys::Win32::Networking::WinSock::{
@@ -31,14 +31,14 @@ cfg_if::cfg_if! {
 }
 
 /// 做C兼容时会用到
-pub type UserFunc = extern "C" fn(usize) -> usize;
+pub type UserFunc = extern "C-unwind" fn(usize) -> usize;
 
 mod selector;
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(any(
-    all(target_os = "linux", feature = "io_uring"),
-    all(windows, feature = "iocp")
+    all(target_os = "linux", feature = "completion_io"),
+    all(windows, feature = "completion_io")
 ))]
 pub(crate) mod operator;
 
@@ -47,6 +47,10 @@ pub mod event_loop;
 
 /// Task join abstraction and impl.
 pub mod join;
+
+/// Log extension for `tracing_subscriber`
+#[cfg(feature = "log")]
+pub mod log;
 
 static INSTANCE: OnceLock<EventLoops> = OnceLock::new();
 
@@ -71,8 +75,6 @@ impl EventLoops {
                 crate::common::constants::CONFIG_BEAN,
                 *config,
             );
-            #[cfg(feature = "ci")]
-            crate::common::ci::init();
             let loops = Self::new(
                 config.event_loop_size(),
                 config.stack_size(),
@@ -83,6 +85,7 @@ impl EventLoops {
             .expect("init default EventLoops failed !");
             #[cfg(feature = "log")]
             let _ = tracing_subscriber::fmt()
+                .with_writer(|| log::RawStdout)
                 .with_thread_names(true)
                 .with_line_number(true)
                 .with_timer(tracing_subscriber::fmt::time::OffsetTime::new(
@@ -277,7 +280,7 @@ impl EventLoops {
 
 macro_rules! impl_io_uring {
     ( $syscall: ident($($arg: ident: $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl EventLoops {
             #[allow(missing_docs)]
             pub fn $syscall(
@@ -349,7 +352,7 @@ impl_io_uring!(
 macro_rules! impl_iocp {
     ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
         #[allow(non_snake_case)]
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl EventLoops {
             #[allow(missing_docs)]
             pub fn $syscall(

@@ -1,22 +1,13 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use libc::{nfds_t, pollfd};
 use std::ffi::c_int;
 use std::time::Duration;
 
-trait PollSyscall {
-    extern "C" fn poll(
-        &self,
-        fds: *mut pollfd,
-        nfds: nfds_t,
-        timeout: c_int,
-    ) -> c_int;
-}
-
-impl_syscall!(PollSyscallFacade, NioPollSyscall, RawPollSyscall,
-    poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
-);
-
-impl_facade!(PollSyscallFacade, PollSyscall,
+impl_unpreemptive_syscall!(
+    PollSyscall,
+    PollSyscallFacade,
+    NioPollSyscall,
+    RawPollSyscall,
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
 
@@ -27,12 +18,15 @@ struct NioPollSyscall<I: PollSyscall> {
 }
 
 impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
-    extern "C" fn poll(
+    fn poll(
         &self,
         fds: *mut pollfd,
         nfds: nfds_t,
         timeout: c_int,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.poll(fds, nfds, timeout);
+        }
         let mut t = if timeout < 0 { c_int::MAX } else { timeout };
         let mut x = 1;
         let mut r;
@@ -53,7 +47,3 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawPollSyscall, PollSyscall,
-    poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
-);

@@ -1,21 +1,15 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::set_errno;
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{SOCKET, WINSOCK_SHUTDOWN_HOW, SD_RECEIVE, SD_SEND, SD_BOTH, WSAEINVAL};
 
-trait ShutdownSyscall {
-    extern "system" fn shutdown(
-        &self,
-        fd: SOCKET,
-        how: WINSOCK_SHUTDOWN_HOW,
-    ) -> c_int;
-}
-
-impl_syscall!(ShutdownSyscallFacade, NioShutdownSyscall, RawShutdownSyscall,
+impl_unpreemptive_syscall!(
+    ShutdownSyscall,
+    ShutdownSyscallFacade,
+    NioShutdownSyscall,
+    RawShutdownSyscall,
     shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int
 );
-
-impl_facade!(ShutdownSyscallFacade, ShutdownSyscall, shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int);
 
 #[repr(C)]
 #[derive(Debug, Default)]
@@ -24,11 +18,14 @@ struct NioShutdownSyscall<I: ShutdownSyscall> {
 }
 
 impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
-    extern "system" fn shutdown(
+    fn shutdown(
         &self,
         fd: SOCKET,
         how: WINSOCK_SHUTDOWN_HOW,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.shutdown(fd, how);
+        }
         {
             let fd = fd.try_into().expect("overflow");
             _ = match how {
@@ -44,7 +41,3 @@ impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
         self.inner.shutdown(fd, how)
     }
 }
-
-impl_raw!(RawShutdownSyscall, ShutdownSyscall,
-    shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int
-);

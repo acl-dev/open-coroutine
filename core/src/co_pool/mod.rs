@@ -1,14 +1,13 @@
 use crate::co_pool::creator::CoroutineCreator;
 use crate::co_pool::task::Task;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::PoolState;
+use crate::common::constants::{AtomicPoolState, PoolState};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{CondvarBlocker, get_timeout_time, now};
 use crate::coroutine::suspender::Suspender;
 use crate::scheduler::{SchedulableCoroutine, Scheduler};
 use crate::{error, impl_current_for, impl_display_by_debug, impl_for_named, trace, warn};
 use dashmap::{DashMap, DashSet};
-use std::cell::Cell;
 use std::ffi::c_longlong;
 use std::io::{Error, ErrorKind};
 use std::ops::{Deref, DerefMut};
@@ -36,7 +35,7 @@ static CANCEL_TASKS: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 #[derive(Debug)]
 pub struct CoroutinePool<'p> {
     //协程池状态
-    state: Cell<PoolState>,
+    state: AtomicPoolState,
     //任务队列
     #[doc = include_str!("../../docs/en/ordered-work-steal.md")]
     task_queue: OrderedLocalQueue<'p, Task<'p>>,
@@ -130,7 +129,7 @@ impl<'p> CoroutinePool<'p> {
         let mut workers = Scheduler::new(name, stack_size);
         workers.add_listener(CoroutineCreator::default());
         CoroutinePool {
-            state: Cell::new(PoolState::Running),
+            state: AtomicPoolState::new(PoolState::Running),
             workers,
             running: AtomicUsize::new(0),
             pop_fail_times: AtomicUsize::new(0),
@@ -460,20 +459,18 @@ impl<'p> CoroutinePool<'p> {
             let co_name = *info;
             // todo windows support
             #[allow(unused_variables)]
-            if let Some(pthread) = Scheduler::get_scheduling_thread(co_name) {
-                // 发送SIGVTALRM信号，在运行时取消任务
+            if let Some(thread) = Scheduler::get_scheduling_thread(co_name) {
+                // 发送取消信号，在运行时取消任务
                 #[cfg(unix)]
-                if nix::sys::pthread::pthread_kill(pthread, nix::sys::signal::Signal::SIGVTALRM)
-                    .is_ok()
-                {
+                if crate::signal::send_to_thread(thread, crate::signal::Signal::Cancel) {
                     warn!(
                         "Attempt to cancel task:{} running on coroutine:{} by thread:{}, cancelling...",
-                        task_id, co_name, pthread
+                        task_id, co_name, thread
                     );
                 } else {
                     error!(
                         "Attempt to cancel task:{} running on coroutine:{} by thread:{} failed !",
-                        task_id, co_name, pthread
+                        task_id, co_name, thread
                     );
                 }
             } else {

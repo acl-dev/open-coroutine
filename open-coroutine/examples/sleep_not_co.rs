@@ -27,6 +27,8 @@ fn sleep_test(millis: u64) {
 
 #[open_coroutine::main(event_loop_size = 1, max_size = 2)]
 pub fn main() {
+    #[cfg(feature = "ci")]
+    let _guard = open_coroutine_core::common::ci::Guard::init();
     sleep_test(1);
     sleep_test(1000);
 }

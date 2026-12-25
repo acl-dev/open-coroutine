@@ -1,30 +1,13 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use std::ffi::c_int;
 use std::time::Duration;
 use windows_sys::Win32::Networking::WinSock::{FD_SET, TIMEVAL};
 
-trait SelectSyscall {
-    extern "system" fn select(
-        &self,
-        nfds: c_int,
-        readfds: *mut FD_SET,
-        writefds: *mut FD_SET,
-        errorfds: *mut FD_SET,
-        timeout: *mut TIMEVAL,
-    ) -> c_int;
-}
-
-impl_syscall!(SelectSyscallFacade, NioSelectSyscall, RawSelectSyscall,
-    select(
-        nfds: c_int,
-        readfds: *mut FD_SET,
-        writefds: *mut FD_SET,
-        errorfds: *mut FD_SET,
-        timeout: *mut TIMEVAL
-    ) -> c_int
-);
-
-impl_facade!(SelectSyscallFacade, SelectSyscall,
+impl_unpreemptive_syscall!(
+    SelectSyscall,
+    SelectSyscallFacade,
+    NioSelectSyscall,
+    RawSelectSyscall,
     select(
         nfds: c_int,
         readfds: *mut FD_SET,
@@ -41,7 +24,7 @@ struct NioSelectSyscall<I: SelectSyscall> {
 }
 
 impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
-    extern "system" fn select(
+    fn select(
         &self,
         nfds: c_int,
         readfds: *mut FD_SET,
@@ -49,6 +32,9 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         errorfds: *mut FD_SET,
         timeout: *mut TIMEVAL,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.select(nfds, readfds, writefds, errorfds, timeout);
+        }
         // TIMEVAL is in microseconds; keep `t` in micros so the slice
         // backoff below is not inflated by 1000x.
         let mut t = if timeout.is_null() {
@@ -109,13 +95,3 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawSelectSyscall, SelectSyscall,
-    select(
-        nfds: c_int,
-        readfds: *mut FD_SET,
-        writefds: *mut FD_SET,
-        errorfds: *mut FD_SET,
-        timeout: *mut TIMEVAL
-    ) -> c_int
-);

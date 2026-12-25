@@ -35,6 +35,7 @@ crossbeam-deque.workspace = true
 crossbeam-queue.workspace = true
 crossbeam-skiplist.workspace = true
 psm.workspace = true
+atomic_enum.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 mio = { workspace = true, features = [
@@ -42,7 +43,6 @@ mio = { workspace = true, features = [
     "os-poll",
     "os-ext",
 ], default-features = false, optional = true }
-nix = { workspace = true, features = ["signal"] }
 libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -52,6 +52,7 @@ io-uring = { workspace = true, optional = true }
 windows-sys = { workspace = true, features = [
     "Win32_Security",
     "Win32_System_IO",
+    "Win32_System_Console",
     "Win32_Foundation",
     "Win32_System_Kernel",
     "Win32_System_Threading",
@@ -60,6 +61,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_SystemInformation",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_WindowsProgramming",
+    "Win32_System_LibraryLoader",
 ] }
 polling = { workspace = true, optional = true }
 
@@ -72,7 +74,6 @@ cc.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 slab.workspace = true
-backtrace.workspace = true
 
 [features]
 default = ["log", "syscall"]
@@ -85,23 +86,17 @@ log = ["tracing", "tracing-subscriber", "time"]
 ci = []
 
 # low-level raw coroutine
-korosensei = ["corosensei", "uuid", "nix/pthread", "educe"]
+korosensei = ["corosensei", "uuid", "educe"]
 
 # Provide preemptive scheduling implementation.
 # Enable for default.
 preemptive = ["korosensei"]
 
-# Provide net API abstraction and implementation.
-net = ["korosensei", "polling", "mio", "crossbeam-utils", "core_affinity"]
-
-# Provide io_uring adaptation, this feature only works in linux.
-io_uring = ["net", "io-uring"]
-
-# Provide IOCP adaptation, this feature only works in windows.
-iocp = ["net"]
+# Provide io API abstraction and implementation.
+io = ["korosensei", "polling", "mio", "crossbeam-utils", "core_affinity"]
 
 # Provide completion IO adaptation
-completion_io = ["io_uring", "iocp"]
+completion_io = ["io", "io-uring"]
 
 # Provide syscall implementation.
-syscall = ["net"]
+syscall = ["io"]

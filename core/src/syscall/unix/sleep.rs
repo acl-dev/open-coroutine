@@ -1,28 +1,30 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::reset_errno;
 use std::ffi::c_uint;
 use std::time::Duration;
 
-trait SleepSyscall {
-    extern "C" fn sleep(
-        &self,
-        secs: c_uint,
-    ) -> c_uint;
-}
-
-impl_syscall!(SleepSyscallFacade, NioSleepSyscall, sleep(secs: c_uint) -> c_uint);
-
-impl_facade!(SleepSyscallFacade, SleepSyscall, sleep(secs: c_uint) -> c_uint);
+impl_unpreemptive_syscall!(
+    SleepSyscall,
+    SleepSyscallFacade,
+    NioSleepSyscall,
+    RawSleepSyscall,
+    sleep(secs: c_uint) -> c_uint
+);
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Default)]
-struct NioSleepSyscall {}
+#[derive(Debug, Default)]
+struct NioSleepSyscall<I: SleepSyscall> {
+    inner: I,
+}
 
-impl SleepSyscall for NioSleepSyscall {
-    extern "C" fn sleep(
+impl<I: SleepSyscall> SleepSyscall for NioSleepSyscall<I> {
+    fn sleep(
         &self,
         secs: c_uint,
     ) -> c_uint {
+        if crate::syscall::is_bypass() {
+            return self.inner.sleep(secs);
+        }
         let time = Duration::from_secs(u64::from(secs));
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
             let syscall_name = crate::common::constants::SyscallName::sleep;

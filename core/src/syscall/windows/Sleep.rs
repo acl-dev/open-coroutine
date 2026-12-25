@@ -1,26 +1,25 @@
-use crate::net::EventLoops;
-use std::sync::LazyLock;
+use crate::io::EventLoops;
 use std::time::Duration;
 
-trait SleepSyscall {
-    extern "system" fn Sleep(&self, dw_milliseconds: u32);
-}
-
-pub extern "system" fn Sleep(dw_milliseconds: u32) {
-    static CHAIN: LazyLock<SleepSyscallFacade<NioSleepSyscall>> = LazyLock::new(Default::default);
-    CHAIN.Sleep(dw_milliseconds);
-}
-
-impl_facade!(SleepSyscallFacade, SleepSyscall,
+impl_unpreemptive_syscall!(
+    SleepSyscall,
+    SleepSyscallFacade,
+    NioSleepSyscall,
+    RawSleepSyscall,
     Sleep(dw_milliseconds: u32) -> ()
 );
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Default)]
-struct NioSleepSyscall {}
+#[derive(Debug, Default)]
+struct NioSleepSyscall<I: SleepSyscall> {
+    inner: I,
+}
 
-impl SleepSyscall for NioSleepSyscall {
-    extern "system" fn Sleep(&self, dw_milliseconds: u32) {
+impl<I: SleepSyscall> SleepSyscall for NioSleepSyscall<I> {
+    fn Sleep(&self, dw_milliseconds: u32) {
+        if crate::syscall::is_bypass() {
+            return self.inner.Sleep(dw_milliseconds);
+        }
         let time = Duration::from_millis(u64::from(dw_milliseconds));
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
             let syscall_name = crate::common::constants::SyscallName::Sleep;

@@ -3,22 +3,11 @@ use windows_sys::core::PSTR;
 use crate::syscall::windows::{RECV_TIME_LIMIT, SEND_TIME_LIMIT};
 use windows_sys::Win32::Networking::WinSock::{SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, SOL_SOCKET};
 
-trait SetsockoptSyscall {
-    extern "system" fn setsockopt(
-        &self,
-        socket: SOCKET,
-        level: c_int,
-        name: c_int,
-        value: PSTR,
-        option_len: c_int
-    ) -> c_int;
-}
-
-impl_syscall!(SetsockoptSyscallFacade, NioSetsockoptSyscall, RawSetsockoptSyscall,
-    setsockopt(socket: SOCKET, level: c_int, name: c_int, value: PSTR, option_len: c_int) -> c_int
-);
-
-impl_facade!(SetsockoptSyscallFacade, SetsockoptSyscall,
+impl_unpreemptive_syscall!(
+    SetsockoptSyscall,
+    SetsockoptSyscallFacade,
+    NioSetsockoptSyscall,
+    RawSetsockoptSyscall,
     setsockopt(socket: SOCKET, level: c_int, name: c_int, value: PSTR, option_len: c_int) -> c_int
 );
 
@@ -30,7 +19,7 @@ struct NioSetsockoptSyscall<I: SetsockoptSyscall> {
 
 #[allow(clippy::cast_ptr_alignment)]
 impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
-    extern "system" fn setsockopt(
+    fn setsockopt(
         &self,
         socket: SOCKET,
         level: c_int,
@@ -65,7 +54,3 @@ impl<I: SetsockoptSyscall> SetsockoptSyscall for NioSetsockoptSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawSetsockoptSyscall, SetsockoptSyscall,
-    setsockopt(socket: SOCKET, level: c_int, name: c_int, value: PSTR, option_len: c_int) -> c_int
-);

@@ -1,4 +1,5 @@
 use crate::impl_display_by_debug;
+use atomic_enum::atomic_enum;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -7,7 +8,7 @@ use std::time::Duration;
 pub const DEFAULT_STACK_SIZE: usize = 128 * 1024;
 
 /// A user data used to indicate the timeout of `io_uring_enter`.
-#[cfg(all(target_os = "linux", feature = "io_uring"))]
+#[cfg(all(target_os = "linux", feature = "completion_io"))]
 pub const IO_URING_TIMEOUT_USERDATA: u64 = u64::MAX - 1;
 
 /// Coroutine global queue bean name.
@@ -31,7 +32,7 @@ pub fn cpu_count() -> usize {
     static CPU_COUNT: LazyLock<usize> = LazyLock::new(|| {
         // Prefer the affinity-aware enumeration: `num_cpus::get` counts
         // online CPUs and ignores cgroup quotas / process affinity masks.
-        #[cfg(feature = "net")]
+        #[cfg(feature = "io")]
         {
             if let Some(ids) = core_affinity::get_core_ids().filter(|ids| !ids.is_empty()) {
                 return ids.len();
@@ -49,7 +50,7 @@ pub fn cpu_count() -> usize {
 /// callers must index into this list, never assume ids `0..n`. Falls back to
 /// synthetic `0..cpu_count()` ids where enumeration is unsupported;
 /// `set_for_current` then fails and the caller only logs a warning.
-#[cfg(feature = "net")]
+#[cfg(feature = "io")]
 #[must_use]
 pub fn core_ids() -> Vec<core_affinity::CoreId> {
     core_affinity::get_core_ids()
@@ -62,8 +63,9 @@ pub fn core_ids() -> Vec<core_affinity::CoreId> {
 }
 
 /// Enums used to describe pool state
+#[atomic_enum]
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PoolState {
     /// The pool is running.
     Running,
@@ -156,6 +158,35 @@ pub enum SyscallName {
     openat,
     link,
     unlink,
+    stat,
+    lstat,
+    fstat,
+    fstatat,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    stat64,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    lstat64,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    fstat64,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    fstatat64,
+    #[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+    statx,
+    mmap,
+    #[cfg(unix)]
+    sigemptyset,
+    #[cfg(unix)]
+    sigaddset,
+    munmap,
+    sigaction,
+    pthread_sigmask,
+    sigprocmask,
+    pthread_kill,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    gettid,
+    #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+    tgkill,
+    getpid,
     pthread_cond_timedwait,
     pthread_mutex_trylock,
     pthread_mutex_lock,
@@ -181,7 +212,95 @@ pub enum SyscallName {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     syscall,
     /// panic!
-    panicking,
+    #[cfg(unix)]
+    abort,
+    /// Itanium C++ ABI unwinder entry — the `panic = "unwind"` path on unix
+    /// and `windows-gnu` (libgcc).
+    #[cfg(any(unix, all(windows, target_env = "gnu")))]
+    _Unwind_RaiseException,
+    /// Frame-walk entry used by `std::backtrace` on unix (libgcc/libunwind).
+    #[cfg(unix)]
+    _Unwind_Backtrace,
+    /// Current-frame instruction pointer, used by `std::backtrace` frame
+    /// construction on targets with the direct libunwind accessor API.
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        ))
+    ))]
+    _Unwind_GetIP,
+    /// Current-frame stack pointer, used by `std::backtrace` frame construction
+    /// on the direct libunwind accessor API (except Linux s390x).
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        )),
+        not(all(target_os = "linux", target_arch = "s390x"))
+    ))]
+    _Unwind_GetCFA,
+    /// General-register accessor used for the stack pointer on Linux s390x
+    /// because `_Unwind_GetCFA` there returns a biased value.
+    #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+    _Unwind_GetGR,
+    /// Enclosing-function lookup used by `std::backtrace` symbol resolution on
+    /// the direct libunwind accessor API.
+    #[cfg(all(
+        unix,
+        not(any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        ))
+    ))]
+    _Unwind_FindEnclosingFunction,
+    /// ARM register accessor backing the `std::backtrace` emulated
+    /// `_Unwind_GetIP`/stack-pointer helpers on low-level ARM targets.
+    #[cfg(all(
+        unix,
+        any(
+            all(target_os = "android", target_arch = "arm"),
+            all(target_os = "freebsd", target_arch = "arm"),
+            all(target_os = "linux", target_arch = "arm"),
+            all(target_os = "horizon", target_arch = "arm"),
+            all(target_os = "rtems", target_arch = "arm"),
+            all(target_os = "vita", target_arch = "arm"),
+            all(target_os = "nuttx", target_arch = "arm"),
+        )
+    ))]
+    _Unwind_VRS_Get,
+    /// SEH raise entry — `panic = "unwind"` reaches it through
+    /// `_CxxThrowException` on `windows-msvc`; on `windows-gnu` it covers
+    /// any SEH exception raised through the Win32 API.
+    #[cfg(windows)]
+    RaiseException,
+    /// Stack-context capture used by `std::backtrace` on Windows
+    /// (kernel32 forwarder to ntdll).
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "arm64ec")))]
+    RtlCaptureContext,
+    /// Runtime-function lookup used by `std::backtrace` frame walking.
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "arm64ec")))]
+    RtlLookupFunctionEntry,
+    /// Virtual unwind step used by `std::backtrace` frame walking.
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "arm64ec")))]
+    RtlVirtualUnwind,
     MAX,
 }
 
@@ -273,7 +392,7 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 /// `DashMap::new` calls `available_parallelism`, which reads cgroup files
 /// via `read()` on Linux, re-entering the `read` hook's `LazyLock` init on the
 /// same thread). The flat array is indexed by the `SyscallName` discriminant;
-/// `panicking` is the last variant on every target, so it bounds the length.
+/// `MAX` is one past the last variant on every target, so it bounds the length.
 static REAL_SYSCALLS: [AtomicUsize; SyscallName::MAX as usize] =
     [const { AtomicUsize::new(0) }; SyscallName::MAX as usize];
 

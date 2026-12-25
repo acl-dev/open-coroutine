@@ -2,32 +2,12 @@ use std::ffi::{c_int, c_uint};
 use windows_sys::Win32::Networking::WinSock::{LPWSAOVERLAPPED_COMPLETION_ROUTINE, SOCKET, WSABUF};
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
-trait WSASendSyscall {
-    extern "system" fn WSASend(
-        &self,
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
-    ) -> c_int;
-}
-
-impl_syscall!(WSASendSyscallFacade, IocpWSASendSyscall, NioWSASendSyscall, RawWSASendSyscall,
-    WSASend(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);
-
-impl_facade!(WSASendSyscallFacade, WSASendSyscall,
+impl_unpreemptive_syscall!(
+    WSASendSyscall,
+    WSASendSyscallFacade,
+    IocpWSASendSyscall,
+    impl_nio_write_iovec!(NioWSASendSyscall),
+    RawWSASendSyscall,
     WSASend(
         fd: SOCKET,
         buf: *const WSABUF,
@@ -41,14 +21,14 @@ impl_facade!(WSASendSyscallFacade, WSASendSyscall,
 
 #[repr(C)]
 #[derive(Debug, Default)]
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 struct IocpWSASendSyscall<I: WSASendSyscall> {
     inner: I,
 }
 
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
-    extern "system" fn WSASend(
+    fn WSASend(
         &self,
         fd: SOCKET,
         buf: *const WSABUF,
@@ -61,7 +41,18 @@ impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
         use crate::common::constants::{CoroutineState, SyscallState};
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-        if let Ok(arc) = crate::net::EventLoops::WSASend(
+        if crate::syscall::is_bypass() {
+            return self.inner.WSASend(
+                fd,
+                buf,
+                dwbuffercount,
+                lpnumberofbytessent,
+                dwflags,
+                lpoverlapped,
+                lpcompletionroutine,
+            );
+        }
+        if let Ok(arc) = crate::io::EventLoops::WSASend(
             fd,
             buf,
             dwbuffercount,
@@ -150,27 +141,3 @@ impl<I: WSASendSyscall> WSASendSyscall for IocpWSASendSyscall<I> {
         )
     }
 }
-
-impl_nio_write_iovec!(NioWSASendSyscall, WSASendSyscall,
-    WSASend(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);
-
-impl_raw!(RawWSASendSyscall, WSASendSyscall,
-    WSASend(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytessent: *mut c_uint,
-        dwflags: c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);

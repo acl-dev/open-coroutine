@@ -2,33 +2,25 @@ use std::convert::TryInto;
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{SOCKADDR, SOCKET};
 
-trait AcceptSyscall {
-    extern "system" fn accept(
-        &self,
-        fd: SOCKET,
-        address: *mut SOCKADDR,
-        address_len: *mut c_int,
-    ) -> SOCKET;
-}
-
-impl_syscall!(AcceptSyscallFacade, IocpAcceptSyscall, NioAcceptSyscall, RawAcceptSyscall,
-    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
-);
-
-impl_facade!(AcceptSyscallFacade, AcceptSyscall,
+impl_unpreemptive_syscall!(
+    AcceptSyscall,
+    AcceptSyscallFacade,
+    IocpAcceptSyscall,
+    impl_nio_read!(NioAcceptSyscall),
+    RawAcceptSyscall,
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );
 
 #[repr(C)]
 #[derive(Debug, Default)]
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 struct IocpAcceptSyscall<I: AcceptSyscall> {
     inner: I,
 }
 
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
-    extern "system" fn accept(
+    fn accept(
         &self,
         fd: SOCKET,
         address: *mut SOCKADDR,
@@ -38,7 +30,10 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
         use windows_sys::Win32::Networking::WinSock::{INVALID_SOCKET, getsockopt, SOL_SOCKET, SO_PROTOCOL_INFO, WSAPROTOCOL_INFOW};
 
-        if let Ok(arc) = crate::net::EventLoops::accept(fd, address, address_len) {
+        if crate::syscall::is_bypass() {
+            return self.inner.accept(fd, address, address_len);
+        }
+        if let Ok(arc) = crate::io::EventLoops::accept(fd, address, address_len) {
             if let Some(co) = SchedulableCoroutine::current()
                 && let CoroutineState::Syscall((), syscall, SyscallState::Executing) = co.state()
             {
@@ -114,11 +109,3 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
         self.inner.accept(fd, address, address_len)
     }
 }
-
-impl_nio_read!(NioAcceptSyscall, AcceptSyscall,
-    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
-);
-
-impl_raw!(RawAcceptSyscall, AcceptSyscall,
-    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
-);

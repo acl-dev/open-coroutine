@@ -70,6 +70,10 @@ pub mod coroutine;
 #[doc = include_str!("../docs/en/monitor.md")]
 mod monitor;
 
+/// Cross-platform thread interruption transport.
+#[allow(dead_code)]
+mod signal;
+
 /// Schedule many coroutines.
 pub mod scheduler;
 
@@ -77,10 +81,10 @@ pub mod scheduler;
 #[doc = include_str!("../docs/en/coroutine-pool.md")]
 pub mod co_pool;
 
-/// net abstraction and impl.
+/// io abstraction and impl.
 #[allow(dead_code)]
-#[cfg(feature = "net")]
-pub mod net;
+#[cfg(feature = "io")]
+pub mod io;
 
 /// Syscall impl.
 #[allow(

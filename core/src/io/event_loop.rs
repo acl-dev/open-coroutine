@@ -1,7 +1,7 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
-use crate::net::selector::{Event, Events, Poller, Selector};
+use crate::io::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
 use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
 use dashmap::DashSet;
@@ -18,7 +18,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 cfg_if::cfg_if! {
-    if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+    if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
         use dashmap::DashMap;
         use libc::{epoll_event, iovec, mode_t, msghdr, off_t, size_t, sockaddr, socklen_t};
         use std::ffi::{c_char, c_longlong, c_uint, c_void};
@@ -26,7 +26,7 @@ cfg_if::cfg_if! {
 }
 
 cfg_if::cfg_if! {
-    if #[cfg(all(windows, feature = "iocp"))] {
+    if #[cfg(all(windows, feature = "completion_io"))] {
         use dashmap::DashMap;
         use std::ffi::{c_longlong, c_uint};
         use windows_sys::core::{PCSTR, PSTR};
@@ -45,14 +45,14 @@ pub(crate) struct EventLoop<'e> {
     shared_stop: Arc<(Mutex<AtomicUsize>, Condvar)>,
     cpu: usize,
     #[cfg(any(
-        all(target_os = "linux", feature = "io_uring"),
-        all(windows, feature = "iocp")
+        all(target_os = "linux", feature = "completion_io"),
+        all(windows, feature = "completion_io")
     ))]
-    operator: crate::net::operator::Operator<'e>,
+    operator: crate::io::operator::Operator<'e>,
     #[allow(clippy::type_complexity)]
     #[cfg(any(
-        all(target_os = "linux", feature = "io_uring"),
-        all(windows, feature = "iocp")
+        all(target_os = "linux", feature = "completion_io"),
+        all(windows, feature = "completion_io")
     ))]
     syscall_wait_table: DashMap<u64, Arc<(Mutex<Option<c_longlong>>, Condvar)>>,
     selector: Poller,
@@ -124,13 +124,13 @@ impl<'e> EventLoop<'e> {
             shared_stop,
             cpu,
             #[cfg(any(
-                all(target_os = "linux", feature = "io_uring"),
-                all(windows, feature = "iocp")
+                all(target_os = "linux", feature = "completion_io"),
+                all(windows, feature = "completion_io")
             ))]
-            operator: crate::net::operator::Operator::new(cpu)?,
+            operator: crate::io::operator::Operator::new(cpu)?,
             #[cfg(any(
-                all(target_os = "linux", feature = "io_uring"),
-                all(windows, feature = "iocp")
+                all(target_os = "linux", feature = "completion_io"),
+                all(windows, feature = "completion_io")
             ))]
             syscall_wait_table: DashMap::new(),
             selector: Poller::new()?,
@@ -144,11 +144,6 @@ impl<'e> EventLoop<'e> {
         CoroutinePool::try_cancel_task(task_id);
     }
 
-    #[allow(
-        trivial_numeric_casts,
-        clippy::cast_possible_truncation,
-        clippy::unnecessary_cast
-    )]
     fn token(syscall_name: SyscallName) -> u64 {
         // Coroutine path: consistent hash of (coroutine_name).
         if let Some(co) = SchedulableCoroutine::current() {
@@ -157,25 +152,14 @@ impl<'e> EventLoop<'e> {
             return co_id;
         }
         // Thread path: consistent hash of (thread_id, syscall_name).
-        unsafe {
-            cfg_if::cfg_if! {
-                if #[cfg(windows)] {
-                    // GetCurrentThread returns a pseudo-handle shared by all
-                    // threads; GetCurrentThreadId is unique per thread.
-                    let thread_id = windows_sys::Win32::System::Threading::GetCurrentThreadId();
-                } else {
-                    let thread_id = libc::pthread_self();
-                }
-            }
-            let mut hasher = DefaultHasher::new();
-            (thread_id as usize).hash(&mut hasher);
-            std::mem::discriminant(&syscall_name).hash(&mut hasher);
-            let token = hasher.finish();
-            if SyscallName::nio() != syscall_name {
-                eprintln!("generate token:{token} for {syscall_name}");
-            }
-            token
+        let mut hasher = DefaultHasher::new();
+        crate::signal::current_thread_id().hash(&mut hasher);
+        std::mem::discriminant(&syscall_name).hash(&mut hasher);
+        let token = hasher.finish();
+        if SyscallName::nio() != syscall_name {
+            eprintln!("generate token:{token} for {syscall_name}");
         }
+        token
     }
 
     pub(super) fn add_read_event(&self, fd: c_int) -> std::io::Result<()> {
@@ -273,13 +257,13 @@ impl<'e> EventLoop<'e> {
         }
 
         cfg_if::cfg_if! {
-            if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+            if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
                 match self.adapt_io_uring(left_time) {
                     Ok(t) => left_time = t,
                     Err(ref e) if e.kind() == ErrorKind::Interrupted => {}
                     Err(e) => return Err(e),
                 }
-            } else if #[cfg(all(windows, feature = "iocp"))] {
+            } else if #[cfg(all(windows, feature = "completion_io"))] {
                 left_time = self.adapt_iocp(left_time)?;
             }
         }
@@ -296,15 +280,15 @@ impl<'e> EventLoop<'e> {
         for event in events.iter() {
             let token = event.get_token();
             if event.readable() || event.writable() {
-                unsafe { self.resume(token) };
+                self.resume(token);
             }
         }
         Ok(())
     }
 
-    #[cfg(all(target_os = "linux", feature = "io_uring"))]
+    #[cfg(all(target_os = "linux", feature = "completion_io"))]
     fn adapt_io_uring(&self, mut left_time: Option<Duration>) -> std::io::Result<Option<Duration>> {
-        if crate::net::operator::support_io_uring() {
+        if crate::io::operator::support_io_uring() {
             // use io_uring
             let (_count, mut cq, left) = self.operator.select(left_time, 0)?;
             // Always process CQEs: `_count` is the number of SQEs submitted, not
@@ -324,7 +308,7 @@ impl<'e> EventLoop<'e> {
                     *pending = Some(result);
                     cvar.notify_one();
                 }
-                unsafe { self.resume(token) };
+                self.resume(token);
             }
             if left != left_time {
                 left_time = Some(left.unwrap_or(Duration::ZERO));
@@ -333,7 +317,7 @@ impl<'e> EventLoop<'e> {
         Ok(left_time)
     }
 
-    #[cfg(all(windows, feature = "iocp"))]
+    #[cfg(all(windows, feature = "completion_io"))]
     fn adapt_iocp(&self, mut left_time: Option<Duration>) -> std::io::Result<Option<Duration>> {
         // use IOCP
         let (count, mut cq, left) = self.operator.select(left_time, 0)?;
@@ -346,7 +330,7 @@ impl<'e> EventLoop<'e> {
                     *pending = Some(cqe.result);
                     cvar.notify_one();
                 }
-                unsafe { self.resume(token) };
+                self.resume(token);
             }
         }
         if left != left_time {
@@ -355,7 +339,7 @@ impl<'e> EventLoop<'e> {
         Ok(left_time)
     }
 
-    unsafe fn resume(&self, token: u64) {
+    fn resume(&self, token: u64) {
         if COROUTINE_TOKENS.remove(&token).is_none() {
             return;
         }
@@ -376,15 +360,24 @@ impl<'e> EventLoop<'e> {
         let thread_name = self.get_thread_name();
         let bean_name = self.name().to_string().leak();
         let bean_name_in_thread = self.name().to_string().leak();
-        BeanFactory::init_bean(bean_name, self);
+        // The bean owns an `Arc` clone so `start` can return a real `Arc`:
+        // `Arc::from_raw` on the bean's `&EventLoop` would treat the memory
+        // before it as refcounts and corrupt the heap on drop. The `Arc`
+        // does cross threads (the loop thread reaches it through the bean),
+        // `EventLoop` is only `!Send`/`!Sync` on paper.
+        #[allow(clippy::arc_with_non_send_sync)]
+        let event_loop = Arc::new(self);
+        BeanFactory::init_bean(bean_name, event_loop.clone());
         BeanFactory::init_bean(
             &thread_name,
             std::thread::Builder::new()
                 .name(thread_name.clone())
                 .spawn(move || {
-                    let consumer =
-                        unsafe { BeanFactory::get_mut_bean::<Self>(bean_name_in_thread) }
-                            .unwrap_or_else(|| panic!("bean {bean_name_in_thread} not exist !"));
+                    let consumer = unsafe {
+                        BeanFactory::get_bean::<Arc<Self>>(bean_name_in_thread)
+                            .map(|arc| &mut *(Arc::as_ptr(arc) as *mut Self))
+                    }
+                    .unwrap_or_else(|| panic!("bean {bean_name_in_thread} not exist !"));
                     {
                         let (lock, cvar) = &*consumer.shared_stop.clone();
                         let started = lock.lock().expect("lock failed");
@@ -429,12 +422,7 @@ impl<'e> EventLoop<'e> {
                     info!("{} has exited", consumer.name());
                 })?,
         );
-        unsafe {
-            Ok(Arc::from_raw(
-                BeanFactory::get_bean::<Self>(bean_name)
-                    .unwrap_or_else(|| panic!("bean {bean_name} not exist !")),
-            ))
-        }
+        Ok(event_loop)
     }
 
     fn get_thread_name(&self) -> String {
@@ -498,7 +486,7 @@ impl<'e> EventLoop<'e> {
             return Err(Error::new(ErrorKind::TimedOut, "stop timeout !"));
         }
         assert_eq!(PoolState::Stopping, self.stopped()?);
-        assert!(BeanFactory::remove_bean::<Self>(self.name()).is_some());
+        assert!(BeanFactory::remove_bean::<Arc<Self>>(self.name()).is_some());
         Ok(())
     }
 }
@@ -509,7 +497,7 @@ impl_display_by_debug!(EventLoop<'e>);
 
 macro_rules! impl_io_uring {
     ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl EventLoop<'_> {
             pub(super) fn $syscall(
                 &self,
@@ -593,7 +581,7 @@ impl_io_uring!(
 
 macro_rules! impl_iocp {
     ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[cfg(all(windows, feature = "iocp"))]
+        #[cfg(all(windows, feature = "completion_io"))]
         impl EventLoop<'_> {
             #[allow(non_snake_case, clippy::too_many_arguments)]
             pub(super) fn $syscall(
@@ -654,13 +642,15 @@ impl_iocp!(
     ) -> c_int
 );
 
-#[cfg(all(test, not(feature = "preemptive")))]
+#[cfg(test)]
 mod tests {
-    use crate::net::event_loop::EventLoop;
+    use crate::io::event_loop::EventLoop;
     use std::time::Duration;
 
     #[test]
     fn test_simple() -> std::io::Result<()> {
+        #[cfg(feature = "ci")]
+        let _guard = crate::common::ci::Guard::init();
         let mut event_loop = EventLoop::default();
         event_loop.set_max_size(1);
         _ = event_loop.submit_task(None, |_| panic!("test panic, just ignore it"), None, None)?;
@@ -676,9 +666,10 @@ mod tests {
         event_loop.stop_sync(Duration::from_secs(3))
     }
 
-    #[ignore = "auto-started event loop test, disabled"]
     #[test]
     fn test_simple_auto() -> std::io::Result<()> {
+        #[cfg(feature = "ci")]
+        let _guard = crate::common::ci::Guard::init();
         let event_loop = EventLoop::default().start()?;
         event_loop.set_max_size(1);
         _ = event_loop.submit_task(None, |_| panic!("test panic, just ignore it"), None, None)?;

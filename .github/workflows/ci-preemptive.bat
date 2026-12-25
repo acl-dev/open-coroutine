@@ -29,10 +29,10 @@ call :run core "--features preemptive,ci" ""
 call :run core "--features preemptive,ci" "--release"
 call :run open-coroutine "--features preemptive,ci" ""
 call :run open-coroutine "--features preemptive,ci" "--release"
-call :run core "--no-default-features --features iocp,preemptive,ci" ""
-call :run core "--no-default-features --features iocp,preemptive,ci" "--release"
-call :run open-coroutine "--no-default-features --features iocp,preemptive,ci" ""
-call :run open-coroutine "--no-default-features --features iocp,preemptive,ci" "--release"
+call :run core "--no-default-features --features completion_io,preemptive,ci" ""
+call :run core "--no-default-features --features completion_io,preemptive,ci" "--release"
+call :run open-coroutine "--no-default-features --features completion_io,preemptive,ci" ""
+call :run open-coroutine "--no-default-features --features completion_io,preemptive,ci" "--release"
 
 if defined FAILED exit /b 1
 echo ALL DONE
@@ -46,10 +46,23 @@ set "REL=%~3"
 cd /d "%ROOT%\%PKG%"
 echo ===== %PKG% %FEAT% %REL% =====
 echo ===== %PKG% %FEAT% %REL% ===== >> "%LOG%"
+rem Keep the CI row order identical to ci-preemptive.sh: clean before every
+rem row so stale hook DLLs / incremental artifacts can never leak across rows.
+cargo clean
+if errorlevel 1 (
+    echo FAIL %PKG% %FEAT% %REL% ^(cargo clean^)
+    echo FAIL %PKG% %FEAT% %REL% ^(cargo clean^) >> "%LOG%"
+    set "FAILED=1"
+    exit /b 0
+)
 rem StreamWriter appends UTF-8 (no BOM) while echoing live to console;
 rem $LASTEXITCODE keeps cargo's exit code for the errorlevel check below.
 powershell -NoProfile -Command "$w=[IO.StreamWriter]::new('%LOG%',$true,[Text.UTF8Encoding]::new($false)); cargo test --target %TARGET% %FEAT% %REL% 2>&1 | ForEach-Object { [string]$_; $w.WriteLine([string]$_) }; $w.Close(); exit $LASTEXITCODE"
-if errorlevel 1 (
+rem cargo propagates a crashed test binary's NTSTATUS exit code (e.g.
+rem 0xC000026F, taskkill's -1) verbatim, which %ERRORLEVEL% reports as a
+rem negative number that `if errorlevel 1` treats as success — compare
+rem against 0 instead so false PASS rows are impossible.
+if not "%ERRORLEVEL%"=="0" (
     echo FAIL %PKG% %FEAT% %REL%
     echo FAIL %PKG% %FEAT% %REL% >> "%LOG%"
     set "FAILED=1"

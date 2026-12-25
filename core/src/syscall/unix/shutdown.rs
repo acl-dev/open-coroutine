@@ -1,22 +1,15 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::set_errno;
 use std::ffi::c_int;
 
-trait ShutdownSyscall {
-    extern "C" fn shutdown(
-        &self,
-        fd: c_int,
-        how: c_int,
-    ) -> c_int;
-}
-
-impl_syscall!(ShutdownSyscallFacade, IoUringShutdownSyscall, NioShutdownSyscall, RawShutdownSyscall,
+impl_unpreemptive_syscall!(
+    ShutdownSyscall,
+    ShutdownSyscallFacade,
+    impl_io_uring!(IoUringShutdownSyscall),
+    NioShutdownSyscall,
+    RawShutdownSyscall,
     shutdown(fd: c_int, how: c_int) -> c_int
 );
-
-impl_facade!(ShutdownSyscallFacade, ShutdownSyscall, shutdown(fd: c_int, how: c_int) -> c_int);
-
-impl_io_uring!(IoUringShutdownSyscall, ShutdownSyscall, shutdown(fd: c_int, how: c_int) -> c_int);
 
 #[repr(C)]
 #[derive(Debug, Default)]
@@ -25,11 +18,14 @@ struct NioShutdownSyscall<I: ShutdownSyscall> {
 }
 
 impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
-    extern "C" fn shutdown(
+    fn shutdown(
         &self,
         fd: c_int,
         how: c_int,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.shutdown(fd, how);
+        }
         _ = match how {
             libc::SHUT_RD => EventLoops::del_read_event(fd),
             libc::SHUT_WR => EventLoops::del_write_event(fd),
@@ -42,5 +38,3 @@ impl<I: ShutdownSyscall> ShutdownSyscall for NioShutdownSyscall<I> {
         self.inner.shutdown(fd, how)
     }
 }
-
-impl_raw!(RawShutdownSyscall, ShutdownSyscall, shutdown(fd: c_int, how: c_int) -> c_int);

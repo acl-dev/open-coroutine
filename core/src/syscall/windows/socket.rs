@@ -1,20 +1,11 @@
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::{IPPROTO, SOCKET, WINSOCK_SOCKET_TYPE};
 
-trait SocketSyscall {
-    extern "system" fn socket(
-        &self,
-        domain: c_int,
-        ty: WINSOCK_SOCKET_TYPE,
-        protocol: IPPROTO,
-    ) -> SOCKET;
-}
-
-impl_syscall!(SocketSyscallFacade, NioSocketSyscall, RawSocketSyscall,
-    socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
-);
-
-impl_facade!(SocketSyscallFacade, SocketSyscall,
+impl_unpreemptive_syscall!(
+    SocketSyscall,
+    SocketSyscallFacade,
+    NioSocketSyscall,
+    RawSocketSyscall,
     socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
 );
 
@@ -25,18 +16,19 @@ struct NioSocketSyscall<I: SocketSyscall> {
 }
 
 impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
-    extern "system" fn socket(
+    fn socket(
         &self,
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,
         protocol: IPPROTO,
     ) -> SOCKET {
         cfg_if::cfg_if! {
-            if #[cfg(all(windows, feature = "iocp"))] {
+            if #[cfg(all(windows, feature = "completion_io"))] {
                 // `socket` cannot express `WSA_FLAG_OVERLAPPED`; go through
-                // `WSASocketW` so the socket supports overlapped I/O.
+                // the original `WSASocketW` entry point so the socket supports
+                // overlapped I/O without re-entering the hook detour.
                 let r = unsafe {
-                    windows_sys::Win32::Networking::WinSock::WSASocketW(
+                    (*crate::common::constants::windows::WSASocketW)(
                         domain,
                         ty,
                         protocol,
@@ -46,7 +38,7 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
                     )
                 };
                 if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
-                    _ = crate::net::operator::OVERLAPPED_SOCKETS.insert(r);
+                    _ = crate::io::operator::OVERLAPPED_SOCKETS.insert(r);
                 }
                 r
             } else {
@@ -55,7 +47,3 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
         }
     }
 }
-
-impl_raw!(RawSocketSyscall, SocketSyscall,
-    socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
-);

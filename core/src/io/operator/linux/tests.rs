@@ -1,8 +1,8 @@
-use crate::net::operator::Operator;
+use crate::io::operator::Operator;
 use io_uring::{IoUring, SubmissionQueue, opcode, squeue, types};
 use slab::Slab;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::{Arc, Condvar, Mutex};
@@ -51,6 +51,18 @@ impl AcceptCount {
         }
 
         sq.sync();
+    }
+}
+
+fn close_failed_token(token_alloc: &mut Slab<Token>, bufpool: &mut Vec<usize>, token_index: usize) {
+    if let Some(token) = token_alloc.try_remove(token_index) {
+        match token {
+            Token::Read { fd, buf_index } | Token::Write { fd, buf_index, .. } => {
+                bufpool.push(buf_index);
+                unsafe { _ = libc::close(fd) };
+            }
+            Token::Accept => {}
+        }
     }
 }
 
@@ -119,12 +131,14 @@ fn crate_server(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> an
             let token_index = cqe.user_data();
 
             if ret < 0 {
+                let err = io::Error::from_raw_os_error(-ret);
                 eprintln!(
                     "token {:?} error: {:?}",
                     token_alloc.get(token_index as _),
-                    io::Error::from_raw_os_error(-ret)
+                    err
                 );
-                continue;
+                close_failed_token(&mut token_alloc, &mut bufpool, token_index as usize);
+                return Err(err.into());
             }
 
             let token = &mut token_alloc[token_index as _];
@@ -276,6 +290,12 @@ fn crate_client(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) {
     }
     //发送终止符
     assert_eq!(1, stream.write(&[b'e']).expect("Failed to write!"));
+    // Drain the echo of the terminator before closing: closing with unread
+    // data makes the kernel send RST and the server's final recv observes
+    // ECONNRESET instead of a clean EOF.
+    let mut echo = [0u8; 1];
+    stream.read_exact(&mut echo).expect("Failed to read echo!");
+    assert_eq!(b'e', echo[0]);
     println!("client closed");
 }
 
@@ -323,12 +343,14 @@ fn crate_server2(server_started: Arc<(Mutex<Option<SocketAddr>>, Condvar)>) -> a
             let token_index = cqe.user_data();
 
             if ret < 0 {
+                let err = io::Error::from_raw_os_error(-ret);
                 eprintln!(
                     "token {:?} error: {:?}",
                     token_alloc.get(token_index as _),
-                    io::Error::from_raw_os_error(-ret)
+                    err
                 );
-                continue;
+                close_failed_token(&mut token_alloc, &mut bufpool, token_index as usize);
+                return Err(err.into());
             }
 
             let token = &mut token_alloc[token_index as _];

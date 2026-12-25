@@ -1,32 +1,30 @@
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::reset_errno;
 use std::ffi::{c_int, c_uint};
 use std::time::Duration;
 
-trait UsleepSyscall {
-    extern "C" fn usleep(
-        &self,
-        microseconds: c_uint,
-    ) -> c_int;
-}
-
-impl_syscall!(UsleepSyscallFacade, NioUsleepSyscall,
-    usleep(microseconds: c_uint) -> c_int
-);
-
-impl_facade!(UsleepSyscallFacade, UsleepSyscall,
+impl_unpreemptive_syscall!(
+    UsleepSyscall,
+    UsleepSyscallFacade,
+    NioUsleepSyscall,
+    RawUsleepSyscall,
     usleep(microseconds: c_uint) -> c_int
 );
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, Default)]
-struct NioUsleepSyscall {}
+#[derive(Debug, Default)]
+struct NioUsleepSyscall<I: UsleepSyscall> {
+    inner: I,
+}
 
-impl UsleepSyscall for NioUsleepSyscall {
-    extern "C" fn usleep(
+impl<I: UsleepSyscall> UsleepSyscall for NioUsleepSyscall<I> {
+    fn usleep(
         &self,
         microseconds: c_uint,
     ) -> c_int {
+        if crate::syscall::is_bypass() {
+            return self.inner.usleep(microseconds);
+        }
         let time = match u64::from(microseconds).checked_mul(1_000) {
             Some(v) => Duration::from_nanos(v),
             None => Duration::MAX,

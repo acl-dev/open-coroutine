@@ -2,32 +2,12 @@ use std::ffi::{c_int, c_uint};
 use windows_sys::Win32::Networking::WinSock::{LPWSAOVERLAPPED_COMPLETION_ROUTINE, SOCKET, WSABUF};
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
-trait WSARecvSyscall {
-    extern "system" fn WSARecv(
-        &self,
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytesrecvd: *mut c_uint,
-        lpflags: *mut c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
-    ) -> c_int;
-}
-
-impl_syscall!(WSARecvSyscallFacade, IocpWSARecvSyscall, NioWSARecvSyscall, RawWSARecvSyscall,
-    WSARecv(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytesrecvd: *mut c_uint,
-        lpflags: *mut c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);
-
-impl_facade!(WSARecvSyscallFacade, WSARecvSyscall,
+impl_unpreemptive_syscall!(
+    WSARecvSyscall,
+    WSARecvSyscallFacade,
+    IocpWSARecvSyscall,
+    impl_nio_read_iovec!(NioWSARecvSyscall),
+    RawWSARecvSyscall,
     WSARecv(
         fd: SOCKET,
         buf: *const WSABUF,
@@ -41,14 +21,14 @@ impl_facade!(WSARecvSyscallFacade, WSARecvSyscall,
 
 #[repr(C)]
 #[derive(Debug, Default)]
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 struct IocpWSARecvSyscall<I: WSARecvSyscall> {
     inner: I,
 }
 
-#[cfg(all(windows, feature = "iocp"))]
+#[cfg(all(windows, feature = "completion_io"))]
 impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
-    extern "system" fn WSARecv(
+    fn WSARecv(
         &self,
         fd: SOCKET,
         buf: *const WSABUF,
@@ -61,7 +41,18 @@ impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
         use crate::common::constants::{CoroutineState, SyscallState};
         use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-        if let Ok(arc) = crate::net::EventLoops::WSARecv(
+        if crate::syscall::is_bypass() {
+            return self.inner.WSARecv(
+                fd,
+                buf,
+                dwbuffercount,
+                lpnumberofbytesrecvd,
+                lpflags,
+                lpoverlapped,
+                lpcompletionroutine,
+            );
+        }
+        if let Ok(arc) = crate::io::EventLoops::WSARecv(
             fd,
             buf,
             dwbuffercount,
@@ -150,27 +141,3 @@ impl<I: WSARecvSyscall> WSARecvSyscall for IocpWSARecvSyscall<I> {
         )
     }
 }
-
-impl_nio_read_iovec!(NioWSARecvSyscall, WSARecvSyscall,
-    WSARecv(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytesrecvd: *mut c_uint,
-        lpflags: *mut c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);
-
-impl_raw!(RawWSARecvSyscall, WSARecvSyscall,
-    WSARecv(
-        fd: SOCKET,
-        buf: *const WSABUF,
-        dwbuffercount: c_uint,
-        lpnumberofbytesrecvd: *mut c_uint,
-        lpflags: *mut c_uint,
-        lpoverlapped: *mut OVERLAPPED,
-        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE
-    ) -> c_int
-);

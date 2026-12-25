@@ -34,37 +34,55 @@ triggers:
 
 | 入口 | 位置 | 实际执行 |
 |---|---|---|
-| `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，nightly；`RUSTUP_TOOLCHAIN=stable` 可切 stable） |
-| `oc-fedora-selftest.sh` | 本目录，Fedora VM 内（parallels 用户） | 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring） |
-| `oc-windows-selftest.bat` | 本目录，Windows 11 VM 内 | `.github/workflows/ci.bat` + `ci-preemptive.bat`（Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
+| `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，**stable**；`RUSTUP_TOOLCHAIN=nightly` 可切 nightly，仅用于跟 clippy 差异） |
+| `oc-fedora-selftest.sh` | 本目录，macOS 宿主直接跑 | **macOS 侧驱动**：prlctl 起停 Fedora VM，guest 内（parallels 用户）跑内嵌脚本 = 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable；macOS 侧 `RUSTUP_TOOLCHAIN` 可透传）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring）。guest 脚本内嵌在驱动底部，直接 heredoc 喂给 `prlctl exec` 的 stdin → guest 里 `su - parallels` 的 `bash -s`（repo 根作为 argv[1] 传入），两侧都不落文件 |
+| `oc-windows-selftest.sh` | 本目录，macOS 宿主直接跑 | **macOS 侧驱动**：prlctl 起停 Windows 11 VM，guest 内跑 `oc-windows-selftest.bat`（`.github/workflows/ci.bat` + `ci-preemptive.bat`，Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
+| `oc-windows-selftest.bat` | 本目录，Windows 11 VM 内（由 `oc-windows-selftest.sh` 驱动） | 同上，guest 内入口 |
+| `selftest.sh` | 本目录，macOS 宿主直接跑 | **总控薄编排**：顺序跑 macos → fedora → windows 三个入口（`selftest.sh fedora windows` 可选子集），各驱动自己负责 VM 起停，全程只有一台 VM 在跑 |
 
 `.github/workflows/ci.yml` 所有 job（含 `windows-latest`）都走 `sh ci.sh`/
 `ci-preemptive.sh`（GitHub runner 自带 Git Bash 的 sh）；`ci.bat`/
 `ci-preemptive.bat` 只是给**没有 sh 的 Windows 环境**（如 Parallels Windows
 VM）用的 cmd 移植版，行序与开关一致。
 
+日志约定与 Windows 开发机一致：**全部写到仓库根 `log/`**（已被
+`.gitignore` 的 `/log/` 忽略，不入库，手动清理），文件名带
+`@yyyyMMdd-HHmmss` 时间戳，每阶段一个文件、不含 `selftest`——
+`oc-macos-ci@*.log` / `oc-macos-ci-preemptive@*.log`、
+`oc-fedora-ci@*.log` / `oc-fedora-ci-preemptive@*.log`
+（VM 内经 prl_fs 写回同一目录）、
+`oc-windows-ci@*.log` / `oc-windows-ci-preemptive@*.log`（ci*.bat 写）、
+`oc-selftest-summary@*.log`（总控汇总）。
+
 调用方式：
 
 ```bash
 # macOS 宿主
 ./agents/skills/oc-selftest-macos/oc-macos-selftest.sh
-# 日志: ${TMPDIR}/oc-macos-selftest.log
+# 日志（每阶段一个，同时输出到控制台和文件）: repo 根 log/oc-macos-ci@*.log / oc-macos-ci-preemptive@*.log
 
-# Fedora VM（先 prlctl start；脚本在 repo 里，prl_fs 直接可见）
-prlctl exec "Fedora 36 ARM64" \
-  "su - parallels -c 'bash /media/psf/Home/Desktop/projects/open-coroutine/agents/skills/oc-selftest-macos/oc-fedora-selftest.sh'"
-# 日志: VM 内 /home/parallels/oc-fedora-selftest.log
+# Fedora VM（驱动自动 prlctl start/stop；guest 内层脚本由驱动底部 heredoc
+# 经 prlctl exec stdin 喂给 su - parallels 的 bash -s，不落任何文件）
+./agents/skills/oc-selftest-macos/oc-fedora-selftest.sh
+# RUSTUP_TOOLCHAIN=nightly 可透传进 guest（本地自测全局默认 stable，
+# nightly 仅用于跟 clippy 差异）
+# 日志（每阶段一个，同时输出到控制台和文件）: repo 根 log/oc-fedora-ci@*.log / oc-fedora-ci-preemptive@*.log（经 prl_fs 写回）
 
-# Windows 11 VM（日志分两个文件，在 repo 根 log/ 下，文件名带时间戳：log\oc-windows-ci@*.log / log\oc-windows-ci-preemptive@*.log）
-prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" \
-  "Z:\Desktop\projects\open-coroutine\agents\skills\oc-selftest-macos\oc-windows-selftest.bat"
+# Windows 11 VM（驱动自动 prlctl start/stop；guest 内跑 oc-windows-selftest.bat，
+# 日志分两个文件，在 repo 根 log/ 下，文件名带时间戳：log\oc-windows-ci@*.log / log\oc-windows-ci-preemptive@*.log）
+./agents/skills/oc-selftest-macos/oc-windows-selftest.sh
 # 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "dir /b /o-d Z:\Desktop\projects\open-coroutine\log\oc-windows-ci@*.log"
+
+# 一键全量（推荐）：自动起停 VM、串行 macos→fedora→windows，
+# 每步结束关 VM；可传子集如 ./selftest.sh fedora macos
+./agents/skills/oc-selftest-macos/selftest.sh
+# 汇总日志: repo 根 log/oc-selftest-summary@*.log
 ```
 
 注意：Linux guest 的 exec 是 `bash -c` 包装；**io_uring 行在 CI 只跑
-x86_64-linux**，Fedora 是 aarch64——`oc-fedora-selftest.sh` 在跑完
-`ci.sh`/`ci-preemptive.sh` 后额外补跑 io_uring 行，结果有价值但与 CI
-不严格对应。Windows guest 未必装 Git for Windows（无 `sh.exe`），所以
+x86_64-linux**，Fedora 是 aarch64——`oc-fedora-selftest.sh` 内嵌的 guest
+脚本在跑完 `ci.sh`/`ci-preemptive.sh` 后额外补跑 io_uring 行，结果有价值
+但与 CI 不严格对应。Windows guest 未必装 Git for Windows（无 `sh.exe`），所以
 Windows 侧用 `.github/workflows/` 下的 `ci.bat`/`ci-preemptive.bat`，
 是 `ci.sh`/`ci-preemptive.sh` 的 cmd 移植，行序与开关一致。
 
@@ -106,8 +124,9 @@ prlctl list -i "<vm>"              # 详情
   注意 prl_fs 对宿主机**新建文件**的目录项缓存较慢——脚本等新文件直接放
   repo 子目录里访问正常，别放 Mac 家目录根下。
 - `CARGO_TARGET_DIR=/home/parallels/oc-target` 把产物留在本地磁盘
-  （prl_fs 上编译很慢）；env 必须写在 `su - parallels -c` 的命令串里面，
-  login shell 会重置外层环境。
+  （prl_fs 上编译很慢）；env 必须写在 `su - parallels -c` 的命令串里面
+  （由 `oc-fedora-selftest.sh` 驱动注入，macOS 侧设 `RUSTUP_TOOLCHAIN`
+  即透传），login shell 会重置外层环境。
 - 挂死诊断：`prlctl exec "Fedora 36 ARM64" "su - parallels -c 'ps aux | grep open_coroutine'"`，
   gdb 走 `sudo`/`su -`。
 

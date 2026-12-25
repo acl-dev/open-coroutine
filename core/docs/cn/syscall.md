@@ -29,16 +29,19 @@ Facade -> Nio   -> Raw              (其他情况)
 | 层      | 职责 |
 | ------- | ---- |
 | Facade  | 协程状态机流转（`Running -> Syscall(Executing)`）、进入/退出日志、errno保存与恢复 |
-| Iocp    | 通过`net::EventLoops` -> `EventLoop` -> `net::operator`提交overlapped IO，挂起协程，等待IOCP完成事件 |
+| Iocp    | 通过`io::EventLoops` -> `EventLoop` -> `io::operator`提交overlapped IO，挂起协程，等待IOCP完成事件 |
 | Nio     | 非阻塞模拟：`set_non_blocking` + 事件循环等待 + 重试循环 |
 | Raw     | 通过`REAL_SYSCALLS`（hook注册的原始入口）调用真实函数；未加载hook时走FFI导入 |
 
-`Iocp`层仅在Windows且`feature = "iocp"`时存在，且在master上目前**只接了`accept`/`WSAAccept`**（`accept.rs`中的`IocpAcceptSyscall` → `net::EventLoops::accept` → `Operator::acceptex`）。其余所有Windows系统调用即使开启`iocp`也走`Facade -> Nio -> Raw`；`impl_iocp*`宏已定义但未被使用。Linux上对应的是`io_uring`（`feature = "io_uring"`）；其他平台链路退化为`Facade -> Nio -> Raw`。
+`Iocp`层仅在Windows且`feature = "completion_io"`时存在。socket数据面已接通：`accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`走`Facade -> Iocp -> Nio -> Raw`；
+`socket`/`WSASocketW`创建`WSA_FLAG_OVERLAPPED` socket并登记到`io::operator::OVERLAPPED_SOCKETS`，`Iocp`层按绝对超时时间（`recv`/`send`超时）挂起，超时返回`WSAETIMEDOUT`。
+仍走NIO的：`connect`、`select`/`WSAPoll`、文件IO（`CreateFileW`/`SetFilePointerEx`）以及`async_cancel`（`CancelIoEx`未实现）。
+Linux上对应的是`io_uring`（`feature = "completion_io"`）；其他平台链路退化为`Facade -> Nio -> Raw`。
 
 ## 平台后端
 
 - **Linux `io_uring`**：文件与socket系统调用以SQE形式提交，完成事件从CQ ring收割。
-- **Windows `IOCP`**：目前只有`accept`/`WSAAccept`以overlapped操作（`AcceptEx`）提交，绑定到每个事件循环的完成端口。尚无overlapped socket跟踪机制。`Operator::wsarecv`/`wsasend`通过`constants::windows`静态量（由`REAL_SYSCALLS`支撑）提交，因此到达的是原始`WSARecv`/`WSASend`入口而非重新进入detour。见[BUGS.md](../../../BUGS.md) B3–B6、B9。
+- **Windows `IOCP`**：overlapped socket提交绑定到每个事件循环的完成端口，覆盖socket数据面（`accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`）。`Operator::wsarecv`/`wsasend`通过`constants::windows`静态量（由`REAL_SYSCALLS`支撑）提交，因此到达的是原始`WSARecv`/`WSASend`入口而非重新进入detour。`closesocket`成功后会清理`OVERLAPPED_SOCKETS`/`BOUND_SOCKETS`记录。见[BUGS.md](../../../BUGS.md) B7/B9。
 - **NIO回退**：没有`Iocp`实现的所有系统调用、完成后端不可用、或调用方自带`lpoverlapped`/`lpcompletionroutine`时使用。
 
 ## 返回值语义
@@ -49,7 +52,7 @@ hook不得改变系统调用语义：
 - 错误返回平台错误哨兵值（`-1`/`SOCKET_ERROR`/`INVALID_SOCKET`）并设置errno。
 - overlapped提交对调用方透明：不返回`SOCKET_ERROR + WSA_IO_PENDING`，而是挂起协程并在最终完成后返回结果——与io_uring后端提供的契约一致。
 
-成功返回值不是字节数的系统调用需要手写`Iocp*`实现，而不是`impl_iocp_read!`/`impl_iocp_write!`宏——这些宏总是返回传输字节数。master上唯一的此类实现是`accept.rs`中的`IocpAcceptSyscall`（返回socket句柄）；`WSARecv`/`WSASend`尚无`Iocp`实现。
+成功返回值不是字节数的系统调用需要手写`Iocp*`实现，而不是`impl_iocp_read!`/`impl_iocp_write!`。手写实现有：`accept.rs`中的`IocpAcceptSyscall`（返回socket句柄），以及`WSARecv.rs`/`WSASend.rs`中的`IocpWSARecvSyscall`/`IocpWSASendSyscall`（返回0，字节数通过出参写回）。
 
 ## 已hook的系统调用（Windows）
 
@@ -58,7 +61,7 @@ hook不得改变系统调用语义：
 
 ## 已知限制
 
-- IOCP覆盖范围仅限`accept`/`WSAAccept`；即使开启`feature = "iocp"`，其余socket与文件系统调用也走NIO后端。
-- `Operator::async_cancel`是`todo!("CancelIoEx")`——被调用会panic。
-- `connect`超时把`WSAETIMEDOUT`映射回`WSAEINPROGRESS`。
-- `Operator::acceptex`存在对非`WSA_IO_PENDING`错误的死循环重试和挂起缓冲区生命周期bug——见[BUGS.md](../../../BUGS.md) B3/B4。
+- `connect`、`select`/`WSAPoll`以及文件IO（`CreateFileW`/`SetFilePointerEx`）即使开启`feature = "completion_io"`也仍走NIO后端。
+- `Operator::async_cancel`返回`ErrorKind::Unsupported`（`CancelIoEx`未实现）。
+- `connect`超时把`WSAETIMEDOUT`映射回`WSAEINPROGRESS`——见BUGS.md B7。
+- `WSAPoll`与NIO模拟的边界情况尚未完整验证——见BUGS.md B8。

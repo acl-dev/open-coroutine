@@ -26,7 +26,8 @@ windows-sys = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemServices",
-    "Win32_System_Diagnostics_Debug"
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel"
 ] }
 minhook.workspace = true
 
@@ -44,14 +45,8 @@ ci = ["open-coroutine-core/ci"]
 # Enable for default.
 preemptive = ["open-coroutine-core/preemptive"]
 
-# Provide net API abstraction and implementation.
-net = ["open-coroutine-core/net"]
-
-# Provide io_uring adaptation, this feature only works in linux.
-io_uring = ["open-coroutine-core/io_uring"]
-
-# Provide IOCP adaptation, this feature only works in windows.
-iocp = ["open-coroutine-core/iocp"]
+# Provide io API abstraction and implementation.
+io = ["open-coroutine-core/io"]
 
 # Provide completion IO adaptation
 completion_io = ["open-coroutine-core/completion_io"]

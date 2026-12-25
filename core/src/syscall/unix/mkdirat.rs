@@ -1,14 +1,9 @@
 use libc::mode_t;
 use std::ffi::{c_char, c_int};
 
-trait MkdiratSyscall {
-    extern "C" fn mkdirat(
-        &self,
-        dirfd: c_int,
-        pathname: *const c_char,
-        mode: mode_t,
-    ) -> c_int;
-}
+impl_trait!(MkdiratSyscall,
+    mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
+);
 
 impl_syscall2!(MkdiratSyscallFacade, IoUringMkdiratSyscall, RawMkdiratSyscall,
     mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int

@@ -1,7 +1,7 @@
 use crate::common::constants::{SyscallName, windows};
 use crate::common::{get_timeout_time, now};
 use crate::impl_display_by_debug;
-use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::io::{Error, ErrorKind};
 use std::marker::PhantomData;
@@ -9,13 +9,13 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    ERROR_INVALID_PARAMETER, FALSE, HANDLE, INVALID_HANDLE_VALUE,
+    CloseHandle, ERROR_INVALID_PARAMETER, FALSE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Networking::WinSock::{
     AcceptEx, INVALID_SOCKET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
     SO_PROTOCOL_INFO, SO_UPDATE_ACCEPT_CONTEXT, SOCKADDR, SOCKADDR_IN6, SOCKET, SOCKET_ERROR,
     SOL_SOCKET, WSA_FLAG_OVERLAPPED, WSA_IO_PENDING, WSABUF, WSAEINPROGRESS, WSAEINVAL,
-    WSAENETDOWN, WSAGetLastError, WSAPROTOCOL_INFOW, closesocket, getsockopt,
+    WSAENETDOWN, WSAGetLastError, WSAGetOverlappedResult, WSAPROTOCOL_INFOW, getsockopt,
 };
 use windows_sys::Win32::Storage::FileSystem::SetFileCompletionNotificationModes;
 use windows_sys::Win32::System::IO::{
@@ -68,30 +68,40 @@ impl_display_by_debug!(Overlapped);
 /// fall back to the NIO path.
 pub(crate) static OVERLAPPED_SOCKETS: LazyLock<DashSet<SOCKET>> = LazyLock::new(DashSet::new);
 
-/// Sockets already associated with an open-coroutine IOCP port. A socket can
-/// only be bound to one completion port; this distinguishes "already bound to
-/// us" (duplicate bind, safe to proceed) from "bound elsewhere" such as the
-/// mio selector's port (completions would be delivered where we never look).
-pub(crate) static BOUND_SOCKETS: LazyLock<DashSet<SOCKET>> = LazyLock::new(DashSet::new);
+/// Sockets already associated with an open-coroutine IOCP port, mapped to the
+/// owning completion-port handle address. A socket can only be bound to one
+/// completion port; comparing the owner distinguishes "already bound to this
+/// operator" (duplicate bind, safe to proceed) from "bound to another port"
+/// such as the mio selector's port or a different operator's port (whose
+/// completions we would never observe).
+pub(crate) static BOUND_SOCKETS: LazyLock<DashMap<SOCKET, usize>> = LazyLock::new(DashMap::new);
 
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Operator<'o> {
-    cpu: usize,
     iocp: HANDLE,
     entering: AtomicBool,
     phantom_data: PhantomData<&'o Overlapped>,
 }
 
+impl Drop for Operator<'_> {
+    fn drop(&mut self) {
+        if !self.iocp.is_null() {
+            unsafe {
+                _ = CloseHandle(self.iocp);
+            }
+        }
+    }
+}
+
 impl<'o> Operator<'o> {
-    pub(crate) fn new(cpu: usize) -> std::io::Result<Self> {
+    pub(crate) fn new(_cpu: usize) -> std::io::Result<Self> {
         let iocp =
             unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 0) };
         if iocp.is_null() {
             return Err(Error::last_os_error());
         }
         Ok(Self {
-            cpu,
             iocp,
             entering: AtomicBool::new(false),
             phantom_data: PhantomData,
@@ -108,14 +118,25 @@ impl<'o> Operator<'o> {
     /// trait can be provided to this function, such as `std::fs::File` and
     /// friends.
     fn add_handle(&self, handle: HANDLE) -> std::io::Result<()> {
+        let socket = handle as SOCKET;
+        if BOUND_SOCKETS
+            .get(&socket)
+            .is_some_and(|bound| *bound == self.iocp.addr())
+        {
+            return Ok(());
+        }
         unsafe {
-            let ret = CreateIoCompletionPort(handle, self.iocp, self.cpu, 0);
+            let ret = CreateIoCompletionPort(handle, self.iocp, 0, 0);
             if ret.is_null() {
-                let err = WSAGetLastError();
-                if ERROR_INVALID_PARAMETER == TryInto::<u32>::try_into(err).expect("overflow") {
-                    // duplicate bind: only safe when the socket is already
-                    // bound to one of our IOCP ports.
-                    if BOUND_SOCKETS.contains(&(handle as SOCKET)) {
+                let err = Error::last_os_error();
+                if err.raw_os_error() == i32::try_from(ERROR_INVALID_PARAMETER).ok() {
+                    // CreateIoCompletionPort reports an already-associated
+                    // handle as ERROR_INVALID_PARAMETER. That is only safe
+                    // when the recorded owner is this operator's port.
+                    if BOUND_SOCKETS
+                        .get(&socket)
+                        .is_some_and(|bound| *bound == self.iocp.addr())
+                    {
                         return Ok(());
                     }
                     return Err(Error::new(
@@ -123,17 +144,19 @@ impl<'o> Operator<'o> {
                         "socket is bound to another completion port",
                     ));
                 }
-                return Err(Error::last_os_error());
+                return Err(err);
             }
             debug_assert_eq!(ret, self.iocp);
-            _ = BOUND_SOCKETS.insert(handle as SOCKET);
             if SetFileCompletionNotificationModes(
                 handle,
                 u8::try_from(FILE_SKIP_SET_EVENT_ON_HANDLE).expect("overflow"),
             ) == 0
             {
+                // The handle is associated with this port now, but do not
+                // record it as usable when its notification mode failed.
                 return Err(Error::last_os_error());
             }
+            _ = BOUND_SOCKETS.insert(socket, self.iocp.addr());
         }
         Ok(())
     }
@@ -194,34 +217,71 @@ impl<'o> Operator<'o> {
                 entries.set_len(recv_count as _);
                 for entry in entries {
                     let mut cqe = Box::from_raw(entry.lpOverlapped.cast::<Overlapped>());
-                    // resolve completed read/write tasks
-                    cqe.result = match cqe.syscall_name {
-                        SyscallName::accept | SyscallName::WSAAccept => {
-                            if (*windows::setsockopt)(
-                                cqe.socket,
-                                SOL_SOCKET,
-                                SO_UPDATE_ACCEPT_CONTEXT,
-                                std::ptr::from_ref(&cqe.from_fd).cast(),
-                                c_int::try_from(size_of::<SOCKET>()).expect("overflow"),
-                            ) == 0
-                            {
-                                cqe.socket.try_into().expect("result overflow")
-                            } else {
-                                -c_longlong::from(WSAENETDOWN)
+                    // Failed I/O operations are returned as normal entries
+                    // with the failure in the completion status and zero
+                    // transferred bytes. Query the final status through
+                    // WSAGetOverlappedResult so failures are not reported as
+                    // zero-byte successes (EOF / empty send).
+                    let mut transferred = 0u32;
+                    let mut flags = 0u32;
+                    if WSAGetOverlappedResult(
+                        cqe.from_fd,
+                        &raw const cqe.base,
+                        &raw mut transferred,
+                        FALSE,
+                        &raw mut flags,
+                    ) == FALSE
+                    {
+                        let errno = match WSAGetLastError() {
+                            0 => WSAENETDOWN,
+                            errno => errno,
+                        };
+                        if matches!(
+                            cqe.syscall_name,
+                            SyscallName::accept | SyscallName::WSAAccept
+                        ) {
+                            _ = OVERLAPPED_SOCKETS.remove(&cqe.socket);
+                            _ = BOUND_SOCKETS.remove(&cqe.socket);
+                            _ = (*windows::closesocket)(cqe.socket);
+                        }
+                        cqe.result = -c_longlong::from(errno);
+                    } else {
+                        // resolve completed read/write tasks
+                        cqe.result = match cqe.syscall_name {
+                            SyscallName::accept | SyscallName::WSAAccept => {
+                                if (*windows::setsockopt)(
+                                    cqe.socket,
+                                    SOL_SOCKET,
+                                    SO_UPDATE_ACCEPT_CONTEXT,
+                                    std::ptr::from_ref(&cqe.from_fd).cast(),
+                                    c_int::try_from(size_of::<SOCKET>()).expect("overflow"),
+                                ) == 0
+                                {
+                                    cqe.socket.try_into().expect("result overflow")
+                                } else {
+                                    let errno = match WSAGetLastError() {
+                                        0 => WSAENETDOWN,
+                                        errno => errno,
+                                    };
+                                    _ = OVERLAPPED_SOCKETS.remove(&cqe.socket);
+                                    _ = BOUND_SOCKETS.remove(&cqe.socket);
+                                    _ = (*windows::closesocket)(cqe.socket);
+                                    -c_longlong::from(errno)
+                                }
                             }
-                        }
-                        SyscallName::recv
-                        | SyscallName::WSARecv
-                        | SyscallName::send
-                        | SyscallName::WSASend => entry.dwNumberOfBytesTransferred.into(),
-                        // `error!` expands to nothing without the `log` feature,
-                        // leaving `other` unused in that configuration.
-                        #[allow(unused_variables)]
-                        other => {
-                            crate::error!("unsupported IOCP syscall {} completed", other);
-                            -c_longlong::from(WSAEINVAL)
-                        }
-                    };
+                            SyscallName::recv
+                            | SyscallName::WSARecv
+                            | SyscallName::send
+                            | SyscallName::WSASend => transferred.into(),
+                            // `error!` expands to nothing without the `log` feature,
+                            // leaving `other` unused in that configuration.
+                            #[allow(unused_variables)]
+                            other => {
+                                crate::error!("unsupported IOCP syscall {} completed", other);
+                                -c_longlong::from(WSAEINVAL)
+                            }
+                        };
+                    }
                     cq.push(*cqe);
                 }
             }
@@ -327,7 +387,7 @@ impl<'o> Operator<'o> {
                     // Reclaim the leaked overlapped and close the pending
                     // socket before reporting the error.
                     Self::reclaim(std::ptr::from_mut(overlapped));
-                    _ = closesocket(socket);
+                    _ = (*windows::closesocket)(socket);
                     _ = OVERLAPPED_SOCKETS.remove(&socket);
                     return Err(Error::other(format!(
                         "add {syscall_name} operation failed with {errno}"

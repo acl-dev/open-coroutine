@@ -2,20 +2,11 @@ use crate::syscall::windows::NON_BLOCKING;
 use std::ffi::{c_int, c_uint};
 use windows_sys::Win32::Networking::WinSock::SOCKET;
 
-trait IoctlsocketSyscall {
-    extern "system" fn ioctlsocket(
-        &self,
-        fd: SOCKET,
-        cmd: c_int,
-        argp: *mut c_uint,
-    ) -> c_int;
-}
-
-impl_syscall!(IoctlsocketSyscallFacade, NioIoctlsocketSyscall, RawIoctlsocketSyscall,
-    ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
-);
-
-impl_facade!(IoctlsocketSyscallFacade, IoctlsocketSyscall,
+impl_unpreemptive_syscall!(
+    IoctlsocketSyscall,
+    IoctlsocketSyscallFacade,
+    NioIoctlsocketSyscall,
+    RawIoctlsocketSyscall,
     ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
 );
 
@@ -26,7 +17,7 @@ struct NioIoctlsocketSyscall<I: IoctlsocketSyscall> {
 }
 
 impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
-    extern "system" fn ioctlsocket(
+    fn ioctlsocket(
         &self,
         fd: SOCKET,
         cmd: c_int,
@@ -43,7 +34,3 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawIoctlsocketSyscall, IoctlsocketSyscall,
-    ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
-);

@@ -1,28 +1,16 @@
 use crate::common::now;
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking, recv_time_limit};
 use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
 use std::io::{Error, ErrorKind};
 
-trait RecvmsgSyscall {
-    extern "C" fn recvmsg(
-        &self,
-        fd: c_int,
-        msg: *mut msghdr,
-        flags: c_int,
-    ) -> ssize_t;
-}
-
-impl_syscall!(RecvmsgSyscallFacade, IoUringRecvmsgSyscall, NioRecvmsgSyscall, RawRecvmsgSyscall,
-    recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t
-);
-
-impl_facade!(RecvmsgSyscallFacade, RecvmsgSyscall,
-    recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t
-);
-
-impl_io_uring_read!(IoUringRecvmsgSyscall, RecvmsgSyscall,
+impl_unpreemptive_syscall!(
+    RecvmsgSyscall,
+    RecvmsgSyscallFacade,
+    impl_io_uring_read!(IoUringRecvmsgSyscall),
+    NioRecvmsgSyscall,
+    RawRecvmsgSyscall,
     recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t
 );
 
@@ -34,12 +22,15 @@ struct NioRecvmsgSyscall<I: RecvmsgSyscall> {
 
 impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
     #[allow(clippy::too_many_lines)]
-    extern "C" fn recvmsg(
+    fn recvmsg(
         &self,
         fd: c_int,
         msg: *mut msghdr,
         flags: c_int,
     ) -> ssize_t {
+        if crate::syscall::is_bypass() {
+            return self.inner.recvmsg(fd, msg, flags);
+        }
         let blocking = is_blocking(fd);
         if blocking {
             set_non_blocking(fd);
@@ -149,7 +140,3 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
         r
     }
 }
-
-impl_raw!(RawRecvmsgSyscall, RecvmsgSyscall,
-    recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t
-);

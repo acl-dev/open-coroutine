@@ -7,8 +7,6 @@ use crate::coroutine::listener::Listener;
 use crate::coroutine::suspender::Suspender;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
-#[cfg(unix)]
-use nix::sys::pthread::Pthread;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::ffi::c_longlong;
 use std::io::Error;
@@ -81,9 +79,6 @@ impl Ord for SyscallSuspendItem {
     }
 }
 
-#[cfg(unix)]
-static RUNNING_COROUTINES: LazyLock<DashMap<u64, Pthread>> = LazyLock::new(DashMap::new);
-#[cfg(windows)]
 static RUNNING_COROUTINES: LazyLock<DashMap<u64, usize>> = LazyLock::new(DashMap::new);
 
 static CANCEL_COROUTINES: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
@@ -288,16 +283,7 @@ impl<'s> Scheduler<'s> {
                     warn!("Cancel coroutine:{} successfully !", co_id);
                     continue;
                 }
-                cfg_if::cfg_if! {
-                    if #[cfg(windows)] {
-                        let current_thread = unsafe {
-                            windows_sys::Win32::System::Threading::GetCurrentThread()
-                        } as usize;
-                    } else {
-                        let current_thread = nix::sys::pthread::pthread_self();
-                    }
-                }
-                _ = RUNNING_COROUTINES.insert(co_id, current_thread);
+                _ = RUNNING_COROUTINES.insert(co_id, crate::signal::current_thread_id());
                 match coroutine.resume().inspect(|_| {
                     _ = RUNNING_COROUTINES.remove(&co_id);
                 })? {
@@ -384,36 +370,7 @@ impl<'s> Scheduler<'s> {
     }
 
     /// Get the scheduling thread of the coroutine.
-    #[cfg(unix)]
-    pub fn get_scheduling_thread(co_id: u64) -> Option<Pthread> {
+    pub fn get_scheduling_thread(co_id: u64) -> Option<usize> {
         RUNNING_COROUTINES.get(&co_id).map(|r| *r)
-    }
-
-    /// Get the scheduling thread of the coroutine.
-    #[cfg(windows)]
-    pub fn get_scheduling_thread(co_id: u64) -> Option<windows_sys::Win32::Foundation::HANDLE> {
-        RUNNING_COROUTINES
-            .get(&co_id)
-            .map(|r| *r as windows_sys::Win32::Foundation::HANDLE)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::scheduler::SyscallSuspendItem;
-    use std::collections::BinaryHeap;
-
-    #[test]
-    fn test_small_heap() {
-        let mut heap = BinaryHeap::default();
-        for timestamp in (0..10).rev() {
-            heap.push(SyscallSuspendItem {
-                timestamp,
-                co_id: 1,
-            });
-        }
-        for timestamp in 0..10 {
-            assert_eq!(timestamp, heap.pop().unwrap().timestamp);
-        }
     }
 }

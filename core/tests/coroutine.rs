@@ -4,8 +4,13 @@ use open_coroutine_core::common::constants::CoroutineState;
 use open_coroutine_core::coroutine::Coroutine;
 use open_coroutine_core::coroutine::suspender::Suspender;
 
+#[cfg(feature = "ci")]
+use open_coroutine_core::common::ci::Guard;
+
 #[test]
 fn coroutine_basic() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|suspender, input| {
         assert_eq!(1, input);
         assert_eq!(3, suspender.suspend_with(2));
@@ -18,6 +23,8 @@ fn coroutine_basic() -> std::io::Result<()> {
 
 #[test]
 fn coroutine_panic() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|_: &Suspender<'_, (), i32>, ()| {
         panic!("test panic, just ignore it");
     })?;
@@ -29,11 +36,13 @@ fn coroutine_panic() -> std::io::Result<()> {
 
 #[test]
 fn coroutine_backtrace() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|suspender, input| {
         assert_eq!(1, input);
-        println!("{:?}", backtrace::Backtrace::new());
+        println!("{}", std::backtrace::Backtrace::force_capture());
         assert_eq!(3, suspender.suspend_with(2));
-        println!("{:?}", backtrace::Backtrace::new());
+        println!("{}", std::backtrace::Backtrace::force_capture());
         4
     })?;
     assert_eq!(CoroutineState::Suspend(2, 0), coroutine.resume_with(1)?);
@@ -43,6 +52,8 @@ fn coroutine_backtrace() -> std::io::Result<()> {
 
 #[test]
 fn coroutine_delay() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|s, _| {
         let current = Coroutine::<i32, (), ()>::current().unwrap();
         assert_eq!(CoroutineState::Running, current.state());
@@ -70,6 +81,8 @@ fn coroutine_delay() -> std::io::Result<()> {
 
 #[test]
 fn sp_in_bounds() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|suspender, input| {
         let current = Coroutine::<i32, i32, i32>::current().unwrap();
         let stack_info = current
@@ -93,6 +106,8 @@ fn sp_in_bounds() -> std::io::Result<()> {
 
 #[test]
 fn thread_stack_growth() {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     fn recurse(i: u32, p: &mut [u8; 10240]) {
         Coroutine::<(), (), ()>::maybe_grow(|| {
             // Ensure the stack allocation isn't optimized away.
@@ -111,6 +126,8 @@ fn thread_stack_growth() {
 
 #[test]
 fn coroutine_stack_growth() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|_: &Suspender<(), i32>, ()| {
         fn recurse(i: u32, p: &mut [u8; 10240]) {
             Coroutine::<(), i32, ()>::maybe_grow(|| {
@@ -156,6 +173,8 @@ fn coroutine_stack_growth() -> std::io::Result<()> {
 #[cfg(not(all(target_os = "linux", target_arch = "x86", feature = "preemptive")))]
 #[test]
 fn coroutine_trap() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|_: &Suspender<'_, (), i32>, ()| {
         println!("Before trap");
         unsafe { std::ptr::write_volatile(std::ptr::dangling_mut::<u8>(), 0) };
@@ -172,6 +191,8 @@ fn coroutine_trap() -> std::io::Result<()> {
 )))]
 #[test]
 fn coroutine_invalid_memory_reference() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let mut coroutine = co!(|_: &Suspender<'_, (), i32>, ()| {
         println!("Before invalid memory reference");
         // 没有加--release运行，会收到SIGABRT信号，不好处理，直接禁用测试
@@ -191,6 +212,8 @@ fn coroutine_invalid_memory_reference() -> std::io::Result<()> {
 #[cfg(feature = "preemptive")]
 #[test]
 fn coroutine_preemptive() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     let pair = std::sync::Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
     let pair2 = pair.clone();
     _ = std::thread::Builder::new()
@@ -240,6 +263,8 @@ fn coroutine_preemptive() -> std::io::Result<()> {
 #[cfg(feature = "preemptive")]
 #[test]
 fn coroutine_syscall_not_preemptive() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     use open_coroutine_core::common::constants::{SyscallName, SyscallState};
 
     let pair = std::sync::Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
@@ -288,6 +313,8 @@ fn coroutine_syscall_not_preemptive() -> std::io::Result<()> {
 ))]
 #[test]
 fn coroutine_cancel() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
     use std::os::unix::prelude::JoinHandleExt;
     let pair = std::sync::Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
     let pair2 = pair.clone();
@@ -306,7 +333,10 @@ fn coroutine_cancel() -> std::io::Result<()> {
         })?;
     // wait for the thread to start up
     std::thread::sleep(std::time::Duration::from_millis(500));
-    nix::sys::pthread::pthread_kill(handle.as_pthread_t(), nix::sys::signal::Signal::SIGVTALRM)?;
+    let err = unsafe { libc::pthread_kill(handle.as_pthread_t(), libc::SIGVTALRM) };
+    if err != 0 {
+        return Err(std::io::Error::from_raw_os_error(err));
+    }
     let (lock, cvar) = &*pair;
     let result = cvar
         .wait_timeout_while(

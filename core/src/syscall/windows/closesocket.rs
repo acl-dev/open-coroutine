@@ -1,15 +1,11 @@
 use std::ffi::c_int;
 use windows_sys::Win32::Networking::WinSock::SOCKET;
 
-trait ClosesocketSyscall {
-    extern "system" fn closesocket(&self, s: SOCKET) -> c_int;
-}
-
-impl_syscall!(ClosesocketSyscallFacade, NioClosesocketSyscall, RawClosesocketSyscall,
-    closesocket(s: SOCKET) -> c_int
-);
-
-impl_facade!(ClosesocketSyscallFacade, ClosesocketSyscall,
+impl_unpreemptive_syscall!(
+    ClosesocketSyscall,
+    ClosesocketSyscallFacade,
+    NioClosesocketSyscall,
+    RawClosesocketSyscall,
     closesocket(s: SOCKET) -> c_int
 );
 
@@ -24,7 +20,7 @@ struct NioClosesocketSyscall<I: ClosesocketSyscall>  {
 }
 
 impl<I: ClosesocketSyscall> ClosesocketSyscall for NioClosesocketSyscall<I>  {
-    extern "system" fn closesocket(&self, s: SOCKET) -> c_int {
+    fn closesocket(&self, s: SOCKET) -> c_int {
         // Invoke the original entry point resolved once in
         // `constants::windows` — the minhook trampoline registered by
         // open-coroutine-hook, or the direct import when unhooked.
@@ -33,16 +29,12 @@ impl<I: ClosesocketSyscall> ClosesocketSyscall for NioClosesocketSyscall<I>  {
             _ = super::NON_BLOCKING.remove(&s);
             _ = super::SEND_TIME_LIMIT.remove(&s);
             _ = super::RECV_TIME_LIMIT.remove(&s);
-            #[cfg(feature = "iocp")]
+            #[cfg(feature = "completion_io")]
             {
-                _ = crate::net::operator::OVERLAPPED_SOCKETS.remove(&s);
-                _ = crate::net::operator::BOUND_SOCKETS.remove(&s);
+                _ = crate::io::operator::OVERLAPPED_SOCKETS.remove(&s);
+                _ = crate::io::operator::BOUND_SOCKETS.remove(&s);
             }
         }
         r
     }
 }
-
-impl_raw!(RawClosesocketSyscall, ClosesocketSyscall,
-    closesocket(s: SOCKET) -> c_int
-);

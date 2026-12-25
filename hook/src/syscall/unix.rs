@@ -44,13 +44,51 @@ macro_rules! impl_hook {
         }
     };
     ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        #[allow(suspicious_runtime_symbol_definitions)]
+        #[allow(suspicious_runtime_symbol_definitions, non_snake_case)]
         #[unsafe(no_mangle)]
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             static $field_name: std::sync::LazyLock<
                 extern "C" fn($($arg_type, )*) -> $result,
+            > = std::sync::LazyLock::new(|| unsafe {
+                let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
+                let symbol = std::ffi::CString::new(String::from(syscall))
+                    .unwrap_or_else(|_| panic!("can not transfer \"{syscall}\" to CString"));
+                let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
+                assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
+                // Publish the real entry point so the Raw layer and internal
+                // callers reach it without re-entering this interposed symbol.
+                open_coroutine_core::common::constants::register_real_syscall(
+                    open_coroutine_core::common::constants::SyscallName::$syscall,
+                    ptr as usize,
+                );
+                std::mem::transmute(ptr)
+            });
+            // Resolve and register the real entry point, then hand off to the
+            // dispatch chain unconditionally — the facade layer decides
+            // whether this call is dispatched or bypassed.
+            let _ = std::sync::LazyLock::force(&$field_name);
+            open_coroutine_core::syscall::$syscall($($arg, )*)
+        }
+    }
+}
+
+// Unwinder entry points are C-unwind: a callback panic may unwind through
+// `_Unwind_Backtrace`. They are not libc symbols, so resolution is
+// `dlsym(RTLD_NEXT)` and the core Raw fallback handles direct linking.
+#[allow(unused_macros)]
+macro_rules! impl_unwind_hook {
+    ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
+        #[allow(
+            suspicious_runtime_symbol_definitions,
+            non_snake_case,
+            clippy::used_underscore_items
+        )]
+        #[unsafe(no_mangle)]
+        pub extern "C-unwind" fn $syscall($($arg: $arg_type),*) -> $result {
+            static $field_name: std::sync::LazyLock<
+                unsafe extern "C-unwind" fn($($arg_type),*) -> $result,
             > = std::sync::LazyLock::new(|| unsafe {
                 let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
                 let symbol = std::ffi::CString::new(String::from(syscall))
@@ -140,7 +178,8 @@ impl_hook!(
         addrlen: *mut socklen_t,
     ) -> ssize_t
 );
-#[cfg(not(all(target_os = "linux", feature = "io_uring")))]
+// todo 理论上可以去掉这个，核心还是operator层提交之前没有检查
+#[cfg(not(all(target_os = "linux", feature = "completion_io")))]
 impl_hook!(
     READ,
     read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t
@@ -268,6 +307,181 @@ impl_hook!(
 impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
+);
+
+// Panic-path coverage: stat family, mmap family and signal entry points used
+// by the panic hook, unwind and abort paths.
+impl_hook!(
+    STAT,
+    stat(path: *const c_char, buf: *mut libc::stat) -> c_int
+);
+impl_hook!(
+    LSTAT,
+    lstat(path: *const c_char, buf: *mut libc::stat) -> c_int
+);
+impl_hook!(FSTAT, fstat(fildes: c_int, buf: *mut libc::stat) -> c_int);
+impl_hook!(
+    FSTATAT,
+    fstatat(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat, flags: c_int) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    STAT64,
+    stat64(path: *const c_char, buf: *mut libc::stat64) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    LSTAT64,
+    lstat64(path: *const c_char, buf: *mut libc::stat64) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    FSTAT64,
+    fstat64(fildes: c_int, buf: *mut libc::stat64) -> c_int
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    FSTATAT64,
+    fstatat64(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat64, flags: c_int) -> c_int
+);
+#[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+impl_hook!(
+    STATX,
+    statx(
+        dirfd: c_int,
+        pathname: *const c_char,
+        flags: c_int,
+        mask: c_uint,
+        statxbuf: *mut libc::statx,
+    ) -> c_int
+);
+// `mmap`/`munmap` are deliberately NOT hooked: corosensei allocates every
+// coroutine stack through them, so interposition puts the whole dispatch +
+// tracing facade on the stack-growth path itself — on a nearly-exhausted
+// coroutine stack the extra frames overflow the guard page (SIGSEGV in
+// scalable_stack). The core `syscall::mmap`/`munmap` facades remain available
+// for internal callers; the panic path does not need them interposed.
+impl_hook!(
+    SIGACTION,
+    sigaction(signum: c_int, act: *const libc::sigaction, oldact: *mut libc::sigaction) -> c_int
+);
+impl_hook!(
+    PTHREAD_SIGMASK,
+    pthread_sigmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+);
+impl_hook!(
+    SIGPROCMASK,
+    sigprocmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_KILL,
+    pthread_kill(thread: libc::pthread_t, sig: c_int) -> c_int
+);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(GETTID, gettid() -> libc::pid_t);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(
+    TGKILL,
+    tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int
+);
+impl_hook!(GETPID, getpid() -> libc::pid_t);
+impl_hook!(ABORT, abort() -> !);
+
+// Itanium unwinder entry: a successful raise transfers control to a landing
+// pad instead of returning through this hook, so the core wrapper uses the
+// `unwind` facade form that skips `SyscallState` transitions. Resolution and
+// registration are the same as the `std::backtrace` hooks below.
+#[cfg(unix)]
+impl_unwind_hook!(
+    UNWIND_RAISE_EXCEPTION,
+    _Unwind_RaiseException(exception: *mut c_void) -> c_int
+);
+
+// `std::backtrace` frame walking (libunwind/libgcc). `_Unwind_Backtrace`
+// drives the walk; the accessors are called from its callback (and so are
+// reentrant bypasses while that hook is active).
+#[cfg(unix)]
+impl_unwind_hook!(
+    UNWIND_BACKTRACE,
+    _Unwind_Backtrace(
+        trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+        trace_argument: *mut c_void,
+    ) -> c_int
+);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )),
+    not(all(target_os = "linux", target_arch = "s390x"))
+))]
+impl_unwind_hook!(UNWIND_GET_CFA, _Unwind_GetCFA(ctx: *mut c_void) -> usize);
+
+#[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
+impl_unwind_hook!(
+    UNWIND_GET_GR,
+    _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
+);
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    ))
+))]
+impl_unwind_hook!(
+    UNWIND_FIND_ENCLOSING_FUNCTION,
+    _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
+);
+
+#[cfg(all(
+    unix,
+    any(
+        all(target_os = "android", target_arch = "arm"),
+        all(target_os = "freebsd", target_arch = "arm"),
+        all(target_os = "linux", target_arch = "arm"),
+        all(target_os = "horizon", target_arch = "arm"),
+        all(target_os = "rtems", target_arch = "arm"),
+        all(target_os = "vita", target_arch = "arm"),
+        all(target_os = "nuttx", target_arch = "arm"),
+    )
+))]
+impl_unwind_hook!(
+    UNWIND_VRS_GET,
+    _Unwind_VRS_Get(
+        ctx: *mut c_void,
+        klass: c_int,
+        word: c_uint,
+        repr: c_int,
+        data: *mut c_void,
+    ) -> c_int
 );
 
 // `syscall()` is the only route to `SYS_futex` — no `libc::futex` symbol

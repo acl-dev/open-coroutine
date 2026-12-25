@@ -1,14 +1,7 @@
 use libc::{size_t, ssize_t};
 use std::ffi::{c_int, c_void};
 
-trait WriteSyscall {
-    extern "C" fn write(
-        &self,
-        fd: c_int,
-        buf: *const c_void,
-        len: size_t,
-    ) -> ssize_t;
-}
+impl_trait!(WriteSyscall, write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t);
 
 impl_syscall!(WriteSyscallFacade, IoUringWriteSyscall, NioWriteSyscall, RawWriteSyscall,
     write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t
@@ -30,19 +23,19 @@ struct WriteSyscallFacade<I: WriteSyscall> {
 }
 
 impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
-    extern "C" fn write(
+    fn write(
         &self,
         fd: c_int,
         buf: *const c_void,
         len: size_t,
     ) -> ssize_t {
-        if crate::syscall::is_bypass() {
-            return unsafe { (*crate::common::constants::unix::write)(fd, buf, len) };
-        }
-        let _guard = crate::syscall::ReentrantGuard::new();
-        if fd == libc::STDOUT_FILENO || fd == libc::STDERR_FILENO {
+        if !crate::syscall::is_socket(fd) {
             return RawWriteSyscall::default().write(fd, buf, len);
         }
+        if crate::syscall::is_bypass() || crate::syscall::is_reentrant() {
+            return self.inner.write(fd, buf, len);
+        }
+        let _guard = crate::syscall::ReentrantGuard::new();
         let syscall_name = crate::common::constants::SyscallName::write;
         crate::info!("enter syscall {}", syscall_name);
         if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {

@@ -2,67 +2,17 @@ use dashmap::DashMap;
 use std::ffi::c_int;
 use std::sync::LazyLock;
 
-macro_rules! impl_syscall {
-    (
-        $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub extern "C" fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
-                    static CHAIN: std::sync::LazyLock<
-                        $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = std::sync::LazyLock::new(Default::default);
-                } else {
-                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        std::sync::LazyLock::new(Default::default);
-                }
-            }
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub extern "C" fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub extern "C" fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-}
-
 macro_rules! impl_syscall2 {
     (
         $facade_struct_name:ident, $iocp_struct_name: ident, $raw_struct_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[must_use]
-        pub extern "C" fn $syscall(
+        pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
             cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "io_uring"))] {
+                if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
                     static CHAIN: std::sync::LazyLock<
                         $facade_struct_name<$iocp_struct_name<$raw_struct_name>>
                     > = std::sync::LazyLock::new(Default::default);
@@ -76,51 +26,6 @@ macro_rules! impl_syscall2 {
     };
 }
 
-macro_rules! impl_facade {
-    (
-        $struct_name:ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Default)]
-        struct $struct_name<I: $trait_name> {
-            inner: I,
-        }
-
-        impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> $result {
-                if $crate::syscall::is_bypass() {
-                    return unsafe {
-                        (*$crate::common::constants::unix::$syscall)($($arg, )*)
-                    };
-                }
-                let _guard = $crate::syscall::ReentrantGuard::new();
-                let syscall_name = $crate::common::constants::SyscallName::$syscall;
-                $crate::info!("enter syscall {}", syscall_name);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    let new_state = $crate::common::constants::SyscallState::Executing;
-                    if co.syscall((), syscall_name, new_state).is_err() {
-                        $crate::error!("{} change to syscall {} {} failed !",
-                            co.name(), syscall_name, new_state
-                        );
-                    }
-                }
-                let r = self.inner.$syscall($($arg, )*);
-                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
-                    if co.running().is_err() {
-                        $crate::error!("{} change to running state failed !", co.name());
-                    }
-                }
-                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, std::io::Error::last_os_error());
-                r
-            }
-        }
-    }
-}
-
 macro_rules! impl_io_uring {
     (
         $struct_name:ident, $trait_name: ident,
@@ -128,21 +33,25 @@ macro_rules! impl_io_uring {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $($arg: $arg_type),*
             ) -> $result {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-                if let Ok(arc) = $crate::net::EventLoops::$syscall($($arg, )*) {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($($arg, )*);
+                }
+
+                if let Ok(arc) = $crate::io::EventLoops::$syscall($($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) = co.state()
                         {
@@ -185,6 +94,8 @@ macro_rules! impl_io_uring {
                             .expect("io_uring errno overflow");
                         $crate::syscall::set_errno(errno);
                         syscall_result = -1;
+                    } else {
+                        $crate::syscall::reset_errno();
                     }
                     return syscall_result;
                 }
@@ -201,14 +112,14 @@ macro_rules! impl_io_uring_read {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -216,7 +127,11 @@ macro_rules! impl_io_uring_read {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-                if let Ok(arc) = $crate::net::EventLoops::$syscall($fd, $($arg, )*) {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $($arg, )*);
+                }
+
+                if let Ok(arc) = $crate::io::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) = co.state()
                         {
@@ -270,6 +185,8 @@ macro_rules! impl_io_uring_read {
                             .expect("io_uring errno overflow");
                         $crate::syscall::set_errno(errno);
                         syscall_result = -1;
+                    } else {
+                        $crate::syscall::reset_errno();
                     }
                     return syscall_result;
                 }
@@ -286,14 +203,14 @@ macro_rules! impl_io_uring_write {
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         struct $struct_name<I: $trait_name> {
             inner: I,
         }
 
-        #[cfg(all(target_os = "linux", feature = "io_uring"))]
+        #[cfg(all(target_os = "linux", feature = "completion_io"))]
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
@@ -301,7 +218,11 @@ macro_rules! impl_io_uring_write {
                 use $crate::common::constants::{CoroutineState, SyscallState};
                 use $crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 
-                if let Ok(arc) = $crate::net::EventLoops::$syscall($fd, $($arg, )*) {
+                if $crate::syscall::is_bypass() {
+                    return self.inner.$syscall($fd, $($arg, )*);
+                }
+
+                if let Ok(arc) = $crate::io::EventLoops::$syscall($fd, $($arg, )*) {
                     if let Some(co) = SchedulableCoroutine::current() {
                         if let CoroutineState::Syscall((), syscall_name, SyscallState::Executing) = co.state()
                         {
@@ -355,6 +276,8 @@ macro_rules! impl_io_uring_write {
                             .expect("io_uring errno overflow");
                         $crate::syscall::set_errno(errno);
                         syscall_result = -1;
+                    } else {
+                        $crate::syscall::reset_errno();
                     }
                     return syscall_result;
                 }
@@ -376,12 +299,12 @@ macro_rules! impl_nio_read {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
                     return self.inner.$syscall($fd, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -405,7 +328,7 @@ macro_rules! impl_nio_read {
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
-                        if $crate::net::EventLoops::wait_read_event(
+                        if $crate::io::EventLoops::wait_read_event(
                             $fd,
                             Some(wait_time)
                         ).is_err() {
@@ -441,14 +364,14 @@ macro_rules! impl_nio_read_buf {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $buf: $buf_type,
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
-                if !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -482,7 +405,7 @@ macro_rules! impl_nio_read_buf {
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
-                        if $crate::net::EventLoops::wait_read_event(
+                        if $crate::io::EventLoops::wait_read_event(
                             $fd,
                             Some(wait_time)
                         ).is_err() {
@@ -519,14 +442,14 @@ macro_rules! impl_nio_read_iovec {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $iov: $iov_type,
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -598,7 +521,7 @@ macro_rules! impl_nio_read_iovec {
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
-                            if $crate::net::EventLoops::wait_read_event(
+                            if $crate::io::EventLoops::wait_read_event(
                                 $fd,
                                 Some(wait_time)
                             ).is_err() {
@@ -648,14 +571,14 @@ macro_rules! impl_nio_write_buf {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $buf: $buf_type,
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
-                if !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -689,7 +612,7 @@ macro_rules! impl_nio_write_buf {
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
-                        if $crate::net::EventLoops::wait_write_event(
+                        if $crate::io::EventLoops::wait_write_event(
                             $fd,
                             Some(wait_time),
                         ).is_err() {
@@ -726,14 +649,14 @@ macro_rules! impl_nio_write_iovec {
         }
 
         impl<I: $trait_name> $trait_name for $struct_name<I> {
-            extern "C" fn $syscall(
+            fn $syscall(
                 &self,
                 $fd: $fd_type,
                 $iov: $iov_type,
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -797,7 +720,7 @@ macro_rules! impl_nio_write_iovec {
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
-                            if $crate::net::EventLoops::wait_write_event(
+                            if $crate::io::EventLoops::wait_write_event(
                                 $fd,
                                 Some(wait_time)
                             ).is_err() {
@@ -830,29 +753,6 @@ macro_rules! impl_nio_write_iovec {
     }
 }
 
-macro_rules! impl_raw {
-    (
-        $struct_name: ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Copy, Clone, Default)]
-        struct $struct_name {}
-
-        impl $trait_name for $struct_name {
-            extern "C" fn $syscall(
-                &self,
-                $($arg: $arg_type),*
-            ) -> $result {
-                // Invoke the original entry point resolved once in
-                // `constants::unix` — registry, `dlsym(RTLD_NEXT)`, then the
-                // plain `libc::` symbol when no hook is installed.
-                unsafe { (*$crate::common::constants::unix::$syscall)($($arg),*) }
-            }
-        }
-    }
-}
-
 #[cfg(target_os = "linux")]
 syscall_mod!(
     accept4;
@@ -865,6 +765,7 @@ syscall_mod!(
     syscall;
 );
 syscall_mod!(
+    abort;
     accept;
     close;
     connect;
@@ -903,6 +804,36 @@ syscall_mod!(
     lseek;
     link;
     unlink;
+    stat;
+    lstat;
+    fstat;
+    fstatat;
+    mmap;
+    munmap;
+    sigaction;
+    pthread_sigmask;
+    sigprocmask;
+    pthread_kill;
+    getpid;
+);
+
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+syscall_mod!(
+    stat64;
+    lstat64;
+    fstat64;
+    fstatat64;
+    tgkill;
+);
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+syscall_mod!(
+    gettid;
+);
+
+#[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+syscall_mod!(
+    statx;
 );
 
 static SEND_TIME_LIMIT: LazyLock<DashMap<c_int, u64>> = LazyLock::new(Default::default);
@@ -947,27 +878,27 @@ unsafe extern "C" {
     fn errno_location() -> *mut c_int;
 }
 
-pub extern "C" fn reset_errno() {
+pub fn reset_errno() {
     set_errno(0);
 }
 
-pub extern "C" fn set_errno(errno: c_int) {
+pub fn set_errno(errno: c_int) {
     unsafe { errno_location().write(errno) }
 }
 
 /// # Panics
 /// if set fails.
-pub extern "C" fn set_non_blocking(fd: c_int) {
+pub fn set_non_blocking(fd: c_int) {
     assert!(set_non_blocking_flag(fd, true), "set_non_blocking failed !");
 }
 
 /// # Panics
 /// if set fails.
-pub extern "C" fn set_blocking(fd: c_int) {
+pub fn set_blocking(fd: c_int) {
     assert!(set_non_blocking_flag(fd, false), "set_blocking failed !");
 }
 
-extern "C" fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
+fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
@@ -986,12 +917,12 @@ extern "C" fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
 }
 
 #[must_use]
-pub extern "C" fn is_blocking(fd: c_int) -> bool {
+pub fn is_blocking(fd: c_int) -> bool {
     !is_non_blocking(fd)
 }
 
 #[must_use]
-pub extern "C" fn is_non_blocking(fd: c_int) -> bool {
+pub fn is_non_blocking(fd: c_int) -> bool {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
@@ -1003,7 +934,7 @@ pub extern "C" fn is_non_blocking(fd: c_int) -> bool {
 /// Non-socket fds (regular files, pipes, etc.) don't support epoll-based
 /// event notification and should bypass the NIO (non-blocking I/O + event loop) path.
 #[must_use]
-pub extern "C" fn is_socket(fd: c_int) -> bool {
+pub fn is_socket(fd: c_int) -> bool {
     unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
         libc::fstat(fd, &raw mut stat) == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
@@ -1011,7 +942,7 @@ pub extern "C" fn is_socket(fd: c_int) -> bool {
 }
 
 #[must_use]
-pub extern "C" fn send_time_limit(fd: c_int) -> u64 {
+pub fn send_time_limit(fd: c_int) -> u64 {
     SEND_TIME_LIMIT.get(&fd).map_or_else(
         || unsafe {
             let mut tv: libc::timeval = std::mem::zeroed();
@@ -1040,7 +971,7 @@ pub extern "C" fn send_time_limit(fd: c_int) -> u64 {
 }
 
 #[must_use]
-pub extern "C" fn recv_time_limit(fd: c_int) -> u64 {
+pub fn recv_time_limit(fd: c_int) -> u64 {
     RECV_TIME_LIMIT.get(&fd).map_or_else(
         || unsafe {
             let mut tv: libc::timeval = std::mem::zeroed();

@@ -1,28 +1,14 @@
 use crate::common::now;
-use crate::net::EventLoops;
+use crate::io::EventLoops;
 use libc::{pthread_cond_t, pthread_mutex_t, timespec};
 use std::ffi::c_int;
 use std::time::Duration;
 
-trait PthreadCondTimedwaitSyscall {
-    extern "C" fn pthread_cond_timedwait(
-        &self,
-        cond: *mut pthread_cond_t,
-        lock: *mut pthread_mutex_t,
-        abstime: *const timespec,
-    ) -> c_int;
-}
-
-impl_syscall!(
-    PthreadCondTimedwaitSyscallFacade, NioPthreadCondTimedwaitSyscall, RawPthreadCondTimedwaitSyscall,
-    pthread_cond_timedwait(
-        cond: *mut pthread_cond_t,
-        lock: *mut pthread_mutex_t,
-        abstime: *const timespec
-    ) -> c_int
-);
-
-impl_facade!(PthreadCondTimedwaitSyscallFacade, PthreadCondTimedwaitSyscall,
+impl_unpreemptive_syscall!(
+    PthreadCondTimedwaitSyscall,
+    PthreadCondTimedwaitSyscallFacade,
+    NioPthreadCondTimedwaitSyscall,
+    RawPthreadCondTimedwaitSyscall,
     pthread_cond_timedwait(
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,
@@ -39,7 +25,7 @@ struct NioPthreadCondTimedwaitSyscall<I: PthreadCondTimedwaitSyscall> {
 impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
     for NioPthreadCondTimedwaitSyscall<I>
 {
-    extern "C" fn pthread_cond_timedwait(
+    fn pthread_cond_timedwait(
         &self,
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,
@@ -51,6 +37,9 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
             } else {
                 left_time
             }
+        }
+        if crate::syscall::is_bypass() {
+            return self.inner.pthread_cond_timedwait(cond, lock, abstime);
         }
 
         #[cfg(feature = "preemptive")]
@@ -107,11 +96,3 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
         }
     }
 }
-
-impl_raw!(RawPthreadCondTimedwaitSyscall, PthreadCondTimedwaitSyscall,
-    pthread_cond_timedwait(
-        cond: *mut pthread_cond_t,
-        lock: *mut pthread_mutex_t,
-        abstime: *const timespec
-    ) -> c_int
-);

@@ -6,6 +6,8 @@ const TIMEOUT_USEC: i32 = 20_000; // 20ms
 
 #[open_coroutine::main(event_loop_size = 1, max_size = 1)]
 pub fn main() {
+    #[cfg(feature = "ci")]
+    let _guard = open_coroutine_core::common::ci::Guard::init();
     let join_handle: JoinHandle<u64> = task!(
         move |_| {
             let start = now();

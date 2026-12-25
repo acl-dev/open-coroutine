@@ -52,8 +52,8 @@
 
 use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::config::Config;
-use open_coroutine_core::net::join::JoinHandle;
-use open_coroutine_core::net::{EventLoops, UserFunc};
+use open_coroutine_core::io::join::JoinHandle;
+use open_coroutine_core::io::{EventLoops, UserFunc};
 use open_coroutine_core::scheduler::SchedulableCoroutine;
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::time::Duration;
@@ -61,23 +61,25 @@ use std::time::Duration;
 #[allow(
     dead_code,
     missing_docs,
+    non_snake_case,
     clippy::similar_names,
     clippy::not_unsafe_ptr_arg_deref,
     clippy::many_single_char_names,
-    clippy::unnecessary_cast
+    clippy::unnecessary_cast,
+    clippy::used_underscore_items
 )]
 pub mod syscall;
 
 /// Start the framework.
 #[unsafe(no_mangle)]
-pub extern "C" fn open_coroutine_init(config: Config) -> c_int {
+pub extern "C-unwind" fn open_coroutine_init(config: Config) -> c_int {
     EventLoops::init(&config);
     0
 }
 
 /// Stop the framework.
 #[unsafe(no_mangle)]
-pub extern "C" fn open_coroutine_stop(secs: c_uint) -> c_int {
+pub extern "C-unwind" fn open_coroutine_stop(secs: c_uint) -> c_int {
     if EventLoops::stop(Duration::from_secs(u64::from(secs))).is_ok() {
         return 0;
     }
@@ -86,7 +88,11 @@ pub extern "C" fn open_coroutine_stop(secs: c_uint) -> c_int {
 
 ///创建任务
 #[unsafe(no_mangle)]
-pub extern "C" fn task_crate(f: UserTaskFunc, param: usize, priority: c_longlong) -> JoinHandle {
+pub extern "C-unwind" fn task_crate(
+    f: UserTaskFunc,
+    param: usize,
+    priority: c_longlong,
+) -> JoinHandle {
     EventLoops::submit_task(
         None,
         move |p| Some(f(p.unwrap_or(0))),
@@ -97,7 +103,7 @@ pub extern "C" fn task_crate(f: UserTaskFunc, param: usize, priority: c_longlong
 
 ///尝试异步取消任务
 #[unsafe(no_mangle)]
-pub extern "C" fn task_cancel(handle: &JoinHandle) -> c_longlong {
+pub extern "C-unwind" fn task_try_cancel(handle: &JoinHandle) -> c_longlong {
     match handle.id() {
         Ok(task_id) => {
             EventLoops::try_cancel_task(task_id);
@@ -109,7 +115,7 @@ pub extern "C" fn task_cancel(handle: &JoinHandle) -> c_longlong {
 
 ///等待任务完成
 #[unsafe(no_mangle)]
-pub extern "C" fn task_join(handle: &JoinHandle) -> c_longlong {
+pub extern "C-unwind" fn task_join(handle: &JoinHandle) -> c_longlong {
     match handle.join() {
         Ok(ptr) => match ptr {
             Ok(ptr) => match ptr {
@@ -124,7 +130,7 @@ pub extern "C" fn task_join(handle: &JoinHandle) -> c_longlong {
 
 ///等待任务完成
 #[unsafe(no_mangle)]
-pub extern "C" fn task_timeout_join(handle: &JoinHandle, ns_time: u64) -> c_longlong {
+pub extern "C-unwind" fn task_timeout_join(handle: &JoinHandle, ns_time: u64) -> c_longlong {
     match handle.timeout_join(Duration::from_nanos(ns_time)) {
         Ok(ptr) => match ptr {
             Ok(ptr) => match ptr {
@@ -139,7 +145,7 @@ pub extern "C" fn task_timeout_join(handle: &JoinHandle, ns_time: u64) -> c_long
 
 ///如果当前协程栈不够，切换到新栈上执行
 #[unsafe(no_mangle)]
-pub extern "C" fn maybe_grow_stack(
+pub extern "C-unwind" fn maybe_grow_stack(
     red_zone: usize,
     stack_size: usize,
     f: UserFunc,

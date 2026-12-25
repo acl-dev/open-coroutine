@@ -44,13 +44,14 @@ macro_rules! support {
     ( $self:ident, $struct_name:ident, $opcode:ident, $impls:expr ) => {
         return {
             static $struct_name: LazyLock<bool> = std::sync::LazyLock::new(|| {
-                if $crate::net::operator::support_io_uring() {
+                if $crate::io::operator::support_io_uring() {
                     return PROBE.is_supported($opcode::CODE);
                 }
                 false
             });
             if *$struct_name {
-                return $self.push_sq($impls);
+                $self.push_sq($impls);
+                return Ok(());
             }
             Err(Error::new(ErrorKind::Unsupported, "unsupported"))
         }
@@ -68,31 +69,21 @@ pub(crate) struct Operator<'o> {
 }
 
 impl Operator<'_> {
-    pub(crate) fn new(cpu: usize) -> std::io::Result<Self> {
-        IoUring::builder()
-            .setup_sqpoll(1000)
-            .setup_sqpoll_cpu(u32::try_from(cpu).unwrap_or(u32::MAX))
-            .build(1024)
-            .map(|inner| Self {
-                inner,
-                entering: AtomicBool::new(false),
-                backlog: Mutex::new(VecDeque::new()),
-            })
+    pub(crate) fn new(_cpu: usize) -> std::io::Result<Self> {
+        IoUring::builder().build(1024).map(|inner| Self {
+            inner,
+            entering: AtomicBool::new(false),
+            backlog: Mutex::new(VecDeque::new()),
+        })
     }
 
-    fn push_sq(&self, entry: Entry) -> std::io::Result<()> {
+    fn push_sq(&self, entry: Entry) {
         let entry = Box::leak(Box::new(entry));
         if unsafe { self.inner.submission_shared().push(entry).is_err() } {
             self.backlog
                 .lock()
                 .expect("backlog lock failed")
                 .push_back(entry);
-        }
-        match self.inner.submit() {
-            Ok(_) => Ok(()),
-            // EINTR can happen when preemptive SIGURG interrupts io_uring_enter
-            Err(err) if err.raw_os_error() == Some(EINTR) => Ok(()),
-            Err(err) => Err(err),
         }
     }
 

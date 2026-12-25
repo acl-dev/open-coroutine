@@ -33,26 +33,28 @@ Facade -> Nio   -> Raw              (otherwise)
 | layer   | responsibility |
 | ------- | -------------- |
 | Facade  | coroutine state machine transitions (`Running -> Syscall(Executing)`), enter/exit logging, errno save/restore |
-| Iocp    | submits overlapped I/O through `net::EventLoops` -> `EventLoop` -> `net::operator`, suspends the coroutine, waits for the IOCP completion |
+| Iocp    | submits overlapped I/O through `io::EventLoops` -> `EventLoop` -> `io::operator`, suspends the coroutine, waits for the IOCP completion |
 | Nio     | non-blocking emulation: `set_non_blocking` + event-loop wait + retry loop |
 | Raw     | invokes the real function resolved from `REAL_SYSCALLS` (hook-registered original entry point), or the FFI import when no hook is loaded |
 
-The `Iocp` layer exists only on Windows with `feature = "iocp"`, and on master it is
-currently wired **only for `accept`/`WSAAccept`** (`IocpAcceptSyscall` in `accept.rs` →
-`net::EventLoops::accept` → `Operator::acceptex`). All other Windows syscalls use
-`Facade -> Nio -> Raw` even with `iocp` enabled; the `impl_iocp*` macros are defined but
-unused. On Linux the equivalent slot is `io_uring` (`feature = "io_uring"`); on other
-platforms the chain degrades to `Facade -> Nio -> Raw`.
+The `Iocp` layer exists only on Windows with `feature = "completion_io"`. The socket data plane is
+wired: `accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend` use `Facade -> Iocp -> Nio -> Raw`;
+`socket`/`WSASocketW` create `WSA_FLAG_OVERLAPPED` sockets tracked in
+`io::operator::OVERLAPPED_SOCKETS`, and the `Iocp` layer suspends on an absolute deadline
+(`recv`/`send` timeout), returning `WSAETIMEDOUT` on timeout. Still NIO: `connect`,
+`select`/`WSAPoll`, file IO (`CreateFileW`/`SetFilePointerEx`), and `async_cancel`
+(`CancelIoEx` is unimplemented). On Linux the equivalent slot is `io_uring`
+(`feature = "completion_io"`); on other platforms the chain degrades to `Facade -> Nio -> Raw`.
 
 ## Platform backends
 
 - **Linux `io_uring`**: file and socket syscalls are submitted as SQEs; completions are reaped from the CQ ring.
-- **Windows `IOCP`**: currently only `accept`/`WSAAccept` are submitted as overlapped
-  operations (`AcceptEx`) bound to a per-event-loop completion port. There is no
-  overlapped-socket tracking yet. `Operator::wsarecv`/`wsasend` submit through the
-  `constants::windows` statics backed by `REAL_SYSCALLS`, so they reach the original
-  `WSARecv`/`WSASend` entry points instead of re-entering the detour. See
-  [BUGS.md](../../../BUGS.md) B3–B6, B9.
+- **Windows `IOCP`**: overlapped socket submissions are bound to a per-event-loop completion
+  port; the socket data plane (`accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`) is
+  covered. `Operator::wsarecv`/`wsasend` submit through the `constants::windows` statics
+  backed by `REAL_SYSCALLS`, so they reach the original `WSARecv`/`WSASend` entry points
+  instead of re-entering the detour. `OVERLAPPED_SOCKETS`/`BOUND_SOCKETS` bookkeeping is
+  cleared on successful `closesocket`. See [BUGS.md](../../../BUGS.md) B7/B9.
 - **NIO fallback**: used for every syscall without an `Iocp` impl, when the
   completion backend is unavailable, or when the caller supplies its own
   `lpoverlapped`/`lpcompletionroutine`.
@@ -68,9 +70,9 @@ The hook must not change syscall semantics:
   coroutine suspends and the final result is returned — the same contract the io_uring backend provides.
 
 Syscalls whose success return is not a byte count need a hand-written `Iocp*` impl rather
-than the `impl_iocp_read!`/`impl_iocp_write!` macros, which always return the transferred
-count. On master the only such impl is `IocpAcceptSyscall` (`accept.rs`), which returns a
-socket handle; `WSARecv`/`WSASend` have no `Iocp` impl yet.
+than `impl_iocp_read!`/`impl_iocp_write!`. The hand-written impls are `IocpAcceptSyscall`
+(`accept.rs`, returns a socket handle) and `IocpWSARecvSyscall`/`IocpWSASendSyscall`
+(`WSARecv.rs`/`WSASend.rs`, return 0 and write the byte count through the out parameter).
 
 ## Hooked syscalls (Windows)
 
@@ -79,9 +81,8 @@ socket handle; `WSARecv`/`WSASend` have no `Iocp` impl yet.
 
 ## Known limitations
 
-- IOCP coverage is limited to `accept`/`WSAAccept`; all other socket and file syscalls
-  use the NIO backend even with `feature = "iocp"`.
-- `Operator::async_cancel` is `todo!("CancelIoEx")` — it panics if invoked.
-- `connect` maps `WSAETIMEDOUT` back to `WSAEINPROGRESS` on timeout.
-- `Operator::acceptex` has a live infinite-retry loop on non-`WSA_IO_PENDING` errors
-  and a pending-buffer lifetime bug — see [BUGS.md](../../../BUGS.md) B3/B4.
+- `connect`, `select`/`WSAPoll`, and file IO (`CreateFileW`/`SetFilePointerEx`) still use the
+  NIO backend even with `feature = "completion_io"`.
+- `Operator::async_cancel` returns `ErrorKind::Unsupported` (`CancelIoEx` is unimplemented).
+- `connect` maps `WSAETIMEDOUT` back to `WSAEINPROGRESS` on timeout — see BUGS.md B7.
+- `WSAPoll` and NIO emulation edge cases are not exhaustively verified — see BUGS.md B8.
