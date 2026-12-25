@@ -54,6 +54,7 @@ pub mod beans;
 #[doc = include_str!("../../docs/en/work-steal.md")]
 pub mod work_steal;
 
+pub mod event;
 /// Suppose a thread in a work-stealing scheduler is idle and looking for the next task to run. To
 /// find an available task, it might do the following:
 ///

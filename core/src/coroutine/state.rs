@@ -1,10 +1,25 @@
 use crate::common::constants::{CoroutineState, SyscallName, SyscallState};
+use crate::common::event::{self, Event, EventKind, StateTag};
 use crate::common::now;
 use crate::coroutine::Coroutine;
 use crate::coroutine::listener::Listener;
 use crate::{error, info};
 use std::fmt::Debug;
 use std::io::Error;
+
+fn state_parts<Y, R>(state: &CoroutineState<Y, R>) -> (EventKind, StateTag) {
+    match state {
+        CoroutineState::Ready => (EventKind::READY, StateTag::Ready),
+        CoroutineState::Running => (EventKind::RUNNING, StateTag::Running),
+        CoroutineState::Suspend(_, _) => (EventKind::SUSPEND, StateTag::Suspend),
+        CoroutineState::Syscall(_, _, syscall_state) => {
+            (EventKind::SYSCALL, StateTag::Syscall(*syscall_state))
+        }
+        CoroutineState::Canceled => (EventKind::CANCELED, StateTag::Canceled),
+        CoroutineState::Complete(_) => (EventKind::COMPLETE, StateTag::Complete),
+        CoroutineState::Error(_) => (EventKind::ERROR, StateTag::Error),
+    }
+}
 
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return>
 where
@@ -23,6 +38,20 @@ where
             error!("{} {:?}->{:?}", self.name(), old_state, new_state);
         } else {
             info!("{} {:?}->{:?}", self.name(), old_state, new_state);
+        }
+        let (kind, new_tag) = state_parts(&new_state);
+        let (_, old_tag) = state_parts(&old_state);
+        if let Err(err) = event::publish(Event {
+            kind,
+            co_id: self.id,
+            old: old_tag,
+            new: new_tag,
+            local: &self.local,
+            owner_id: event::owner_id(&self.local),
+            executor_id: 0,
+            executor_ctx: std::ptr::null(),
+        }) {
+            error!("{} publish event failed: {err}", self.name());
         }
         old_state
     }

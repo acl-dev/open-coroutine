@@ -12,6 +12,7 @@ pub type UserTaskFunc = extern "C-unwind" fn(usize) -> usize;
 #[educe(Debug)]
 pub struct Task<'t> {
     id: u64,
+    owner_token: u64,
     name: String,
     #[educe(Debug(ignore))]
     func: Box<dyn FnOnce(Option<usize>) -> Option<usize> + 't>,
@@ -32,6 +33,7 @@ impl<'t> Task<'t> {
         let id = hasher.finish();
         Task {
             id,
+            owner_token: 0,
             name,
             func: Box::new(func),
             param,
@@ -51,11 +53,19 @@ impl<'t> Task<'t> {
         self.id
     }
 
+    pub(crate) fn set_owner_token(&mut self, owner_token: u64) {
+        self.owner_token = owner_token;
+    }
+
+    pub(crate) fn owner_token(&self) -> u64 {
+        self.owner_token
+    }
+
     /// execute the task
     ///
     /// # Errors
     /// if an exception occurred while executing this task.
-    pub fn run<'e>(self) -> (String, Result<Option<usize>, &'e str>) {
+    pub fn run(self) -> (String, Result<Option<usize>, &'static str>) {
         (
             self.name.clone(),
             catch!(
