@@ -294,12 +294,32 @@ impl_hook!(
         flags: c_uint,
     ) -> c_int
 );
-
 impl_hook!(
     POLL,
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
-
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    PPOLL,
+    ppoll(
+        fds: *mut pollfd,
+        nfds: nfds_t,
+        timeout: *const timespec,
+        sigmask: *const libc::sigset_t,
+    ) -> c_int
+);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    PSELECT,
+    pselect(
+        nfds: c_int,
+        readfds: *mut fd_set,
+        writefds: *mut fd_set,
+        errorfds: *mut fd_set,
+        timeout: *const timespec,
+        sigmask: *const libc::sigset_t,
+    ) -> c_int
+);
 impl_hook!(
     PTHREAD_MUTEX_LOCK,
     pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
@@ -308,7 +328,6 @@ impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
 );
-
 // Panic-path coverage: stat family, mmap family and signal entry points used
 // by the panic hook, unwind and abort paths.
 impl_hook!(
@@ -386,6 +405,12 @@ impl_hook!(
 );
 impl_hook!(GETPID, getpid() -> libc::pid_t);
 impl_hook!(ABORT, abort() -> !);
+// `syscall()` is the only route to `SYS_futex` — no `libc::futex` symbol
+// exists — which is how std's `Mutex`/`Condvar` waits reach the hook on
+// Linux/Android. The detour keeps libc's variadic prototype; the core
+// router consumes exactly the slots each `SYS_*` number declares.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(SYSCALL, syscall(number: libc::c_long, ...) -> libc::c_long);
 
 // Itanium unwinder entry: a successful raise transfers control to a landing
 // pad instead of returning through this hook, so the core wrapper uses the
@@ -396,7 +421,6 @@ impl_unwind_hook!(
     UNWIND_RAISE_EXCEPTION,
     _Unwind_RaiseException(exception: *mut c_void) -> c_int
 );
-
 // `std::backtrace` frame walking (libunwind/libgcc). `_Unwind_Backtrace`
 // drives the walk; the accessors are called from its callback (and so are
 // reentrant bypasses while that hook is active).
@@ -408,7 +432,6 @@ impl_unwind_hook!(
         trace_argument: *mut c_void,
     ) -> c_int
 );
-
 #[cfg(all(
     unix,
     not(any(
@@ -422,7 +445,6 @@ impl_unwind_hook!(
     ))
 ))]
 impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
-
 #[cfg(all(
     unix,
     not(any(
@@ -437,13 +459,11 @@ impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
     not(all(target_os = "linux", target_arch = "s390x"))
 ))]
 impl_unwind_hook!(UNWIND_GET_CFA, _Unwind_GetCFA(ctx: *mut c_void) -> usize);
-
 #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
 impl_unwind_hook!(
     UNWIND_GET_GR,
     _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
 );
-
 #[cfg(all(
     unix,
     not(any(
@@ -460,7 +480,6 @@ impl_unwind_hook!(
     UNWIND_FIND_ENCLOSING_FUNCTION,
     _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
 );
-
 #[cfg(all(
     unix,
     any(

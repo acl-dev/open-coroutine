@@ -89,6 +89,10 @@ pub enum SyscallName {
     nanosleep,
     poll,
     select,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    ppoll,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pselect,
     #[cfg(target_os = "linux")]
     accept4,
     #[cfg(target_os = "linux")]
@@ -207,6 +211,15 @@ pub enum SyscallName {
     WSAPoll,
     #[cfg(unix)]
     fcntl,
+    /// Raw `libc::syscall` entry point — registry key for the generic
+    /// syscall interpose on Linux/Android, not a dispatchable syscall.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    syscall,
+    /// `futex` has no libc symbol — it is reachable only through
+    /// `syscall(SYS_futex, ...)`; nothing is ever registered under this
+    /// name and its real entry is the generic `syscall` trampoline.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    futex,
     /// panic!
     #[cfg(unix)]
     abort,

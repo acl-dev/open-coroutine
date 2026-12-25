@@ -7,6 +7,8 @@
 
 #![allow(non_upper_case_globals)]
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use libc::c_long;
 use libc::{
     c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
     pthread_cond_t, pthread_mutex_t, sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
@@ -176,6 +178,26 @@ impl_real_syscall!(
 );
 impl_real_syscall!(close(fd: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(
+    ppoll(
+        fds: *mut pollfd,
+        nfds: nfds_t,
+        timeout: *const timespec,
+        sigmask: *const sigset_t,
+    ) -> c_int
+);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(
+    pselect(
+        nfds: c_int,
+        readfds: *mut fd_set,
+        writefds: *mut fd_set,
+        errorfds: *mut fd_set,
+        timeout: *const timespec,
+        sigmask: *const sigset_t,
+    ) -> c_int
+);
 impl_real_syscall!(pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
@@ -259,6 +281,51 @@ impl_real_syscall!(gettid() -> libc::pid_t);
 impl_real_syscall!(tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int);
 impl_real_syscall!(getpid() -> libc::pid_t);
 impl_real_syscall!(abort() -> !);
+// Original `libc::syscall` entry point — C-variadic like `fcntl`. The
+// interposed detour keeps libc's `fn(c_long, ...)` prototype and forwards
+// the caller's `va_list`; the core router materializes the six
+// kernel-ABI argument slots, so every caller of this real entry passes the
+// same six trailing arguments — the kernel reads only as far as the
+// syscall number declares.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(syscall(number: c_long, ...) -> c_long);
+
+/// `futex` fallback: libc exports no `futex` symbol, so there is nothing
+/// for the hook registry or `dlsym` to find — the real entry is
+/// `syscall(SYS_futex, ...)` itself.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+unsafe extern "C-unwind" fn syscall_futex(
+    uaddr: *mut u32,
+    op: c_int,
+    val: u32,
+    timeout: *const timespec,
+    uaddr2: *mut u32,
+    val3: u32,
+) -> c_int {
+    // SAFETY: forwards the six kernel-ABI slots to the real `syscall`
+    // entry point; the kernel reads exactly what `SYS_futex` declares.
+    unsafe {
+        (*syscall)(
+            libc::SYS_futex,
+            uaddr as c_long,
+            c_long::from(op),
+            c_long::from(val),
+            timeout as c_long,
+            uaddr2 as c_long,
+            c_long::from(val3),
+        ) as c_int
+    }
+}
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_unwind!(futex(syscall_futex)(
+    uaddr: *mut u32,
+    op: c_int,
+    val: u32,
+    timeout: *const timespec,
+    uaddr2: *mut u32,
+    val3: u32
+) -> c_int);
 
 unsafe extern "C-unwind" {
     // Direct links to the real unwinder entry points, used only as the
@@ -345,9 +412,7 @@ unsafe extern "C-unwind" {
         data: *mut c_void,
     ) -> c_int;
 }
-
 impl_real_unwind!(_Unwind_RaiseException(unwind_raise_exception)(exception: *mut c_void) -> c_int);
-
 #[cfg(unix)]
 impl_real_unwind!(
     _Unwind_Backtrace(unwind_backtrace)(
@@ -355,7 +420,6 @@ impl_real_unwind!(
         trace_argument: *mut c_void,
     ) -> c_int
 );
-
 #[cfg(all(
     unix,
     not(any(
@@ -369,7 +433,6 @@ impl_real_unwind!(
     ))
 ))]
 impl_real_unwind!(_Unwind_GetIP(unwind_get_ip)(ctx: *mut c_void) -> usize);
-
 #[cfg(all(
     unix,
     not(any(
@@ -384,10 +447,8 @@ impl_real_unwind!(_Unwind_GetIP(unwind_get_ip)(ctx: *mut c_void) -> usize);
     not(all(target_os = "linux", target_arch = "s390x"))
 ))]
 impl_real_unwind!(_Unwind_GetCFA(unwind_get_cfa)(ctx: *mut c_void) -> usize);
-
 #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
 impl_real_unwind!(_Unwind_GetGR(unwind_get_gr)(ctx: *mut c_void, index: c_int) -> usize);
-
 #[cfg(all(
     unix,
     not(any(
@@ -405,7 +466,6 @@ impl_real_unwind!(
         pc: *mut c_void
     ) -> *mut c_void
 );
-
 #[cfg(all(
     unix,
     any(

@@ -760,8 +760,25 @@ syscall_mod!(
 );
 #[cfg(any(target_os = "linux", target_os = "android"))]
 syscall_mod!(
+    syscall;
+    futex;
     pread64;
     pwrite64;
+    gettid;
+    ppoll;
+    pselect;
+);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+syscall_mod!(
+    stat64;
+    lstat64;
+    fstat64;
+    fstatat64;
+    tgkill;
+);
+#[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
+syscall_mod!(
+    statx;
 );
 syscall_mod!(
     abort;
@@ -814,25 +831,6 @@ syscall_mod!(
     sigprocmask;
     pthread_kill;
     getpid;
-);
-
-#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
-syscall_mod!(
-    stat64;
-    lstat64;
-    fstat64;
-    fstatat64;
-    tgkill;
-);
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-syscall_mod!(
-    gettid;
-);
-
-#[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
-syscall_mod!(
-    statx;
 );
 
 static SEND_TIME_LIMIT: LazyLock<DashMap<c_int, u64>> = LazyLock::new(Default::default);
