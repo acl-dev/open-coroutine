@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use crate::common::constants::SyscallState;
+use crate::common::reentrant::ReentrantGuard;
 use crate::coroutine::local::CoroutineLocal;
 use std::cell::{Cell, RefCell};
 use std::fmt::{Debug, Formatter};
@@ -21,6 +22,8 @@ pub(crate) const OWNER_TOKEN_KEY: &str = "open_coroutine_owner_token";
 /// Coroutine-local key holding the current executor scheduler token
 /// (`Cell<u64>`).
 pub(crate) const EXEC_CTX_KEY: &str = "open_coroutine_exec_ctx";
+
+const EVENT_PUBLISH_KEY: &str = "open_coroutine_event_publish_depth";
 
 static NEXT_SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -215,13 +218,13 @@ impl Drop for SubscriptionGuard {
     }
 }
 
-struct PublishGuard<'a> {
+struct PublishFinishGuard<'a> {
     bus: &'a EventBus,
 }
 
-impl Drop for PublishGuard<'_> {
+impl Drop for PublishFinishGuard<'_> {
     fn drop(&mut self) {
-        self.bus.publishing_depth.set(0);
+        self.bus.dispatching.set(false);
         self.bus.flush_pending_removals();
     }
 }
@@ -231,7 +234,7 @@ pub(crate) struct EventBus {
     name: String,
     executor_ctx: Cell<*const ()>,
     entries: RefCell<Vec<Option<Box<Entry>>>>,
-    publishing_depth: Cell<u32>,
+    dispatching: Cell<bool>,
     pending_removals: RefCell<Vec<(usize, u64)>>,
 }
 
@@ -241,7 +244,7 @@ impl Debug for EventBus {
             .field("name", &self.name)
             .field("executor_ctx", &self.executor_ctx.get())
             .field("entries", &self.entries.borrow().len())
-            .field("publishing_depth", &self.publishing_depth.get())
+            .field("dispatching", &self.dispatching.get())
             .field("pending_removals", &self.pending_removals.borrow().len())
             .finish()
     }
@@ -253,7 +256,7 @@ impl EventBus {
             name,
             executor_ctx: Cell::new(std::ptr::null()),
             entries: RefCell::new(Vec::new()),
-            publishing_depth: Cell::new(0),
+            dispatching: Cell::new(false),
             pending_removals: RefCell::new(Vec::new()),
         }
     }
@@ -390,7 +393,7 @@ impl EventBus {
     }
 
     fn request_unsubscribe(&self, index: usize, generation: u64) {
-        if self.publishing_depth.get() > 0 {
+        if self.dispatching.get() {
             self.pending_removals.borrow_mut().push((index, generation));
             return;
         }
@@ -416,14 +419,14 @@ impl EventBus {
     }
 
     pub(crate) fn publish(&self, mut event: Event<'_, '_>) -> Result<(), Error> {
-        if self.publishing_depth.get() > 0 {
+        let Some(_guard) = ReentrantGuard::try_new(EVENT_PUBLISH_KEY) else {
             return Err(bus_error(EventBusError::ReentrantPublish {
                 kind: event.kind,
                 co_id: event.co_id,
             }));
-        }
-        self.publishing_depth.set(1);
-        let _guard = PublishGuard { bus: self };
+        };
+        self.dispatching.set(true);
+        let _finish = PublishFinishGuard { bus: self };
         event.executor_ctx = self.executor_ctx.get();
 
         let len = self.entries.borrow().len();
@@ -438,7 +441,7 @@ impl EventBus {
             let Some(entry_ptr) = entry_ptr else {
                 continue;
             };
-            // SAFETY: entries are only mutated when `publishing_depth == 0`;
+            // SAFETY: entries are only mutated when `dispatching` is false;
             // removals during dispatch are deferred, so the boxed entry stays
             // alive and stable while borrowed here.
             let entry = unsafe { &*entry_ptr };

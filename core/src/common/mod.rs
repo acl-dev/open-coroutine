@@ -92,6 +92,9 @@ pub mod event;
 #[doc = include_str!("../../docs/en/ordered-work-steal.md")]
 pub mod ordered_work_steal;
 
+/// Generic reentrancy guard shared across modules.
+pub mod reentrant;
+
 #[cfg(target_os = "linux")]
 unsafe extern "C" {
     fn linux_version_code() -> c_int;

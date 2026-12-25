@@ -57,10 +57,14 @@ struct SyscallFacade<I: Syscall> {
 
 impl<I: Syscall> Syscall for SyscallFacade<I> {
     extern "C-unwind" fn syscall(&self, number: c_long, args: VaList<'_>) -> c_long {
-        let r = if crate::syscall::is_bypass() || crate::syscall::is_reentrant() {
+        let r = if crate::syscall::is_bypass()
+            || crate::common::reentrant::is_reentrant(crate::syscall::SYSCALL_DEPTH_KEY)
+        {
             self.inner.syscall(number, args)
         } else {
-            let _guard = crate::syscall::ReentrantGuard::new();
+            let _guard = crate::common::reentrant::ReentrantGuard::new(
+                crate::syscall::SYSCALL_DEPTH_KEY,
+            );
             let syscall_name = crate::common::constants::SyscallName::syscall;
             crate::info!("enter syscall {}", syscall_name);
             if let Some(co) = crate::scheduler::SchedulableCoroutine::current() {
