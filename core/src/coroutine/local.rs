@@ -3,6 +3,11 @@ use dashmap::DashMap;
 use std::ffi::c_void;
 use std::fmt::Debug;
 
+/// Injects one layer's executing context into a coroutine local.
+pub(crate) trait BindCoroutineContext {
+    fn bind_context(&self, local: &CoroutineLocal<'_>);
+}
+
 /// todo provide macro like [`std::thread_local`]
 /// A struct for coroutines handles local args.
 ///

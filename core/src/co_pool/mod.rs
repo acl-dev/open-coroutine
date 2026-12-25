@@ -7,11 +7,12 @@ use crate::common::constants::{
 use crate::common::event::{CoIdFilter, EventKind, Filter, SubscriptionGuard};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{CondvarBlocker, get_timeout_time, now};
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal};
 use crate::coroutine::suspender::Suspender;
-use crate::scheduler::{SchedulableCoroutine, Scheduler};
+use crate::scheduler::{ContextPtr, SchedulableCoroutine, Scheduler};
 use crate::{error, impl_current_for, impl_display_by_debug, impl_for_named, trace, warn};
 use dashmap::{DashMap, DashSet};
-use std::ffi::c_longlong;
+use std::ffi::{c_longlong, c_void};
 use std::io::{Error, ErrorKind};
 use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
@@ -146,6 +147,16 @@ impl_current_for!(
 
 impl_display_by_debug!(CoroutinePool<'p>);
 
+impl BindCoroutineContext for CoroutinePool<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.set_ptr(
+            CURRENT_COROUTINE_POOL_KEY,
+            std::ptr::from_ref(self).cast::<c_void>(),
+        );
+        self.workers.bind_context(local);
+    }
+}
+
 impl<'p> CoroutinePool<'p> {
     /// Create a new `CoroutinePool` instance.
     #[must_use]
@@ -189,10 +200,6 @@ impl<'p> CoroutinePool<'p> {
 
     fn owner_name(&self) -> &str {
         self.workers.name()
-    }
-
-    pub(crate) fn set_event_loop_ctx(&self, ctx: *const ()) {
-        self.workers.set_event_loop_ctx(ctx);
     }
 
     fn increment_running(&self) {
@@ -630,6 +637,22 @@ impl<'p> CoroutinePool<'p> {
         self.try_timeout_schedule_task(get_timeout_time(dur))
     }
 
+    pub(crate) fn try_schedule_task_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        context: &C,
+    ) -> std::io::Result<()> {
+        self.try_timeout_schedule_task_with(u64::MAX, context)
+            .map(|_| ())
+    }
+
+    pub(crate) fn try_timed_schedule_task_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        dur: Duration,
+        context: &C,
+    ) -> std::io::Result<u64> {
+        self.try_timeout_schedule_task_with(get_timeout_time(dur), context)
+    }
+
     /// Attempt to schedule the tasks before the `timeout_time` timestamp.
     ///
     /// Allow multiple threads to concurrently submit task to the scheduler,
@@ -640,16 +663,24 @@ impl<'p> CoroutinePool<'p> {
     /// # Errors
     /// if change to ready fails.
     pub fn try_timeout_schedule_task(&mut self, timeout_time: u64) -> std::io::Result<u64> {
+        let context = ContextPtr::new(std::ptr::from_ref(self));
+        self.try_timeout_schedule_task_with(timeout_time, &context)
+    }
+
+    pub(crate) fn try_timeout_schedule_task_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        timeout_time: u64,
+        context: &C,
+    ) -> std::io::Result<u64> {
         let _current = Self::enter_current(self);
-        self.workers
-            .set_pool_ctx(std::ptr::from_ref(self).cast::<()>());
         match self.state() {
             PoolState::Running | PoolState::Stopping => {
                 drop(self.try_grow());
             }
             PoolState::Stopped => return Err(Error::other("The coroutine pool is stopped !")),
         }
-        self.try_timeout_schedule(timeout_time)
+        self.workers
+            .try_timeout_schedule_with(timeout_time, context)
             .map(|(left_time, _)| left_time)
     }
 }

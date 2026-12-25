@@ -1,22 +1,41 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{
-    CURRENT_COROUTINE_POOL_KEY, CURRENT_EVENT_BUS_KEY, CURRENT_EVENT_LOOP_KEY,
-    CURRENT_SCHEDULER_KEY, CoroutineState, OWNER_CTX_KEY, SyscallState,
+    CURRENT_EVENT_BUS_KEY, CURRENT_SCHEDULER_KEY, CoroutineState, OWNER_CTX_KEY, SyscallState,
 };
 use crate::common::event::{self, EventBus, Filter, Subscriber, SubscriptionGuard};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
 use crate::coroutine::Coroutine;
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal};
 use crate::coroutine::suspender::Suspender;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
-use std::cell::Cell;
 use std::collections::{BinaryHeap, HashMap};
 use std::ffi::{c_longlong, c_void};
 use std::io::Error;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+/// Adapter that passes a layer's context into the scheduler as a raw pointer,
+/// avoiding a borrow conflict between `&mut inner` scheduling and `&self`.
+pub(crate) struct ContextPtr<T: ?Sized>(*const T);
+
+impl<T: ?Sized> ContextPtr<T> {
+    pub(crate) fn new(ptr: *const T) -> Self {
+        Self(ptr)
+    }
+}
+
+impl<T: BindCoroutineContext + ?Sized> BindCoroutineContext for ContextPtr<T> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        // SAFETY: the pointed-to layer stays alive and is only read during the
+        // synchronous scheduling call.
+        unsafe {
+            (*self.0).bind_context(local);
+        }
+    }
+}
 
 /// A type for Scheduler.
 pub type SchedulableCoroutineState = CoroutineState<(), Option<usize>>;
@@ -99,8 +118,6 @@ pub struct Scheduler<'s> {
     syscall: DashMap<u64, SchedulableCoroutine<'s>>,
     syscall_suspend: BinaryHeap<SyscallSuspendItem>,
     events: Box<EventBus>,
-    owner_ctx: Cell<*const ()>,
-    event_loop_ctx: Cell<*const ()>,
 }
 
 impl Default for Scheduler<'_> {
@@ -143,6 +160,19 @@ impl_for_named!(Scheduler<'s>);
 
 impl_current_for!(SCHEDULER, Scheduler<'s>, CURRENT_SCHEDULER_KEY);
 
+impl BindCoroutineContext for Scheduler<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.set_ptr(
+            CURRENT_SCHEDULER_KEY,
+            std::ptr::from_ref(self).cast::<c_void>(),
+        );
+        _ = local.set_ptr(
+            CURRENT_EVENT_BUS_KEY,
+            std::ptr::from_ref(self.events.as_ref()).cast::<c_void>(),
+        );
+    }
+}
+
 impl_display_by_debug!(Scheduler<'s>);
 
 #[allow(clippy::type_complexity)]
@@ -162,22 +192,12 @@ impl<'s> Scheduler<'s> {
             syscall: DashMap::default(),
             syscall_suspend: BinaryHeap::default(),
             events,
-            owner_ctx: Cell::new(std::ptr::null()),
-            event_loop_ctx: Cell::new(std::ptr::null()),
         }
     }
 
     /// Get the name of this scheduler.
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    pub(crate) fn set_pool_ctx(&self, ctx: *const ()) {
-        self.owner_ctx.set(ctx);
-    }
-
-    pub(crate) fn set_event_loop_ctx(&self, ctx: *const ()) {
-        self.event_loop_ctx.set(ctx);
     }
 
     pub(crate) fn subscribe_event(
@@ -253,34 +273,6 @@ impl<'s> Scheduler<'s> {
         self.ready.push(coroutine);
     }
 
-    /// Inject the executing context into the coroutine local before resuming it.
-    /// Every resume overwrites the previous values, so a coroutine stolen by
-    /// another scheduler always observes the scheduler/pool/event-loop that is
-    /// actually running it.
-    fn bind_coroutine_context(&self, coroutine: &SchedulableCoroutine<'s>) {
-        let local = &coroutine.local;
-        _ = local.set_ptr(
-            CURRENT_SCHEDULER_KEY,
-            std::ptr::from_ref(self).cast::<c_void>(),
-        );
-        _ = local.set_ptr(
-            CURRENT_EVENT_BUS_KEY,
-            std::ptr::from_ref(self.events.as_ref()).cast::<c_void>(),
-        );
-        let pool_ctx = self.owner_ctx.get();
-        if pool_ctx.is_null() {
-            _ = local.remove_ptr(CURRENT_COROUTINE_POOL_KEY);
-        } else {
-            _ = local.set_ptr(CURRENT_COROUTINE_POOL_KEY, pool_ctx.cast());
-        }
-        let event_loop_ctx = self.event_loop_ctx.get();
-        if event_loop_ctx.is_null() {
-            _ = local.remove_ptr(CURRENT_EVENT_LOOP_KEY);
-        } else {
-            _ = local.set_ptr(CURRENT_EVENT_LOOP_KEY, event_loop_ctx.cast());
-        }
-    }
-
     /// Submit a raw coroutine, then the coroutine will be push into ready queue.
     ///
     /// Allow multiple threads to concurrently submit coroutine to the scheduler,
@@ -349,6 +341,18 @@ impl<'s> Scheduler<'s> {
         &mut self,
         timeout_time: u64,
     ) -> std::io::Result<(u64, HashMap<u64, Result<Option<usize>, &str>>)> {
+        let context = ContextPtr::new(std::ptr::from_ref(self));
+        self.try_timeout_schedule_with(timeout_time, &context)
+    }
+
+    /// Attempt to schedule coroutines before `timeout_time`, binding the
+    /// executing context of `context` (typically the outermost layer) into
+    /// each resumed coroutine's local.
+    pub(crate) fn try_timeout_schedule_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        timeout_time: u64,
+        context: &C,
+    ) -> std::io::Result<(u64, HashMap<u64, Result<Option<usize>, &str>>)> {
         let _bus = EventBus::enter_current(&self.events);
         let _current = Self::enter_current(self);
         let mut results = HashMap::new();
@@ -365,7 +369,7 @@ impl<'s> Scheduler<'s> {
                     warn!("Cancel coroutine:{} successfully !", co_id);
                     continue;
                 }
-                self.bind_coroutine_context(&coroutine);
+                context.bind_context(&coroutine.local);
                 _ = RUNNING_COROUTINES.insert(co_id, crate::signal::current_thread_id());
                 match coroutine.resume().inspect(|_| {
                     _ = RUNNING_COROUTINES.remove(&co_id);
