@@ -302,6 +302,27 @@ impl_hook!(
     POLL,
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
+#[cfg(target_os = "linux")]
+impl_hook!(
+    EPOLL_WAIT,
+    epoll_wait(
+        epfd: c_int,
+        events: *mut libc::epoll_event,
+        maxevents: c_int,
+        timeout: c_int,
+    ) -> c_int
+);
+#[cfg(target_os = "linux")]
+impl_hook!(
+    EPOLL_PWAIT,
+    epoll_pwait(
+        epfd: c_int,
+        events: *mut libc::epoll_event,
+        maxevents: c_int,
+        timeout: c_int,
+        sigmask: *const libc::sigset_t,
+    ) -> c_int
+);
 impl_hook!(
     PTHREAD_MUTEX_LOCK,
     pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int

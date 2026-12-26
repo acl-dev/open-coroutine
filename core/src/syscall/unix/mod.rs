@@ -757,12 +757,17 @@ macro_rules! impl_nio_write_iovec {
 syscall_mod!(
     accept4;
     renameat2;
+    epoll_wait;
+    epoll_pwait;
 );
 #[cfg(any(target_os = "linux", target_os = "android"))]
 syscall_mod!(
+    syscall;
     pread64;
     pwrite64;
     gettid;
+    ppoll;
+    pselect;
 );
 #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
 syscall_mod!(

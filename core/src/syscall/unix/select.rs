@@ -1,7 +1,8 @@
+use crate::common::constants::SLICE;
+use crate::common::{duration_from_timeval, duration_into_timeval, wait_slices};
 use crate::io::EventLoops;
 use libc::{fd_set, timeval};
 use std::ffi::c_int;
-use std::time::Duration;
 
 impl_unpreemptive_syscall!(
     SelectSyscall,
@@ -35,19 +36,20 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         if crate::syscall::is_bypass() {
             return self.inner.select(nfds, readfds, writefds, errorfds, timeout);
         }
-        // timeval is in microseconds; keep `t` in micros so the slice
-        // backoff below is not inflated by 1000x.
-        let mut t = if timeout.is_null() {
-            u64::MAX
+        // Invalid timevals are rejected like the kernel rejects them.
+        let mut budget = if timeout.is_null() {
+            None
         } else {
-            unsafe {
-                u64::try_from((*timeout).tv_sec)
-                    .expect("overflow")
-                    .saturating_mul(1_000_000)
-                    .saturating_add(u64::try_from((*timeout).tv_usec).expect("overflow"))
+            // SAFETY: `timeout` is non-null and points at the caller's timeval.
+            match duration_from_timeval(unsafe { &*timeout }) {
+                Ok(budget) => Some(budget),
+                Err(errno) => {
+                    crate::syscall::set_errno(errno);
+                    return -1;
+                }
             }
         };
-        let mut o = timeval {
+        let mut zero = timeval {
             tv_sec: 0,
             tv_usec: 0,
         };
@@ -61,23 +63,19 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
         if !errorfds.is_null() {
             s[2] = unsafe { *errorfds };
         }
-        let mut x = 1;
+        let mut slices = wait_slices(budget, SLICE);
         let mut r;
-        // just check select every x ms
         loop {
-            r = self
-                .inner
-                .select(nfds, readfds, writefds, errorfds, &raw mut o);
-            if r != 0 || t == 0 {
+            r = self.inner.select(nfds, readfds, writefds, errorfds, &raw mut zero);
+            if r != 0 {
                 break;
             }
-            let wait_micros = t.min(x * 1_000);
-            _ = EventLoops::wait_event(Some(Duration::from_micros(wait_micros)));
-            if t != u64::MAX {
-                t = t.saturating_sub(wait_micros);
-            }
-            if x < 16 {
-                x <<= 1;
+            let Some(wait) = slices.next() else {
+                break;
+            };
+            _ = EventLoops::wait_event(Some(wait));
+            if let Some(left) = budget.as_mut() {
+                *left = left.saturating_sub(wait);
             }
 
             if !readfds.is_null() {
@@ -89,8 +87,17 @@ impl<I: SelectSyscall> SelectSyscall for NioSelectSyscall<I> {
             if !errorfds.is_null() {
                 unsafe { *errorfds = s[2] };
             }
-            o.tv_sec = 0;
-            o.tv_usec = 0;
+            zero.tv_sec = 0;
+            zero.tv_usec = 0;
+        }
+        // Linux select writes the unslept time back through `timeout` on
+        // every non-error return (including timeout, which writes zero).
+        if r >= 0
+            && let Some(left) = budget
+            && !timeout.is_null()
+        {
+            // SAFETY: `timeout` is non-null and points at the caller's timeval.
+            duration_into_timeval(left, unsafe { &mut *timeout });
         }
         r
     }
