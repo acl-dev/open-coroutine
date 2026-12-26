@@ -484,7 +484,7 @@ where
                     CoroutineState::Running => {
                         if Suspender::<Yield, Param>::is_cancel() {
                             self.cancel()?;
-                            return Ok(CoroutineState::Cancelled);
+                            return Ok(CoroutineState::Canceled);
                         }
                         let timestamp = Suspender::<Yield, Param>::timestamp();
                         self.suspend(y, timestamp)?;

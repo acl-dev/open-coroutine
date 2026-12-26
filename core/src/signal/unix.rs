@@ -65,3 +65,54 @@ pub(super) fn unblock_signal(signal: Signal) -> io::Result<()> {
     }
     Ok(())
 }
+
+pub(crate) struct SignalGuard {
+    previous: libc::sigset_t,
+    blocked: bool,
+}
+
+impl Drop for SignalGuard {
+    fn drop(&mut self) {
+        if self.blocked {
+            // SAFETY: `previous` was written by pthread_sigmask on success.
+            // Call the real entry point directly so unmasking never re-enters
+            // the syscall hook from inside a syscall layer.
+            let _ = unsafe {
+                (*crate::common::constants::unix::pthread_sigmask)(
+                    libc::SIG_SETMASK,
+                    &raw const self.previous,
+                    std::ptr::null_mut(),
+                )
+            };
+        }
+    }
+}
+
+/// Blocks `signals` on the calling thread until the returned guard drops.
+pub(super) fn block_signals(signals: &[Signal]) -> SignalGuard {
+    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+    let mut previous: libc::sigset_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `set` and `previous` are valid writable `sigset_t` storage.
+    let mut valid = !signals.is_empty()
+        && unsafe { (*crate::common::constants::unix::sigemptyset)(&raw mut set) == 0 };
+    for signal in signals {
+        if !valid {
+            break;
+        }
+        let os_signal: libc::c_int = (*signal).into();
+        valid =
+            unsafe { (*crate::common::constants::unix::sigaddset)(&raw mut set, os_signal) == 0 };
+    }
+    let mut blocked = false;
+    if valid {
+        let err = unsafe {
+            (*crate::common::constants::unix::pthread_sigmask)(
+                libc::SIG_BLOCK,
+                &raw const set,
+                &raw mut previous,
+            )
+        };
+        blocked = err == 0;
+    }
+    SignalGuard { previous, blocked }
+}
