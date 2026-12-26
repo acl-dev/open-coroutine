@@ -220,7 +220,13 @@ fn coroutine_preemptive() -> std::io::Result<()> {
         .name("preemptive".to_string())
         .spawn(move || {
             let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
-            match coroutine.resume()? {
+            // The coroutine needs a value to yield when it is preempted, so it
+            // is resumed through the preemption entry.
+            match coroutine.resume_with_preempt_after(
+                (),
+                open_coroutine_core::common::constants::PREEMPT_THRESHOLD,
+                (),
+            )? {
                 CoroutineState::Suspend((), 0) => {
                     assert_eq!(CoroutineState::Suspend((), 0), coroutine.state());
                 }
@@ -322,6 +328,9 @@ fn coroutine_cancel() -> std::io::Result<()> {
         .name("cancel".to_string())
         .spawn(move || {
             let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
+            // An external cancellation suspends the coroutine, which needs a
+            // value to yield, so it is provided before the coroutine runs.
+            coroutine.set_cancel_yield(());
             assert_eq!(CoroutineState::Canceled, coroutine.resume()?);
             assert_eq!(CoroutineState::Canceled, coroutine.state());
             // should execute to here

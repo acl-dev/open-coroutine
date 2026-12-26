@@ -1,6 +1,7 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{
-    CURRENT_EVENT_BUS_KEY, CURRENT_SCHEDULER_KEY, CoroutineState, OWNER_CTX_KEY, SyscallState,
+    CURRENT_EVENT_BUS_KEY, CURRENT_SCHEDULER_KEY, CoroutineState, OWNER_CTX_KEY, PREEMPT_THRESHOLD,
+    SyscallState,
 };
 use crate::common::event::{self, EventBus, Filter, Subscriber, SubscriptionGuard};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
@@ -250,12 +251,15 @@ impl<'s> Scheduler<'s> {
         priority: Option<c_longlong>,
         owner_ctx: *const (),
     ) -> std::io::Result<u64> {
-        let co = co!(
+        let mut co = co!(
             Some(format!("{}@{}", self.name(), uuid::Uuid::new_v4())),
             f,
             Some(stack_size.unwrap_or(self.stack_size())),
             priority
         )?;
+        // The coroutine yields `()` when it is cancelled, so an external
+        // cancellation (SIGVTALRM) can suspend it right away.
+        co.set_cancel_yield(());
         Ok(self.register_co(co, owner_ctx))
     }
 
@@ -371,9 +375,14 @@ impl<'s> Scheduler<'s> {
                 }
                 context.bind_context(&coroutine.local);
                 _ = RUNNING_COROUTINES.insert(co_id, crate::signal::current_thread_id());
-                match coroutine.resume().inspect(|_| {
-                    _ = RUNNING_COROUTINES.remove(&co_id);
-                })? {
+                // Resume with a preemption value, so the monitor can preempt
+                // the coroutine while it runs: the value is what the
+                // coroutine yields when it is preempted.
+                match coroutine
+                    .resume_with_preempt_after((), PREEMPT_THRESHOLD, ())
+                    .inspect(|_| {
+                        _ = RUNNING_COROUTINES.remove(&co_id);
+                    })? {
                     CoroutineState::Syscall((), _, state) => {
                         //挂起协程到系统调用表
                         //如果已包含，说明当前系统调用还有上层父系统调用，因此直接忽略插入结果

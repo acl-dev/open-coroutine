@@ -38,8 +38,10 @@ struct NotifySlot {
     running_since: AtomicU64,
     /// Preemption threshold of the running coroutine, in `now()` units.
     threshold_ns: AtomicU64,
-    /// Whether the running coroutine takes part in preemption.
-    preemptible: AtomicBool,
+    /// Whether the running coroutine has a preemption value left. Without one
+    /// it cannot be preempted, and the monitor must not signal the thread —
+    /// otherwise the coroutine would be interrupted for nothing.
+    has_value: AtomicBool,
 }
 
 impl NotifySlot {
@@ -49,7 +51,7 @@ impl NotifySlot {
             running_id: AtomicU64::new(0),
             running_since: AtomicU64::new(0),
             threshold_ns: AtomicU64::new(0),
-            preemptible: AtomicBool::new(false),
+            has_value: AtomicBool::new(false),
         }
     }
 }
@@ -165,7 +167,7 @@ impl Monitor {
                     // 只对处于Running且超过阈值的协程发信号：协程一旦进入
                     //Syscall/Suspend/Complete就不再被抢占，避免信号打断系统调用。
                     let running_id = slot.running_id.load(Ordering::Acquire);
-                    if running_id == 0 || !slot.preemptible.load(Ordering::Acquire) {
+                    if running_id == 0 || !slot.has_value.load(Ordering::Acquire) {
                         continue;
                     }
                     let running_since = slot.running_since.load(Ordering::Acquire);
@@ -317,15 +319,22 @@ pub(crate) fn ensure_started() -> std::io::Result<()> {
 /// Publish the preemption facts of the coroutine that runs on this thread.
 ///
 /// `threshold_ns` is the time the coroutine may run before the monitor
-/// preempts it, `preemptible` tells whether the monitor may preempt it at
-/// all. Only the coroutine that currently runs on this thread may publish,
-/// so a nested coroutine never disturbs the running state.
-pub(crate) fn publish_span(threshold_ns: u64, preemptible: bool) {
+/// preempts it, `has_value` tells whether the coroutine has a preemption
+/// value left — without one it cannot be preempted.
+pub(crate) fn publish_span(threshold_ns: u64, has_value: bool) {
     let Some(slot) = Monitor::current_slot() else {
         return;
     };
     slot.threshold_ns.store(threshold_ns, Ordering::Release);
-    slot.preemptible.store(preemptible, Ordering::Release);
+    slot.has_value.store(has_value, Ordering::Release);
+}
+
+/// Publish that the running coroutine has no preemption value left.
+pub(crate) fn publish_no_value() {
+    let Some(slot) = Monitor::current_slot() else {
+        return;
+    };
+    slot.has_value.store(false, Ordering::Release);
 }
 
 /// Publish that the coroutine `id` entered `Running` at `since`.
@@ -333,7 +342,7 @@ pub(crate) fn publish_running(id: u64, since: u64) {
     let Some(slot) = Monitor::current_slot() else {
         return;
     };
-    if crate::coroutine::current_co_id() != id {
+    if crate::coroutine::current_co().id != id {
         return;
     }
     slot.running_id.store(id, Ordering::Release);
@@ -345,7 +354,7 @@ pub(crate) fn publish_not_running(id: u64) {
     let Some(slot) = Monitor::current_slot() else {
         return;
     };
-    if crate::coroutine::current_co_id() != id {
+    if crate::coroutine::current_co().id != id {
         return;
     }
     slot.running_id.store(0, Ordering::Release);
@@ -366,8 +375,8 @@ pub(crate) fn should_preempt_now() -> bool {
     if running_id == 0 || slot.running_since.load(Ordering::Acquire) == 0 {
         return false;
     }
-    if !slot.preemptible.load(Ordering::Acquire) {
+    if !slot.has_value.load(Ordering::Acquire) {
         return false;
     }
-    crate::coroutine::current_co_id() == running_id
+    crate::coroutine::current_co().id == running_id
 }

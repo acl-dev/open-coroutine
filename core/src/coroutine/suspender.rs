@@ -55,7 +55,11 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
     }
 
     /// Cancel the execution of the coroutine.
-    pub fn cancel(&self) -> ! {
+    ///
+    /// `value` is yielded while the coroutine is cancelled. The resumer never
+    /// sees it — `raw_resume` reports `CoroutineState::Canceled` instead — so
+    /// it only has to be a valid value of the coroutine's `Yield` type.
+    pub fn cancel_with(&self, value: Yield) -> ! {
         CANCEL.with(|s| unsafe {
             s.as_ptr()
                 .as_mut()
@@ -67,7 +71,7 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
                 })
                 .push_front(true);
         });
-        _ = self.suspend_with(unsafe { std::mem::zeroed() });
+        _ = self.suspend_with(value);
         unreachable!()
     }
 
@@ -104,6 +108,13 @@ impl<Param> Suspender<'_, Param, ()> {
     pub fn until(&self, timestamp: u64) -> Param {
         self.until_with((), timestamp)
     }
+
+    /// Cancel the execution of the coroutine.
+    ///
+    /// see the `cancel_with` documents.
+    pub fn cancel(&self) -> ! {
+        self.cancel_with(())
+    }
 }
 
 #[cfg(unix)]
@@ -115,9 +126,10 @@ pub(crate) extern "C" fn on_cancel(
     use crate::signal::{Signal, unblock_signal};
     //删除对SIGVTALRM信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
     unblock_signal(Signal::Cancel).expect("Failed to remove SIGVTALRM signal mask!");
-    if let Some(suspender) = Suspender::<(), ()>::current() {
-        suspender.cancel();
-    }
+    // The running coroutine cancels itself through its type-erased cancel
+    // function, which knows its own `Yield` type and yields the cancellation
+    // value it was given.
+    crate::coroutine::cancel_current();
 }
 
 #[cfg(feature = "korosensei")]

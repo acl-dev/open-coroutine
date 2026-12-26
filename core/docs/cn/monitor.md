@@ -44,13 +44,41 @@ fn main() -> std::io::Result<()> {
     let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
     assert_eq!(
         CoroutineState::Suspend((), 0),
-        coroutine.resume_with_preempt_after((), Duration::from_millis(100))?
+        coroutine.resume_with_preempt_after((), Duration::from_millis(100), ())?
     );
     Ok(())
 }
 ```
 
-`preemptive`特性下，只有协程的恢复参数与让出值都是`()`时才会参与抢占——只有这类协程的`suspender`能被抢占信号安全地读回并挂起。`resume_with_preempt_after`可以按次恢复指定抢占阈值，未指定时为10ms。
+### 抢占时的让出值
+
+抢占需要协程让出一个值：恢复方会收到它（`CoroutineState::Suspend(value, _)`），因此恢复协程时要提供这个值。
+`Coroutine::resume_with_preempt_after(arg, threshold, value)`按次恢复并指定抢占阈值（默认10ms），`value`就是被抢占时让出的值。
+
+协程的`Param`/`Yield`/`Return`可以是任意类型——抢占与取消都通过协程自身单态化出来的类型擦除入口完成，不会把协程指针强转成某个具体类型。
+
+```rust,no_run
+use open_coroutine_core::co;
+use open_coroutine_core::common::constants::CoroutineState;
+use open_coroutine_core::coroutine::Coroutine;
+use open_coroutine_core::coroutine::suspender::Suspender;
+use std::time::Duration;
+
+fn main() -> std::io::Result<()> {
+    // 让出值类型任意：这里是 u32
+    let mut coroutine: Coroutine<(), u32, ()> = co!(|_: &Suspender<(), u32>, ()| { loop {} })?;
+    // 被抢占时协程让出 42，恢复方收到它
+    assert_eq!(
+        CoroutineState::Suspend(42, 0),
+        coroutine.resume_with_preempt_after((), Duration::from_millis(10), 42u32)?
+    );
+    Ok(())
+}
+```
+
+取消同理需要让出值，但取消的值恢复方看不到（协程会被标记为`Canceled`）：
+`Suspender::cancel_with(value)`由协程自己提供；外部取消（SIGVTALRM）则在协程首次恢复前用
+`Coroutine::set_cancel_yield(value)`写入。
 
 ## 为什么需要抢占？
 

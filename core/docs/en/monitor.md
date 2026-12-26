@@ -46,15 +46,43 @@ fn main() -> std::io::Result<()> {
     let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
     assert_eq!(
         CoroutineState::Suspend((), 0),
-        coroutine.resume_with_preempt_after((), Duration::from_millis(100))?
+        coroutine.resume_with_preempt_after((), Duration::from_millis(100), ())?
     );
     Ok(())
 }
 ```
 
-With the `preemptive` feature only coroutines whose resume argument and yield value are both `()` take part in
-preemption — only for those the `suspender` can be read back safely by the preempt signal and used to suspend the
-coroutine. `resume_with_preempt_after` sets the preemption threshold for a single resume; it defaults to 10ms.
+### The value yielded when a coroutine is preempted
+
+A preemption needs the coroutine to yield a value: the resumer receives it (`CoroutineState::Suspend(value, _)`), so
+the value has to be provided when the coroutine is resumed. `Coroutine::resume_with_preempt_after(arg, threshold,
+value)` resumes with a preemption threshold (10ms by default) and the value the coroutine yields when it is preempted.
+
+A coroutine's `Param`, `Yield` and `Return` may be any type — preemption and cancellation go through type-erased
+entries generated in the coroutine's own monomorphization, so no coroutine pointer is ever cast to a concrete type.
+
+```rust,no_run
+use open_coroutine_core::co;
+use open_coroutine_core::common::constants::CoroutineState;
+use open_coroutine_core::coroutine::Coroutine;
+use open_coroutine_core::coroutine::suspender::Suspender;
+use std::time::Duration;
+
+fn main() -> std::io::Result<()> {
+    // Any yield type: u32 here
+    let mut coroutine: Coroutine<(), u32, ()> = co!(|_: &Suspender<(), u32>, ()| { loop {} })?;
+    // The coroutine yields 42 when it is preempted, and the resumer gets it
+    assert_eq!(
+        CoroutineState::Suspend(42, 0),
+        coroutine.resume_with_preempt_after((), Duration::from_millis(10), 42u32)?
+    );
+    Ok(())
+}
+```
+
+A cancellation needs a value as well, but the resumer never sees it (the coroutine is reported as `Canceled`):
+`Suspender::cancel_with(value)` provides it from the coroutine itself; an external cancellation (SIGVTALRM) uses
+`Coroutine::set_cancel_yield(value)`, written before the coroutine first runs.
 
 ## Why preempt?
 

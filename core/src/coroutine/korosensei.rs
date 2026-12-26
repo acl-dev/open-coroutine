@@ -30,6 +30,15 @@ pub struct Coroutine<'c, Param, Yield, Return> {
     stack_infos: UnsafeCell<VecDeque<StackInfo>>,
     pub(crate) local: CoroutineLocal<'c>,
     pub(crate) priority: Option<c_longlong>,
+    /// The value the coroutine yields when the monitor preempts it. The
+    /// resumer receives it (`CoroutineState::Suspend(value, _)`), so it is
+    /// provided by whoever resumes the coroutine. `None` means the coroutine
+    /// is not preemptible.
+    pub(crate) preempt_yield: Cell<Option<Yield>>,
+    /// The value the coroutine yields when it is cancelled. The resumer never
+    /// sees it — `raw_resume` drops it and reports `CoroutineState::Canceled`
+    /// — so it only has to be a valid value of `Yield`.
+    pub(crate) cancel_yield: Cell<Option<Yield>>,
 }
 
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
@@ -461,6 +470,8 @@ where
             state: Cell::new(CoroutineState::Ready),
             local: CoroutineLocal::default(),
             priority,
+            preempt_yield: Cell::new(None),
+            cancel_yield: Cell::new(None),
         };
         Ok(co)
     }
