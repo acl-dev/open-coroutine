@@ -126,8 +126,8 @@ impl<'p> CoroutinePool<'p> {
         max_size: usize,
         keep_alive_time: u64,
     ) -> Self {
-        let mut workers = Scheduler::new(name, stack_size);
-        workers.add_listener(CoroutineCreator::default());
+        let workers = Scheduler::new(name, stack_size);
+        _ = workers.subscribe(CoroutineCreator::default());
         CoroutinePool {
             state: AtomicPoolState::new(PoolState::Running),
             workers,

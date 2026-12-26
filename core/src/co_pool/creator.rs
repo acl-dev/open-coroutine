@@ -1,22 +1,16 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::constants::CoroutineState;
-use crate::coroutine::listener::Listener;
-use crate::coroutine::local::CoroutineLocal;
-use crate::scheduler::SchedulableCoroutineState;
+use crate::common::event_bus::EventSubscriber;
+use crate::coroutine::event::CoroutineStateChanged;
 use std::sync::atomic::Ordering;
 
 #[repr(C)]
 #[derive(Debug, Default)]
 pub(crate) struct CoroutineCreator {}
 
-impl Listener<(), Option<usize>> for CoroutineCreator {
-    fn on_state_changed(
-        &self,
-        _: &CoroutineLocal,
-        _: SchedulableCoroutineState,
-        new_state: SchedulableCoroutineState,
-    ) {
-        match new_state {
+impl EventSubscriber<CoroutineStateChanged<(), Option<usize>>> for CoroutineCreator {
+    fn on_event(&self, event: &CoroutineStateChanged<(), Option<usize>>) {
+        match event.new_state {
             CoroutineState::Suspend((), _) | CoroutineState::Syscall((), _, _) => {
                 if let Some(pool) = CoroutinePool::current() {
                     _ = pool.try_grow();

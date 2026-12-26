@@ -1,13 +1,13 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, SyscallState};
+use crate::common::event_bus::{Event, EventBus, EventSubscriber, EventSubscription};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
 use crate::coroutine::Coroutine;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::suspender::Suspender;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap};
 use std::ffi::c_longlong;
 use std::io::Error;
 use std::sync::LazyLock;
@@ -89,7 +89,7 @@ static CANCEL_COROUTINES: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 pub struct Scheduler<'s> {
     name: String,
     stack_size: AtomicUsize,
-    listeners: VecDeque<&'s dyn Listener<(), Option<usize>>>,
+    events: EventBus,
     #[doc = include_str!("../docs/en/ordered-work-steal.md")]
     ready: OrderedLocalQueue<'s, SchedulableCoroutine<'s>>,
     suspend: BinaryHeap<SuspendItem<'s>>,
@@ -147,7 +147,7 @@ impl<'s> Scheduler<'s> {
         Scheduler {
             name,
             stack_size: AtomicUsize::new(stack_size),
-            listeners: VecDeque::new(),
+            events: EventBus::new(),
             ready: BeanFactory::get_or_default::<OrderedWorkStealQueue<SchedulableCoroutine>>(
                 crate::common::constants::COROUTINE_GLOBAL_QUEUE_BEAN,
             )
@@ -190,9 +190,9 @@ impl<'s> Scheduler<'s> {
         )?)
     }
 
-    /// Add a listener to this scheduler.
-    pub fn add_listener(&mut self, listener: impl Listener<(), Option<usize>> + 's) {
-        self.listeners.push_back(Box::leak(Box::new(listener)));
+    /// Subscribe to events published by coroutines scheduled here.
+    pub fn subscribe<E: Event>(&self, subscriber: impl EventSubscriber<E>) -> EventSubscription {
+        self.events.subscribe(subscriber)
     }
 
     /// Submit a raw coroutine, then the coroutine will be push into ready queue.
@@ -200,9 +200,7 @@ impl<'s> Scheduler<'s> {
     /// Allow multiple threads to concurrently submit coroutine to the scheduler,
     /// but only allow one thread to execute scheduling.
     pub fn submit_raw_co(&self, mut co: SchedulableCoroutine<'s>) -> std::io::Result<u64> {
-        for listener in self.listeners.clone() {
-            co.add_raw_listener(listener);
-        }
+        co.set_scheduler_events(self.events.clone());
         let co_id = co.id;
         self.ready.push(co);
         Ok(co_id)
