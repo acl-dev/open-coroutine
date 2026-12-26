@@ -40,6 +40,7 @@ where
         let (kind, new_tag) = state_parts(&new_state);
         let (_, old_tag) = state_parts(&old_state);
         let local = &self.local;
+        #[allow(unused_variables)]
         if let Err(err) = event::publish(&Event {
             kind,
             co_id: self.id,

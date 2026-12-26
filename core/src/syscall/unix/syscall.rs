@@ -122,6 +122,7 @@ impl<I: Syscall> Syscall for SyscallFacade<I> {
 /// errno to match.
 /// The kernel `pselect6` sixth argument: a pointer to this pair — the
 /// `sigset_t` pointer followed by its size in bytes.
+#[cfg(target_pointer_width = "64")]
 #[repr(C)]
 struct SigsetArgpack {
     sigmask: *const libc::sigset_t,

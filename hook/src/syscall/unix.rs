@@ -257,6 +257,15 @@ impl_hook!(
         abstime: *const timespec,
     ) -> c_int
 );
+#[cfg(target_vendor = "apple")]
+impl_hook!(
+    PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
+    pthread_cond_timedwait_relative_np(
+        cond: *mut pthread_cond_t,
+        lock: *mut pthread_mutex_t,
+        reltime: *const timespec,
+    ) -> c_int
+);
 impl_hook!(
     PTHREAD_MUTEX_TRYLOCK,
     pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int

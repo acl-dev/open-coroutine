@@ -780,6 +780,12 @@ syscall_mod!(
 syscall_mod!(
     statx;
 );
+// std's `Condvar::wait_timeout` on Apple waits with a relative timeout via
+// this non-standard entry point instead of `pthread_cond_timedwait`.
+#[cfg(target_vendor = "apple")]
+syscall_mod!(
+    pthread_cond_timedwait_relative_np;
+);
 syscall_mod!(
     abort;
     accept;

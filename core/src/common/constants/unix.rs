@@ -176,6 +176,14 @@ impl_real_syscall!(
         abstime: *const timespec,
     ) -> c_int
 );
+#[cfg(target_vendor = "apple")]
+impl_real_syscall!(
+    pthread_cond_timedwait_relative_np(
+        cond: *mut pthread_cond_t,
+        lock: *mut pthread_mutex_t,
+        reltime: *const timespec,
+    ) -> c_int
+);
 impl_real_syscall!(close(fd: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -294,7 +302,7 @@ impl_real_syscall!(syscall(number: c_long, ...) -> c_long);
 /// for the hook registry or `dlsym` to find — the real entry is
 /// `syscall(SYS_futex, ...)` itself.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(trivial_numeric_casts)]
 unsafe extern "C-unwind" fn syscall_futex(
     uaddr: *mut u32,
     op: c_int,
@@ -303,18 +311,22 @@ unsafe extern "C-unwind" fn syscall_futex(
     uaddr2: *mut u32,
     val3: u32,
 ) -> c_int {
-    // SAFETY: forwards the six kernel-ABI slots to the real `syscall`
-    // entry point; the kernel reads exactly what `SYS_futex` declares.
+    // SAFETY: forwards the six kernel-ABI arguments to the real `syscall`
+    // entry point with their natural C types (`c_long` is `i32` on 32-bit
+    // targets, so neither `u32 -> c_long` `From` nor `c_long -> c_int` `as`
+    // is uniform across word sizes); the kernel reads exactly what
+    // `SYS_futex` declares.
     unsafe {
-        (*syscall)(
+        c_int::try_from((*syscall)(
             libc::SYS_futex,
-            uaddr as c_long,
-            c_long::from(op),
-            c_long::from(val),
-            timeout as c_long,
-            uaddr2 as c_long,
-            c_long::from(val3),
-        ) as c_int
+            uaddr,
+            op,
+            val,
+            timeout,
+            uaddr2,
+            val3,
+        ))
+        .expect("syscall result overflow")
     }
 }
 #[cfg(any(target_os = "linux", target_os = "android"))]
