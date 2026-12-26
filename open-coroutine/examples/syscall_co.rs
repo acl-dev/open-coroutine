@@ -10,16 +10,17 @@ pub fn main() {
     syscall_test();
 }
 
+#[allow(warnings)]
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn syscall_test() {
     // Dispatch arm: `SYS_getpid` forwards to the `getpid` dispatch entry.
     let pid = unsafe { libc::syscall(libc::SYS_getpid) };
-    assert_eq!(pid, i64::from(unsafe { libc::getpid() }));
+    assert_eq!(pid, unsafe { libc::getpid() } as _);
 
     // Passthrough: `SYS_getppid` has no dispatch entry and must reach the
     // real `syscall` untouched.
     let ppid = unsafe { libc::syscall(libc::SYS_getppid) };
-    assert_eq!(ppid, i64::from(unsafe { libc::getppid() }));
+    assert_eq!(ppid, unsafe { libc::getppid() } as _);
 
     // Dispatch arm with pointer arguments.
     let req = libc::timespec {
