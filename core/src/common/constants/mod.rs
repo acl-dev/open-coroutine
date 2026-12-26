@@ -89,6 +89,10 @@ pub enum SyscallName {
     nanosleep,
     poll,
     select,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    ppoll,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pselect,
     #[cfg(target_os = "linux")]
     accept4,
     #[cfg(target_os = "linux")]
@@ -187,6 +191,7 @@ pub enum SyscallName {
     #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
     tgkill,
     getpid,
+    pthread_cond_wait,
     pthread_cond_timedwait,
     pthread_mutex_trylock,
     pthread_mutex_lock,
@@ -207,6 +212,15 @@ pub enum SyscallName {
     WSAPoll,
     #[cfg(unix)]
     fcntl,
+    /// Raw `libc::syscall` entry point — registry key for the generic
+    /// syscall interpose on Linux/Android, not a dispatchable syscall.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    syscall,
+    /// `futex` has no libc symbol — it is reachable only through
+    /// `syscall(SYS_futex, ...)`; nothing is ever registered under this
+    /// name and its real entry is the generic `syscall` trampoline.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    futex,
     /// panic!
     #[cfg(unix)]
     abort,
@@ -364,8 +378,8 @@ pub enum CoroutineState<Y, R> {
     Suspend(Y, u64),
     ///The coroutine enters the syscall.
     Syscall(Y, SyscallName, SyscallState),
-    /// The coroutine cancelled.
-    Cancelled,
+    /// The coroutine canceled.
+    Canceled,
     /// The coroutine completed with a return value.
     Complete(R),
     /// The coroutine completed with an error message.

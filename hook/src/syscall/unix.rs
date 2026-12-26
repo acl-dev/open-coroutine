@@ -250,6 +250,10 @@ impl_hook!(
     sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
 );
 impl_hook!(
+    PTHREAD_COND_WAIT,
+    pthread_cond_wait(cond: *mut pthread_cond_t, lock: *mut pthread_mutex_t) -> c_int
+);
+impl_hook!(
     PTHREAD_COND_TIMEDWAIT,
     pthread_cond_timedwait(
         cond: *mut pthread_cond_t,
@@ -294,12 +298,10 @@ impl_hook!(
         flags: c_uint,
     ) -> c_int
 );
-
 impl_hook!(
     POLL,
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
-
 impl_hook!(
     PTHREAD_MUTEX_LOCK,
     pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
@@ -308,7 +310,6 @@ impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
 );
-
 // Panic-path coverage: stat family, mmap family and signal entry points used
 // by the panic hook, unwind and abort paths.
 impl_hook!(
@@ -396,7 +397,6 @@ impl_unwind_hook!(
     UNWIND_RAISE_EXCEPTION,
     _Unwind_RaiseException(exception: *mut c_void) -> c_int
 );
-
 // `std::backtrace` frame walking (libunwind/libgcc). `_Unwind_Backtrace`
 // drives the walk; the accessors are called from its callback (and so are
 // reentrant bypasses while that hook is active).
@@ -408,7 +408,6 @@ impl_unwind_hook!(
         trace_argument: *mut c_void,
     ) -> c_int
 );
-
 #[cfg(all(
     unix,
     not(any(
@@ -422,7 +421,6 @@ impl_unwind_hook!(
     ))
 ))]
 impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
-
 #[cfg(all(
     unix,
     not(any(
@@ -437,13 +435,11 @@ impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
     not(all(target_os = "linux", target_arch = "s390x"))
 ))]
 impl_unwind_hook!(UNWIND_GET_CFA, _Unwind_GetCFA(ctx: *mut c_void) -> usize);
-
 #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
 impl_unwind_hook!(
     UNWIND_GET_GR,
     _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
 );
-
 #[cfg(all(
     unix,
     not(any(
@@ -460,7 +456,6 @@ impl_unwind_hook!(
     UNWIND_FIND_ENCLOSING_FUNCTION,
     _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
 );
-
 #[cfg(all(
     unix,
     any(

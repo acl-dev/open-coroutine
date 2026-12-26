@@ -102,6 +102,28 @@ pub(crate) fn unblock_signal(signal: Signal) -> std::io::Result<()> {
     platform::unblock_signal(signal)
 }
 
+/// Blocks the runtime's own preemption (`Signal::Preempt`) and cancellation
+/// (`Signal::Cancel`) signals on the calling thread until dropped.
+///
+/// A POSIX condition-variable wait interrupted by a signal may return `0`
+/// (indistinguishable from a real `cond_signal` wakeup) rather than `EINTR` —
+/// on macOS `pthread_cond_timedwait_relative_np` does exactly this. Masking
+/// the runtime's signals around a slice of the blocking inner wait keeps our
+/// own preemption signals from being mistaken for a condition notification.
+/// All other signals remain deliverable.
+#[cfg(unix)]
+pub(crate) use unix::SignalGuard;
+
+#[cfg(unix)]
+pub(crate) fn block_internal_signals() -> SignalGuard {
+    platform::block_signals(&[Signal::Preempt, Signal::Cancel])
+}
+
+#[cfg(unix)]
+pub(crate) fn block_signals(signals: &[Signal]) -> SignalGuard {
+    unix::block_signals(signals)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

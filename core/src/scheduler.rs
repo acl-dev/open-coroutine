@@ -308,7 +308,7 @@ impl<'s> Scheduler<'s> {
                             self.ready.push(coroutine);
                         }
                     }
-                    CoroutineState::Cancelled => {}
+                    CoroutineState::Canceled => {}
                     CoroutineState::Complete(result) => {
                         assert!(
                             results.insert(co_id, Ok(result)).is_none(),

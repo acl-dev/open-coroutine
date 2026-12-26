@@ -322,8 +322,8 @@ fn coroutine_cancel() -> std::io::Result<()> {
         .name("cancel".to_string())
         .spawn(move || {
             let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
-            assert_eq!(CoroutineState::Cancelled, coroutine.resume()?);
-            assert_eq!(CoroutineState::Cancelled, coroutine.state());
+            assert_eq!(CoroutineState::Canceled, coroutine.resume()?);
+            assert_eq!(CoroutineState::Canceled, coroutine.state());
             // should execute to here
             let (lock, cvar) = &*pair2;
             let mut pending = lock.lock().unwrap();
