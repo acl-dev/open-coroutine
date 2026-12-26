@@ -1,3 +1,4 @@
+use crate::common::constants::SLICE;
 use crate::common::now;
 use crate::io::EventLoops;
 use libc::{pthread_cond_t, pthread_mutex_t, timespec};
@@ -31,13 +32,6 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
         lock: *mut pthread_mutex_t,
         abstime: *const timespec,
     ) -> c_int {
-        fn wait_time(left_time: u64) -> u64 {
-            if left_time > 10_000_000 {
-                10_000_000
-            } else {
-                left_time
-            }
-        }
         if crate::syscall::is_bypass() {
             return self.inner.pthread_cond_timedwait(cond, lock, abstime);
         }
@@ -63,34 +57,32 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
                 ).as_nanos()
             ).unwrap_or(u64::MAX)
         };
+        let slice = u64::try_from(SLICE.as_nanos()).unwrap_or(u64::MAX);
         loop {
             let mut left_time = abstimeout.saturating_sub(now());
-            if 0 == left_time {
+            if left_time == 0 {
                 return libc::ETIMEDOUT;
             }
-            let next_timeout = now().saturating_add(wait_time(left_time));
-            let r = self.inner.pthread_cond_timedwait(
-                cond,
-                lock,
-                &timespec {
-                    tv_sec: next_timeout.saturating_div(1_000_000_000).try_into().expect("overflow"),
-                    tv_nsec: next_timeout.wrapping_rem(1_000_000_000).try_into().expect("overflow"),
-                },
-            );
+            let next_timeout = now().saturating_add(left_time.min(slice));
+            let r = unsafe {
+                (*crate::common::constants::unix::pthread_cond_timedwait)(
+                    cond,
+                    lock,
+                    &timespec {
+                        tv_sec: next_timeout.saturating_div(1_000_000_000).try_into().expect("overflow"),
+                        tv_nsec: next_timeout.wrapping_rem(1_000_000_000).try_into().expect("overflow"),
+                    },
+                )
+            };
             if libc::ETIMEDOUT != r {
                 return r;
             }
             left_time = abstimeout.saturating_sub(now());
-            if 0 == left_time {
+            if left_time == 0 {
                 return libc::ETIMEDOUT;
             }
-            let wait_time = wait_time(left_time);
-            if EventLoops::wait_event(Some(Duration::new(
-                wait_time / 1_000_000_000,
-                wait_time.wrapping_rem(1_000_000_000).try_into().expect("overflow"),
-            )))
-            .is_err()
-            {
+            let wait_time = Duration::from_nanos(left_time.min(slice));
+            if EventLoops::wait_event(Some(wait_time)).is_err() {
                 return r;
             }
         }

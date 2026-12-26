@@ -796,6 +796,7 @@ syscall_mod!(
     poll;
     pread;
     preadv;
+    pthread_cond_wait;
     pthread_cond_timedwait;
     pthread_mutex_lock;
     pthread_mutex_trylock;

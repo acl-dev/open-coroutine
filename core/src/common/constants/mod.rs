@@ -206,6 +206,7 @@ pub enum SyscallName {
     #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
     tgkill,
     getpid,
+    pthread_cond_wait,
     pthread_cond_timedwait,
     #[cfg(target_vendor = "apple")]
     pthread_cond_timedwait_relative_np,

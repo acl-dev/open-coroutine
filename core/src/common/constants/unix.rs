@@ -170,6 +170,9 @@ impl_real_syscall!(writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_
 impl_real_syscall!(pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
 impl_real_syscall!(sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t);
 impl_real_syscall!(
+    pthread_cond_wait(cond: *mut pthread_cond_t, lock: *mut pthread_mutex_t) -> c_int
+);
+impl_real_syscall!(
     pthread_cond_timedwait(
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,

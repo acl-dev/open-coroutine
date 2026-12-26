@@ -250,6 +250,10 @@ impl_hook!(
     sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
 );
 impl_hook!(
+    PTHREAD_COND_WAIT,
+    pthread_cond_wait(cond: *mut pthread_cond_t, lock: *mut pthread_mutex_t) -> c_int
+);
+impl_hook!(
     PTHREAD_COND_TIMEDWAIT,
     pthread_cond_timedwait(
         cond: *mut pthread_cond_t,
