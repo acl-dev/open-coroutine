@@ -434,8 +434,9 @@ impl_hook!(ABORT, abort() -> !);
 // exists — which is how std's `Mutex`/`Condvar` waits reach the hook on
 // Linux/Android. The detour keeps libc's variadic prototype; the core
 // router consumes exactly the slots each `SYS_*` number declares.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-impl_hook!(SYSCALL, syscall(number: libc::c_long, ...) -> libc::c_long);
+// todo 当完成futex部分，才能hook syscall
+// #[cfg(any(target_os = "linux", target_os = "android"))]
+// impl_hook!(SYSCALL, syscall(number: libc::c_long, ...) -> libc::c_long);
 
 // Itanium unwinder entry: a successful raise transfers control to a landing
 // pad instead of returning through this hook, so the core wrapper uses the
