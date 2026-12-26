@@ -1,5 +1,5 @@
 use crate::common::constants::CoroutineState;
-use crate::common::event_bus::{Event, EventSubscriber, EventSubscription};
+use crate::common::event_bus::impl_event_bus_methods;
 use crate::common::ordered_work_steal::Ordered;
 use crate::coroutine::local::CoroutineLocal;
 use crate::{impl_current_for, impl_display_by_debug, impl_for_named};
@@ -79,11 +79,6 @@ impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
         Return: Copy,
     {
         self.state.get()
-    }
-
-    /// Subscribe to events published on this coroutine's local bus.
-    pub fn subscribe<E: Event>(&self, subscriber: impl EventSubscriber<E>) -> EventSubscription {
-        self.events.subscribe(subscriber)
     }
 
     /// Queries the amount of remaining stack as interpreted by this coroutine.
@@ -199,6 +194,8 @@ where
         self.raw_resume(arg)
     }
 }
+
+impl_event_bus_methods!(<Param, Yield, Return> => Coroutine<'_, Param, Yield, Return>, events);
 
 impl<Param, Yield, Return> Debug for Coroutine<'_, Param, Yield, Return>
 where

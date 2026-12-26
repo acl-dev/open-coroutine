@@ -139,10 +139,10 @@ fn scheduler_event_bus() -> std::io::Result<()> {
 
     let mut scheduler = Scheduler::default();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    _ = scheduler.subscribe(PanickingOnTerminal);
+    _ = scheduler.subscribe(PanickingOnTerminal)?;
     _ = scheduler.subscribe(Collector {
         seen: Arc::clone(&seen),
-    });
+    })?;
     _ = scheduler.submit_co(|_, _| panic!("test panic, just ignore it"), None, None)?;
     _ = scheduler.submit_co(|_, _| None, None, None)?;
     scheduler.try_schedule()?;
@@ -200,7 +200,7 @@ fn scheduler_event_bus_scope_and_unsubscribe() -> std::io::Result<()> {
     _ = co.subscribe(Collector {
         target: Some(co_id),
         seen: Arc::clone(&local_seen),
-    });
+    })?;
     // Subscribe after the coroutine was submitted: the shared scheduler bus
     // must still observe its events.
     _ = scheduler.submit_raw_co(co)?;
@@ -208,7 +208,7 @@ fn scheduler_event_bus_scope_and_unsubscribe() -> std::io::Result<()> {
     let handle = scheduler.subscribe(Collector {
         target: None,
         seen: Arc::clone(&scheduler_seen),
-    });
+    })?;
     let other_id = scheduler.submit_co(|_, _| None, None, None)?;
     scheduler.try_schedule()?;
 
@@ -242,6 +242,60 @@ fn scheduler_event_bus_scope_and_unsubscribe() -> std::io::Result<()> {
             .iter()
             .any(|(id, _)| *id == after_id)
     );
+    Ok(())
+}
+
+#[test]
+fn scheduler_event_bus_filtered() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    use open_coroutine_core::common::constants::CoroutineState;
+    use open_coroutine_core::common::event_bus::{EventFilter, EventSubscriber};
+    use open_coroutine_core::coroutine::event::CoroutineStateChanged;
+    use open_coroutine_core::scheduler::SchedulableCoroutineState;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    type StateEvent = CoroutineStateChanged<(), Option<usize>>;
+
+    struct TerminalFilter;
+
+    impl EventFilter<StateEvent> for TerminalFilter {
+        fn matches(&self, event: &StateEvent) -> bool {
+            matches!(
+                event.new_state,
+                CoroutineState::Complete(_) | CoroutineState::Canceled | CoroutineState::Error(_)
+            )
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct TerminalCollector {
+        seen: Arc<Mutex<Vec<SchedulableCoroutineState>>>,
+    }
+
+    impl EventSubscriber<StateEvent> for TerminalCollector {
+        fn on_event(&self, event: &StateEvent) {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(event.new_state);
+        }
+    }
+
+    let mut scheduler = Scheduler::default();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let _subscription = scheduler.subscribe_filtered(
+        TerminalFilter,
+        TerminalCollector {
+            seen: Arc::clone(&seen),
+        },
+    )?;
+    _ = scheduler.submit_co(|_, _| None, None, None)?;
+    scheduler.try_schedule()?;
+
+    let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(1, seen.len());
+    assert!(matches!(seen[0], CoroutineState::Complete(None)));
     Ok(())
 }
 

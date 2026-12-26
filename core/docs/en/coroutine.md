@@ -115,7 +115,7 @@ impl EventSubscriber<CoroutineStateChanged<(), Option<usize>>> for StateLogger {
 }
 
 let mut scheduler = Scheduler::default();
-let subscription = scheduler.subscribe(StateLogger);
+let subscription = scheduler.subscribe(StateLogger).expect("subscribe");
 // ... submit and schedule coroutines ...
 subscription.unsubscribe();
 ```

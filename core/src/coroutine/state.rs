@@ -25,7 +25,8 @@ where
             old_state,
             new_state,
         };
-        self.events.publish(&event);
+        // The state is already committed; reject reentrant publication from a subscriber.
+        _ = self.events.publish(&event);
         if let CoroutineState::Error(_) = new_state {
             error!("{} {:?}->{:?}", self.name(), old_state, new_state);
         } else {

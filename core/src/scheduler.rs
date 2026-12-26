@@ -1,6 +1,6 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{CoroutineState, SyscallState};
-use crate::common::event_bus::{Event, EventBus, EventSubscriber, EventSubscription};
+use crate::common::event_bus::{EventBus, impl_event_bus_methods};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
 use crate::coroutine::Coroutine;
@@ -190,11 +190,6 @@ impl<'s> Scheduler<'s> {
         )?)
     }
 
-    /// Subscribe to events published by coroutines scheduled here.
-    pub fn subscribe<E: Event>(&self, subscriber: impl EventSubscriber<E>) -> EventSubscription {
-        self.events.subscribe(subscriber)
-    }
-
     /// Submit a raw coroutine, then the coroutine will be push into ready queue.
     ///
     /// Allow multiple threads to concurrently submit coroutine to the scheduler,
@@ -372,3 +367,5 @@ impl<'s> Scheduler<'s> {
         RUNNING_COROUTINES.get(&co_id).map(|r| *r)
     }
 }
+
+impl_event_bus_methods!(<'s> => Scheduler<'s>, events);

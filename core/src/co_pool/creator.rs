@@ -1,8 +1,25 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::constants::CoroutineState;
-use crate::common::event_bus::EventSubscriber;
+use crate::common::event_bus::{EventFilter, EventSubscriber};
 use crate::coroutine::event::CoroutineStateChanged;
 use std::sync::atomic::Ordering;
+
+#[repr(C)]
+#[derive(Debug, Default)]
+pub(crate) struct CoroutineCreatorFilter;
+
+impl EventFilter<CoroutineStateChanged<(), Option<usize>>> for CoroutineCreatorFilter {
+    fn matches(&self, event: &CoroutineStateChanged<(), Option<usize>>) -> bool {
+        matches!(
+            event.new_state,
+            CoroutineState::Suspend((), _)
+                | CoroutineState::Syscall((), _, _)
+                | CoroutineState::Complete(_)
+                | CoroutineState::Canceled
+                | CoroutineState::Error(_)
+        )
+    }
+}
 
 #[repr(C)]
 #[derive(Debug, Default)]
