@@ -1,6 +1,6 @@
 use crate::common::constants::CoroutineState;
+use crate::common::event_bus::EventBus;
 use crate::coroutine::StackInfo;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::coroutine::suspender::Suspender;
 use crate::{catch, warn};
@@ -13,6 +13,8 @@ use std::ffi::c_longlong;
 use std::fmt::Debug;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Error;
+use std::marker::PhantomData;
+use std::sync::Arc;
 
 cfg_if::cfg_if! {
     if #[cfg(windows)] {
@@ -29,12 +31,13 @@ pub struct Coroutine<'c, Param, Yield, Return> {
     inner: corosensei::Coroutine<Param, Yield, Result<Return, &'static str>, DefaultStack>,
     pub(crate) state: Cell<CoroutineState<Yield, Return>>,
     stack_infos: UnsafeCell<VecDeque<StackInfo>>,
-    pub(crate) listeners: VecDeque<&'c dyn Listener<Yield, Return>>,
-    pub(crate) local: CoroutineLocal<'c>,
+    pub(crate) events: EventBus,
+    pub(crate) local: Arc<CoroutineLocal>,
     pub(crate) priority: Option<c_longlong>,
+    _marker: PhantomData<&'c ()>,
 }
 
-impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
+impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
     cfg_if::cfg_if! {
         if #[cfg(unix)] {
             #[allow(clippy::too_many_lines)]
@@ -311,8 +314,8 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
         }
     }
 
-    pub(crate) fn add_raw_listener(&mut self, listener: &'c dyn Listener<Yield, Return>) {
-        self.listeners.push_back(listener);
+    pub(crate) fn event_bus(&self) -> &EventBus {
+        &self.events
     }
 
     pub(crate) fn stack_infos_ref(&self) -> &VecDeque<StackInfo> {
@@ -465,9 +468,10 @@ where
             inner,
             stack_infos,
             state: Cell::new(CoroutineState::Ready),
-            listeners: VecDeque::default(),
-            local: CoroutineLocal::default(),
+            events: EventBus::new(),
+            local: Arc::new(CoroutineLocal::default()),
             priority,
+            _marker: PhantomData,
         };
         Ok(co)
     }
@@ -475,7 +479,11 @@ where
     pub(crate) fn raw_resume(
         &mut self,
         arg: Param,
-    ) -> std::io::Result<CoroutineState<Yield, Return>> {
+    ) -> std::io::Result<CoroutineState<Yield, Return>>
+    where
+        Yield: 'static,
+        Return: 'static,
+    {
         Self::setup_trap_handler();
         match self.inner.resume(arg) {
             CoroutineResult::Yield(y) => {

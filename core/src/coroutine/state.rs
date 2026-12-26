@@ -1,15 +1,16 @@
 use crate::common::constants::{CoroutineState, SyscallName, SyscallState};
 use crate::common::now;
 use crate::coroutine::Coroutine;
-use crate::coroutine::listener::Listener;
+use crate::coroutine::event::CoroutineStateChanged;
 use crate::{error, info};
 use std::fmt::Debug;
 use std::io::Error;
+use std::sync::Arc;
 
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return>
 where
-    Yield: Debug + Copy + Eq,
-    Return: Debug + Copy + Eq,
+    Yield: Debug + Copy + Eq + 'static,
+    Return: Debug + Copy + Eq + 'static,
 {
     /// Returns the previous state of this `StateCoroutine`.
     /// Note: user should not use this method.
@@ -18,7 +19,14 @@ where
         new_state: CoroutineState<Yield, Return>,
     ) -> CoroutineState<Yield, Return> {
         let old_state = self.state.replace(new_state);
-        self.on_state_changed(self, old_state, new_state);
+        let event = CoroutineStateChanged {
+            coroutine_id: self.id,
+            local: Arc::clone(&self.local),
+            old_state,
+            new_state,
+        };
+        // The state is already committed; reject reentrant publication from a subscriber.
+        _ = self.events.publish(&event);
         if let CoroutineState::Error(_) = new_state {
             error!("{} {:?}->{:?}", self.name(), old_state, new_state);
         } else {
@@ -37,8 +45,7 @@ where
             CoroutineState::Ready => return Ok(()),
             CoroutineState::Suspend(_, timestamp) if timestamp <= now() => {
                 let new_state = CoroutineState::Ready;
-                let old_state = self.change_state(new_state);
-                self.on_ready(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             _ => {}
@@ -64,15 +71,13 @@ where
             CoroutineState::Running => return Ok(()),
             CoroutineState::Ready | CoroutineState::Syscall(_, _, SyscallState::Executing) => {
                 let new_state = CoroutineState::Running;
-                let old_state = self.change_state(new_state);
-                self.on_running(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             // #[cfg(test)] preemptive.rs use this
             CoroutineState::Suspend(_, timestamp) if timestamp <= now() => {
                 let new_state = CoroutineState::Running;
-                let old_state = self.change_state(new_state);
-                self.on_running(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             CoroutineState::Syscall(_, _, SyscallState::Callback | SyscallState::Timeout) => {
@@ -95,8 +100,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Suspend(val, timestamp);
-            let old_state = self.change_state(new_state);
-            self.on_suspend(self, old_state);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(
@@ -121,14 +125,12 @@ where
         match current {
             CoroutineState::Running => {
                 let new_state = CoroutineState::Syscall(val, syscall_name, syscall_state);
-                let old_state = self.change_state(new_state);
-                self.on_syscall(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             CoroutineState::Syscall(_, original_syscall, _) if original_syscall == syscall_name => {
                 let new_state = CoroutineState::Syscall(val, syscall_name, syscall_state);
-                let old_state = self.change_state(new_state);
-                self.on_syscall(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             _ => {}
@@ -148,8 +150,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Canceled;
-            let old_state = self.change_state(new_state);
-            self.on_cancel(self, old_state);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(
@@ -167,8 +168,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Complete(val);
-            let old_state = self.change_state(new_state);
-            self.on_complete(self, old_state, val);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(
@@ -186,8 +186,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Error(msg);
-            let old_state = self.change_state(new_state);
-            self.on_error(self, old_state, msg);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(

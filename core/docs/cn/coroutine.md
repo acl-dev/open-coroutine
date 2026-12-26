@@ -81,11 +81,30 @@ Suspend ← Running ⇄ Syscall
 
 当协程成功完成时，状态将从`Running`变为`Complete`。如果在协程执行过程中发生panic且用户未处理该panic，状态将从`Running`变为`Error`同时记录panic信息。
 
-## `Listener` 设计
+## `EventBus` 设计
 
-To enhance extension, we provide the `Listener` API, which notifies `Listener` whenever Coroutine state changes.
+扩展能力基于 `open_coroutine_core::common::event_bus` 中通用的同步发布/订阅 `EventBus`：按事件类型（`TypeId`）分频道，支持动态订阅与取消订阅、父总线链式传播，并隔离单个订阅者的 panic，避免影响发布者和其他订阅者。每个 `Coroutine` 只在自己的总线上发布事件；`Scheduler` 在提交协程时把自己的总线挂为其父总线，事件先通知协程本地订阅者，再沿父总线通知调度器订阅者，协程本身不依赖调度器。
 
-为了增强扩展性，我们提供了`Listener`API，每当协程状态发生变化时，都会通知`Listener`。
+每次成功提交的状态变更只发布一个 `CoroutineStateChanged` 事件，其中包含协程 id、共享的 `CoroutineLocal`、旧状态和新状态。完成结果与 panic 信息已经包含在新状态中，因此不再需要单独的完成或错误回调。
+
+```rust
+use open_coroutine_core::common::event_bus::EventSubscriber;
+use open_coroutine_core::coroutine::event::CoroutineStateChanged;
+use open_coroutine_core::scheduler::Scheduler;
+
+struct StateLogger;
+
+impl EventSubscriber<CoroutineStateChanged<(), Option<usize>>> for StateLogger {
+    fn on_event(&self, event: &CoroutineStateChanged<(), Option<usize>>) {
+        println!("{}: {:?} -> {:?}", event.coroutine_id, event.old_state, event.new_state);
+    }
+}
+
+let mut scheduler = Scheduler::default();
+let subscription = scheduler.subscribe(StateLogger).expect("subscribe");
+// ... 提交并调度协程 ...
+subscription.unsubscribe();
+```
 
 ## `CoroutineLocal` 设计
 

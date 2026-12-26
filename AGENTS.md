@@ -71,15 +71,49 @@ on "probably". When asking, state: the uncertain point, your preferred option,
 the alternative, and the impact of each. Read-only investigation and anything
 verifiable from the source/docs does not need approval.
 
+### Reuse existing infrastructure
+
+- Reuse existing building blocks before writing new code: search
+  `core/src/common` (e.g. `get_timeout_time`, `wait_slices`/`get_slices`, the
+  `Duration` ↔ `timespec`/`timeval` conversions) and the existing syscall /
+  macro layers (dispatch chains, `REAL_SYSCALLS`, `ReentrantGuard`, ...).
+  Do not hand-roll a parallel utility.
+- When logic is shared (or clearly reusable) across syscalls, modules, or
+  platforms, factor it out into shared infrastructure instead of duplicating
+  it, following existing conventions (free helpers in `common`, no
+  gratuitous new traits/newtypes).
+
+### Tests: ask first
+
+- Do NOT add tests unless the user explicitly asks for tests or explicitly
+  approves a test you proposed. This covers new `#[cfg(test)] mod tests`
+  blocks, new test files, new assertions in existing tests/examples, new
+  test fixtures, and extra coverage bundled into a bug fix.
+- A bug fix does not imply permission to add tests. This does not cancel
+  test-first: when a test is warranted, propose it first (what it covers and
+  how it reproduces the root cause) and let the user decide whether the test
+  is worth writing. After approval, follow red → fix → green; if the user
+  declines, verify with existing checks/tests only.
+- If you think a test is needed, ask once. You may ask at most twice in
+  total; if the user has not answered after two asks, assume no and proceed
+  without adding tests.
+- OC core's syscall implementations do not carry tests (project rule). Do
+  not add `#[cfg(test)]` there, and do not extract syscall-local helper
+  functions just to make them testable — keep that logic inline.
+- Do not extract trivial single-caller helper functions solely for testing;
+  extract only when the logic is genuinely shared infrastructure or already
+  required by existing tests.
+
 ### Bugs outrank features
 
 - Report a bug the moment you find one — do not batch it into a final summary.
 - Fix at the root cause. No exit-point patches: no added null-checks, retries,
   swallowed errors, or special cases that hide the symptom. Check sibling call
   paths of the same root cause too.
-- Test-first for bug fixes and behavior changes: write a failing test that
-  reproduces the root cause, confirm it is red for the right reason, then fix
-  and watch it go green. Do not fix first and add tests afterwards.
+- Test-first for bug fixes and behavior changes when the user approves a
+  test: propose the failing test that reproduces the root cause, confirm it
+  is red for the right reason, then fix and watch it go green. Do not write
+  tests before the user agrees (see Tests: ask first).
 - Report locations as `Type::method` / `module::function` anchors — **never
   bare line numbers** (they rot under parallel edits). File links are fine as
   supplementary pointers.

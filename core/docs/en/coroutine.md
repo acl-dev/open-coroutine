@@ -95,9 +95,30 @@ When the coroutine is successfully completed, the state will change from `Runnin
 during the coroutine execution, and the user doesn't handle the panic, the state will change from `Running` to `Error`,
 the panic message will be recorded at the same time.
 
-## `Listener` Design
+## `EventBus` Design
 
-To enhance extension, we provide the `Listener` API, which notifies `Listener` whenever Coroutine state changes.
+Extension is built on the generic, synchronous pub/sub `EventBus` in `open_coroutine_core::common::event_bus`. It routes owned events by type (`TypeId`), lets subscribers register or unsubscribe dynamically, supports parent bus chaining, and isolates subscriber panics so the publisher keeps running. Each `Coroutine` publishes only on its own bus; `Scheduler` attaches its bus as the parent on submission, so events propagate from coroutine-local subscribers to scheduler-level subscribers without the coroutine depending on the scheduler.
+
+Each committed state transition publishes one `CoroutineStateChanged` event containing the coroutine id, shared `CoroutineLocal`, old state, and new state. Completion results and panic messages are carried by the new state, so no separate completion or error callbacks are needed.
+
+```rust
+use open_coroutine_core::common::event_bus::EventSubscriber;
+use open_coroutine_core::coroutine::event::CoroutineStateChanged;
+use open_coroutine_core::scheduler::Scheduler;
+
+struct StateLogger;
+
+impl EventSubscriber<CoroutineStateChanged<(), Option<usize>>> for StateLogger {
+    fn on_event(&self, event: &CoroutineStateChanged<(), Option<usize>>) {
+        println!("{}: {:?} -> {:?}", event.coroutine_id, event.old_state, event.new_state);
+    }
+}
+
+let mut scheduler = Scheduler::default();
+let subscription = scheduler.subscribe(StateLogger).expect("subscribe");
+// ... submit and schedule coroutines ...
+subscription.unsubscribe();
+```
 
 ## `CoroutineLocal` Design
 

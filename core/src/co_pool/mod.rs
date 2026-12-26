@@ -1,4 +1,4 @@
-use crate::co_pool::creator::CoroutineCreator;
+use crate::co_pool::creator::{CoroutineCreator, CoroutineCreatorFilter};
 use crate::co_pool::task::Task;
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{AtomicPoolState, PoolState};
@@ -126,8 +126,10 @@ impl<'p> CoroutinePool<'p> {
         max_size: usize,
         keep_alive_time: u64,
     ) -> Self {
-        let mut workers = Scheduler::new(name, stack_size);
-        workers.add_listener(CoroutineCreator::default());
+        let workers = Scheduler::new(name, stack_size);
+        _ = workers
+            .subscribe_filtered(CoroutineCreatorFilter, CoroutineCreator::default())
+            .expect("subscribe CoroutineCreator");
         CoroutinePool {
             state: AtomicPoolState::new(PoolState::Running),
             workers,
