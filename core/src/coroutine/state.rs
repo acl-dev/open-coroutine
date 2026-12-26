@@ -26,9 +26,6 @@ where
             new_state,
         };
         self.events.publish(&event);
-        if let Some(bus) = &self.scheduler_events {
-            bus.publish(&event);
-        }
         if let CoroutineState::Error(_) = new_state {
             error!("{} {:?}->{:?}", self.name(), old_state, new_state);
         } else {

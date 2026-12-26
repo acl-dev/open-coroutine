@@ -32,7 +32,6 @@ pub struct Coroutine<'c, Param, Yield, Return> {
     pub(crate) state: Cell<CoroutineState<Yield, Return>>,
     stack_infos: UnsafeCell<VecDeque<StackInfo>>,
     pub(crate) events: EventBus,
-    pub(crate) scheduler_events: Option<EventBus>,
     pub(crate) local: Arc<CoroutineLocal>,
     pub(crate) priority: Option<c_longlong>,
     _marker: PhantomData<&'c ()>,
@@ -315,8 +314,8 @@ impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
         }
     }
 
-    pub(crate) fn set_scheduler_events(&mut self, events: EventBus) {
-        self.scheduler_events = Some(events);
+    pub(crate) fn event_bus(&self) -> &EventBus {
+        &self.events
     }
 
     pub(crate) fn stack_infos_ref(&self) -> &VecDeque<StackInfo> {
@@ -470,7 +469,6 @@ where
             stack_infos,
             state: Cell::new(CoroutineState::Ready),
             events: EventBus::new(),
-            scheduler_events: None,
             local: Arc::new(CoroutineLocal::default()),
             priority,
             _marker: PhantomData,

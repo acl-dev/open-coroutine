@@ -199,8 +199,8 @@ impl<'s> Scheduler<'s> {
     ///
     /// Allow multiple threads to concurrently submit coroutine to the scheduler,
     /// but only allow one thread to execute scheduling.
-    pub fn submit_raw_co(&self, mut co: SchedulableCoroutine<'s>) -> std::io::Result<u64> {
-        co.set_scheduler_events(self.events.clone());
+    pub fn submit_raw_co(&self, co: SchedulableCoroutine<'s>) -> std::io::Result<u64> {
+        co.event_bus().set_parent(self.events.clone())?;
         let co_id = co.id;
         self.ready.push(co);
         Ok(co_id)

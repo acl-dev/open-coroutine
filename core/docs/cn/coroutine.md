@@ -83,7 +83,7 @@ Suspend ← Running ⇄ Syscall
 
 ## `EventBus` 设计
 
-扩展能力基于 `open_coroutine_core::common::event_bus` 中通用的同步发布/订阅 `EventBus`：按事件类型（`TypeId`）分频道，支持动态订阅与取消订阅，并隔离单个订阅者的 panic，避免影响发布者和其他订阅者。`Coroutine` 与 `Scheduler` 各自持有一个 `EventBus`；协程提交到调度器时会关联调度器总线，事件先通知协程本地订阅者，再通知调度器订阅者。
+扩展能力基于 `open_coroutine_core::common::event_bus` 中通用的同步发布/订阅 `EventBus`：按事件类型（`TypeId`）分频道，支持动态订阅与取消订阅、父总线链式传播，并隔离单个订阅者的 panic，避免影响发布者和其他订阅者。每个 `Coroutine` 只在自己的总线上发布事件；`Scheduler` 在提交协程时把自己的总线挂为其父总线，事件先通知协程本地订阅者，再沿父总线通知调度器订阅者，协程本身不依赖调度器。
 
 每次成功提交的状态变更只发布一个 `CoroutineStateChanged` 事件，其中包含协程 id、共享的 `CoroutineLocal`、旧状态和新状态。完成结果与 panic 信息已经包含在新状态中，因此不再需要单独的完成或错误回调。
 

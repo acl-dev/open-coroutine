@@ -97,7 +97,7 @@ the panic message will be recorded at the same time.
 
 ## `EventBus` Design
 
-Extension is built on the generic, synchronous pub/sub `EventBus` in `open_coroutine_core::common::event_bus`. It routes owned events by type (`TypeId`), lets subscribers register or unsubscribe dynamically, and isolates subscriber panics so the publisher keeps running. `Coroutine` and `Scheduler` each hold an `EventBus`: coroutine-local subscribers are notified first, then scheduler-level subscribers attached to the coroutine on submission.
+Extension is built on the generic, synchronous pub/sub `EventBus` in `open_coroutine_core::common::event_bus`. It routes owned events by type (`TypeId`), lets subscribers register or unsubscribe dynamically, supports parent bus chaining, and isolates subscriber panics so the publisher keeps running. Each `Coroutine` publishes only on its own bus; `Scheduler` attaches its bus as the parent on submission, so events propagate from coroutine-local subscribers to scheduler-level subscribers without the coroutine depending on the scheduler.
 
 Each committed state transition publishes one `CoroutineStateChanged` event containing the coroutine id, shared `CoroutineLocal`, old state, and new state. Completion results and panic messages are carried by the new state, so no separate completion or error callbacks are needed.
 

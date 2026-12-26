@@ -3,8 +3,9 @@
 use dashmap::DashMap;
 use std::any::{Any, TypeId};
 use std::fmt::{Debug, Formatter};
+use std::io::Error;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock, Weak};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 
 /// Any owned event type that can be published on an [`EventBus`].
 ///
@@ -119,20 +120,36 @@ impl<E: Event> ErasedChannel for TypedChannel<E> {
     }
 }
 
+#[derive(Default)]
+struct EventBusInner {
+    channels: DashMap<TypeId, Arc<dyn ErasedChannel>>,
+    parent: OnceLock<EventBus>,
+}
+
 /// A synchronous publish/subscribe bus supporting any number of event types.
 ///
 /// Subscribers are called in registration order within each event type. Panics
 /// from a subscriber are caught and logged so that remaining subscribers and
-/// the publisher keep running.
-#[derive(Clone, Default)]
+/// the publisher keep running. Publishing on a bus also propagates the event to
+/// its parent bus, if any; child-bus subscribers run before parent subscribers.
+#[derive(Clone)]
 pub struct EventBus {
-    channels: Arc<DashMap<TypeId, Arc<dyn ErasedChannel>>>,
+    inner: Arc<EventBusInner>,
+}
+
+impl Default for EventBus {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(EventBusInner::default()),
+        }
+    }
 }
 
 impl Debug for EventBus {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EventBus")
-            .field("channels", &self.channels.len())
+            .field("channels", &self.inner.channels.len())
+            .field("has_parent", &self.inner.parent.get().is_some())
             .finish_non_exhaustive()
     }
 }
@@ -166,16 +183,39 @@ impl EventSubscription {
 }
 
 impl EventBus {
-    /// Creates an empty bus.
+    /// Creates an empty root bus.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates a bus whose events also propagate to `parent`.
+    #[must_use]
+    pub fn with_parent(parent: EventBus) -> Self {
+        let bus = Self::new();
+        bus.inner
+            .parent
+            .set(parent)
+            .unwrap_or_else(|_| unreachable!("new bus has no parent"));
+        bus
+    }
+
+    /// Attaches a parent bus once, for buses created before their parent exists.
+    ///
+    /// # Errors
+    /// if this bus already has a parent.
+    pub(crate) fn set_parent(&self, parent: EventBus) -> std::io::Result<()> {
+        self.inner
+            .parent
+            .set(parent)
+            .map_err(|_| Error::other("event bus already has a parent"))
+    }
+
     /// Subscribes to events of type `E`.
     pub fn subscribe<E: Event>(&self, subscriber: impl EventSubscriber<E>) -> EventSubscription {
         let channel = Arc::clone(
-            self.channels
+            self.inner
+                .channels
                 .entry(TypeId::of::<E>())
                 .or_insert_with(|| Arc::new(TypedChannel::<E>::default()))
                 .value(),
@@ -192,15 +232,23 @@ impl EventBus {
         }
     }
 
-    /// Publishes `event` to all subscribers of type `E`.
+    /// Publishes `event` to subscribers of type `E` on this bus and its ancestors.
     pub fn publish<E: Event>(&self, event: &E) {
-        // Clone the channel handle and drop the DashMap guard before callbacks.
-        let channel = self
-            .channels
-            .get(&TypeId::of::<E>())
-            .map(|entry| Arc::clone(entry.value()));
-        if let Some(channel) = channel {
-            channel.publish(event);
+        let mut bus = self.clone();
+        loop {
+            // Clone the channel handle and drop the DashMap guard before callbacks.
+            let channel = bus
+                .inner
+                .channels
+                .get(&TypeId::of::<E>())
+                .map(|entry| Arc::clone(entry.value()));
+            if let Some(channel) = channel {
+                channel.publish(event);
+            }
+            let Some(parent) = bus.inner.parent.get().cloned() else {
+                break;
+            };
+            bus = parent;
         }
     }
 }
@@ -396,5 +444,32 @@ mod tests {
         bus.publish(&Alpha(1));
         bus.publish(&Alpha(2));
         assert_eq!(vec![1], seen.take());
+    }
+
+    #[test]
+    fn propagates_to_parent_bus() {
+        let parent = EventBus::new();
+        let child = EventBus::with_parent(parent.clone());
+        let parent_seen = Arc::new(MutexVec::new());
+        let child_seen = Arc::new(MutexVec::new());
+        let parent_handle = parent.subscribe(Collector {
+            seen: Arc::clone(&parent_seen),
+        });
+        let _child = child.subscribe(Collector {
+            seen: Arc::clone(&child_seen),
+        });
+
+        child.publish(&Alpha(1));
+        assert_eq!(vec![1], child_seen.take());
+        assert_eq!(vec![1], parent_seen.take());
+
+        parent.publish(&Alpha(2));
+        assert_eq!(Vec::<u32>::new(), child_seen.take());
+        assert_eq!(vec![2], parent_seen.take());
+
+        parent_handle.unsubscribe();
+        child.publish(&Alpha(3));
+        assert_eq!(vec![3], child_seen.take());
+        assert_eq!(Vec::<u32>::new(), parent_seen.take());
     }
 }
