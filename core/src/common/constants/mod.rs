@@ -41,6 +41,14 @@ pub const OWNER_CTX_KEY: &str = "open_coroutine_owner_ctx";
 /// Default time slice.
 pub const SLICE: Duration = Duration::from_millis(10);
 
+/// Preemption threshold: a coroutine that keeps `Running` longer than this is
+/// treated as CPU-bound and gets a preempt signal.
+///
+/// Same value as [`SLICE`], but an independent meaning: the slice bounds a
+/// scheduling turn, the threshold bounds how long a coroutine may run before
+/// the monitor asks for a preemption.
+pub const PREEMPT_THRESHOLD: Duration = Duration::from_millis(10);
+
 /// Get the cpu count
 #[must_use]
 pub fn cpu_count() -> usize {

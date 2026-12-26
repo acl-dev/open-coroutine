@@ -1,5 +1,3 @@
-use crate::common::constants::CoroutineState;
-use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 use std::cell::Cell;
 
 // Thread-local flag for two-level preemption on Windows.
@@ -29,20 +27,15 @@ pub(super) extern "C" fn on_preempt(_signum: std::ffi::c_int) {
             //如果此时抢占，协程会被放入syscall_map但无人唤醒（因为没有io_uring/epoll注册），
             //导致死锁。
             // Skip preemption for coroutines in Syscall state.
-            // PreemptOnce's design is to NOT send signals to Syscall-state
-            // coroutines. However, the node is removed only when `resume_with`
-            // returns, while the coroutine may enter Syscall state inside
-            // `raw_resume`, so SuspendThread can arrive in that window. If
-            // preempted here, the coroutine lands in the syscall map with no
-            // io_uring/epoll/timer registration to wake it, causing a deadlock.
-            if let Some(co) = SchedulableCoroutine::current()
-                && !matches!(co.state(), CoroutineState::Running)
-            {
+            // The monitor only signals a coroutine that is `Running` and has
+            // been so for longer than the span's threshold; this check closes
+            // the remaining race: the monitor may have sent the signal just
+            // before the coroutine entered a syscall. The handle is
+            // type-agnostic, so it works for every coroutine type.
+            if !crate::monitor::should_preempt_now() {
                 return;
             }
-            if let Some(suspender) = SchedulableSuspender::current() {
-                suspender.suspend();
-            }
+            crate::coroutine::suspend_current_for_preempt();
         } else {
             // First attempt: set the flag and return without suspending.
             // preempt_asm will restore all registers and return to the original

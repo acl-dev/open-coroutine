@@ -32,6 +32,18 @@ where
         new_state: CoroutineState<Yield, Return>,
     ) -> CoroutineState<Yield, Return> {
         let old_state = self.state.replace(new_state);
+        #[cfg(feature = "preemptive")]
+        {
+            // Publish the running state to the monitor: it only preempts a
+            // coroutine that is `Running` and has been so for longer than the
+            // span's threshold. A coroutine that entered a syscall stops
+            // being preempted, so the preempt signal never interrupts it.
+            if matches!(&new_state, CoroutineState::Running) {
+                crate::monitor::publish_running(self.id, now());
+            } else if matches!(&old_state, CoroutineState::Running) {
+                crate::monitor::publish_not_running(self.id);
+            }
+        }
         if let CoroutineState::Error(_) = new_state {
             error!("{} {:?}->{:?}", self.name(), old_state, new_state);
         } else {

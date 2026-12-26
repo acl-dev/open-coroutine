@@ -1,5 +1,3 @@
-use crate::common::constants::CoroutineState;
-use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
 use crate::signal::{Signal, unblock_signal};
 
 pub(super) extern "C" fn on_preempt(
@@ -14,18 +12,14 @@ pub(super) extern "C" fn on_preempt(
     //如果此时抢占，协程会被放入syscall_map但无人唤醒（因为没有io_uring/epoll注册），
     //导致死锁。
     // Skip preemption for coroutines in Syscall state.
-    // PreemptOnce's design is to NOT send signals to Syscall-state
-    // coroutines. However, the node is removed only when `resume_with`
-    // returns, while the coroutine may enter Syscall state inside
-    // `raw_resume`, so SIGURG can arrive in that window. If preempted
-    // here, the coroutine lands in the syscall map with no
-    // io_uring/epoll/timer registration to wake it, causing a deadlock.
-    if let Some(co) = SchedulableCoroutine::current()
-        && !matches!(co.state(), CoroutineState::Running)
-    {
+    // The monitor only signals a coroutine that is `Running` and has been so
+    // for longer than the span's threshold; this check closes the remaining
+    // race: the monitor may have sent the signal just before the coroutine
+    // entered a syscall. The handle is type-agnostic, so it works for every
+    // coroutine type.
+    if !crate::monitor::should_preempt_now() {
         return;
-    }
-    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    } // Panic bookkeeping is thread-global, while coroutines share a thread.
     // Suspending a coroutine from inside its panic hook or unwind switches
     // back to the scheduler, which then runs other coroutines while this
     // thread is still marked panicking — a second panic there aborts the
@@ -35,7 +29,5 @@ pub(super) extern "C" fn on_preempt(
     }
     //删除对SIGURG信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
     unblock_signal(Signal::Preempt).expect("Failed to remove SIGURG signal mask!");
-    if let Some(suspender) = SchedulableSuspender::current() {
-        suspender.suspend();
-    }
+    crate::coroutine::suspend_current_for_preempt();
 }
