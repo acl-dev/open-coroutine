@@ -302,6 +302,28 @@ impl_hook!(
     POLL,
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    PPOLL,
+    ppoll(
+        fds: *mut pollfd,
+        nfds: nfds_t,
+        timeout: *const timespec,
+        sigmask: *const libc::sigset_t,
+    ) -> c_int
+);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    PSELECT,
+    pselect(
+        nfds: c_int,
+        readfds: *mut fd_set,
+        writefds: *mut fd_set,
+        errorfds: *mut fd_set,
+        timeout: *const timespec,
+        sigmask: *const libc::sigset_t,
+    ) -> c_int
+);
 #[cfg(target_os = "linux")]
 impl_hook!(
     EPOLL_WAIT,
@@ -408,6 +430,12 @@ impl_hook!(
 );
 impl_hook!(GETPID, getpid() -> libc::pid_t);
 impl_hook!(ABORT, abort() -> !);
+// `syscall()` is the only route to `SYS_futex` — no `libc::futex` symbol
+// exists — which is how std's `Mutex`/`Condvar` waits reach the hook on
+// Linux/Android. The detour keeps libc's variadic prototype; the core
+// router consumes exactly the slots each `SYS_*` number declares.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(SYSCALL, syscall(number: libc::c_long, ...) -> libc::c_long);
 
 // Itanium unwinder entry: a successful raise transfers control to a landing
 // pad instead of returning through this hook, so the core wrapper uses the
