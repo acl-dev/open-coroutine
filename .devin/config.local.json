@@ -62,7 +62,8 @@
       "Exec(sed)",
       "Exec(printf)",
       "Exec(otool)",
-      "Exec(prlctl start)"
+      "Exec(prlctl start)",
+      "Exec(touch)"
     ]
   }
 }

@@ -1,14 +1,18 @@
 use crate::co_pool::creator::CoroutineCreator;
 use crate::co_pool::task::Task;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{AtomicPoolState, PoolState};
+use crate::common::constants::{
+    AtomicPoolState, CURRENT_COROUTINE_POOL_KEY, OWNER_CTX_KEY, PoolState,
+};
+use crate::common::event::{CoIdFilter, EventKind, Filter, SubscriptionGuard};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{CondvarBlocker, get_timeout_time, now};
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal};
 use crate::coroutine::suspender::Suspender;
-use crate::scheduler::{SchedulableCoroutine, Scheduler};
+use crate::scheduler::{ContextPtr, SchedulableCoroutine, Scheduler};
 use crate::{error, impl_current_for, impl_display_by_debug, impl_for_named, trace, warn};
 use dashmap::{DashMap, DashSet};
-use std::ffi::c_longlong;
+use std::ffi::{c_longlong, c_void};
 use std::io::{Error, ErrorKind};
 use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
@@ -30,6 +34,32 @@ static RUNNING_TASKS: LazyLock<DashMap<u64, u64>> = LazyLock::new(DashMap::new);
 
 static CANCEL_TASKS: LazyLock<DashSet<u64>> = LazyLock::new(DashSet::new);
 
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
+struct TaskKey {
+    owner_name: String,
+    task_id: u64,
+}
+
+impl TaskKey {
+    fn new(owner_name: String, task_id: u64) -> Self {
+        Self {
+            owner_name,
+            task_id,
+        }
+    }
+}
+
+/// Task results routed by `(owner_name, task_id)` so tasks stolen by another
+/// scheduler's worker still deliver to the submitting pool's `JoinHandle`.
+static TASK_RESULTS: LazyLock<DashMap<TaskKey, Result<Option<usize>, &'static str>>> =
+    LazyLock::new(DashMap::new);
+
+type TaskWait = Arc<(Mutex<bool>, Condvar)>;
+
+static TASK_WAITS: LazyLock<DashMap<TaskKey, TaskWait>> = LazyLock::new(DashMap::new);
+
+static TASK_NO_WAITS: LazyLock<DashSet<TaskKey>> = LazyLock::new(DashSet::new);
+
 /// The coroutine pool impls.
 #[repr(C)]
 #[derive(Debug)]
@@ -39,6 +69,8 @@ pub struct CoroutinePool<'p> {
     //任务队列
     #[doc = include_str!("../../docs/en/ordered-work-steal.md")]
     task_queue: OrderedLocalQueue<'p, Task<'p>>,
+    // EventBus subscriber guard; must be dropped before `workers`.
+    _creator_subscription: SubscriptionGuard,
     //工作协程组
     workers: Scheduler<'p>,
     //当前协程数
@@ -53,11 +85,6 @@ pub struct CoroutinePool<'p> {
     keep_alive_time: AtomicU64,
     //阻滞器
     blocker: Arc<CondvarBlocker>,
-    //正在等待结果的
-    waits: DashMap<u64, Arc<(Mutex<bool>, Condvar)>>,
-    //任务执行结果
-    results: DashMap<u64, Result<Option<usize>, &'p str>>,
-    no_waits: DashSet<u64>,
 }
 
 impl Drop for CoroutinePool<'_> {
@@ -112,9 +139,23 @@ impl DerefMut for CoroutinePool<'_> {
 
 impl_for_named!(CoroutinePool<'p>);
 
-impl_current_for!(COROUTINE_POOL, CoroutinePool<'p>);
+impl_current_for!(
+    COROUTINE_POOL,
+    CoroutinePool<'p>,
+    CURRENT_COROUTINE_POOL_KEY
+);
 
 impl_display_by_debug!(CoroutinePool<'p>);
+
+impl BindCoroutineContext for CoroutinePool<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.set_ptr(
+            CURRENT_COROUTINE_POOL_KEY,
+            std::ptr::from_ref(self).cast::<c_void>(),
+        );
+        self.workers.bind_context(local);
+    }
+}
 
 impl<'p> CoroutinePool<'p> {
     /// Create a new `CoroutinePool` instance.
@@ -127,10 +168,23 @@ impl<'p> CoroutinePool<'p> {
         keep_alive_time: u64,
     ) -> Self {
         let mut workers = Scheduler::new(name, stack_size);
-        workers.add_listener(CoroutineCreator::default());
+        let creator_subscription = workers
+            .subscribe_event(
+                Box::new(CoroutineCreator::default()),
+                &[Filter::new(
+                    EventKind::SUSPEND
+                        | EventKind::SYSCALL
+                        | EventKind::COMPLETE
+                        | EventKind::CANCELED
+                        | EventKind::ERROR,
+                    CoIdFilter::Any,
+                )],
+            )
+            .expect("subscribe CoroutineCreator failed");
         CoroutinePool {
             state: AtomicPoolState::new(PoolState::Running),
             workers,
+            _creator_subscription: creator_subscription,
             running: AtomicUsize::new(0),
             pop_fail_times: AtomicUsize::new(0),
             min_size: AtomicUsize::new(min_size),
@@ -141,10 +195,15 @@ impl<'p> CoroutinePool<'p> {
             .local_queue(),
             keep_alive_time: AtomicU64::new(keep_alive_time),
             blocker: Arc::default(),
-            results: DashMap::new(),
-            waits: DashMap::default(),
-            no_waits: DashSet::default(),
         }
+    }
+
+    fn owner_name(&self) -> &str {
+        self.workers.name()
+    }
+
+    fn increment_running(&self) {
+        _ = self.running.fetch_add(1, Ordering::Release);
     }
 
     /// Set the minimum coroutine number in this pool.
@@ -230,13 +289,15 @@ impl<'p> CoroutinePool<'p> {
     }
 
     fn do_clean(&mut self) {
-        // clean up remaining wait tasks
-        for r in &self.waits {
-            let task_id = *r.key();
-            _ = self
-                .results
-                .insert(task_id, Err("The coroutine pool has stopped"));
-            self.notify(task_id);
+        // clean up remaining wait tasks owned by this pool
+        let keys: Vec<TaskKey> = TASK_WAITS
+            .iter()
+            .filter(|entry| entry.key().owner_name == self.owner_name())
+            .map(|entry| entry.key().clone())
+            .collect();
+        for key in keys {
+            _ = TASK_RESULTS.insert(key.clone(), Err("The coroutine pool has stopped"));
+            Self::notify_key(&key);
         }
     }
 
@@ -257,12 +318,13 @@ impl<'p> CoroutinePool<'p> {
                 return Err(Error::other("The coroutine pool is stopping or stopped !"));
             }
         }
-        let task = Task::new(
+        let mut task = Task::new(
             name.unwrap_or(format!("{}@{}", self.name(), uuid::Uuid::new_v4())),
             func,
             param,
             priority,
         );
+        task.set_owner_name(self.owner_name());
         let task_id = task.id();
         self.submit_raw_task(task);
         Ok(task_id)
@@ -279,15 +341,18 @@ impl<'p> CoroutinePool<'p> {
 
     /// Attempt to obtain task results with the given `task_id`.
     pub fn try_take_task_result(&self, task_id: u64) -> Option<Result<Option<usize>, &'p str>> {
-        self.results.remove(&task_id).map(|(_, r)| r)
+        TASK_RESULTS
+            .remove(&TaskKey::new(self.owner_name().to_owned(), task_id))
+            .map(|(_, r)| r)
     }
 
     /// clean the task result data.
     pub fn clean_task_result(&self, task_id: u64) {
-        if self.try_take_task_result(task_id).is_some() {
+        let key = TaskKey::new(self.owner_name().to_owned(), task_id);
+        if TASK_RESULTS.remove(&key).is_some() {
             return;
         }
-        _ = self.no_waits.insert(task_id);
+        _ = TASK_NO_WAITS.insert(key);
         _ = CANCEL_TASKS.remove(&task_id);
     }
 
@@ -301,8 +366,9 @@ impl<'p> CoroutinePool<'p> {
         task_id: u64,
         wait_time: Duration,
     ) -> std::io::Result<Result<Option<usize>, &str>> {
+        let key = TaskKey::new(self.owner_name().to_owned(), task_id);
         if let Some(r) = self.try_take_task_result(task_id) {
-            self.notify(task_id);
+            Self::notify_key(&key);
             return Ok(r);
         }
         if SchedulableCoroutine::current().is_some() {
@@ -317,11 +383,11 @@ impl<'p> CoroutinePool<'p> {
                 }
             }
         }
-        let arc = if let Some(arc) = self.waits.get(&task_id) {
+        let arc = if let Some(arc) = TASK_WAITS.get(&key) {
             arc.clone()
         } else {
             let arc = Arc::new((Mutex::new(true), Condvar::new()));
-            assert!(self.waits.insert(task_id, arc.clone()).is_none());
+            assert!(TASK_WAITS.insert(key.clone(), arc.clone()).is_none());
             arc
         };
         let (lock, cvar) = &*arc;
@@ -334,7 +400,7 @@ impl<'p> CoroutinePool<'p> {
             .map_err(|e| Error::other(format!("{e}")))?,
         );
         if let Some(r) = self.try_take_task_result(task_id) {
-            self.notify(task_id);
+            Self::notify_key(&key);
             return Ok(r);
         }
         Err(Error::new(ErrorKind::TimedOut, "wait timeout"))
@@ -358,10 +424,16 @@ impl<'p> CoroutinePool<'p> {
             return Ok(());
         }
         let create_time = now();
-        self.submit_co(
+        self.submit_co_inner(
             move |suspender, ()| {
+                let mut accounted_pool: *const () = std::ptr::null();
                 loop {
-                    let pool = Self::current().expect("current pool not found");
+                    let pool = Self::current()?;
+                    let current_pool = std::ptr::from_ref(pool).cast::<()>();
+                    if accounted_pool != current_pool {
+                        pool.rebind_worker_pool(current_pool);
+                        accounted_pool = current_pool;
+                    }
                     if pool.try_run().is_some() {
                         pool.reset_pop_fail_times();
                         continue;
@@ -390,11 +462,45 @@ impl<'p> CoroutinePool<'p> {
         )
     }
 
+    /// Rebind a worker coroutine's ownership to the pool currently executing
+    /// it. Moves the `running` accounting from the previous pool (which may
+    /// have been stopped after the worker was stolen) to `self`.
+    fn rebind_worker_pool(&self, current_pool: *const ()) {
+        let Some(co) = SchedulableCoroutine::current() else {
+            return;
+        };
+        let local = &co.local;
+        match local.get_ptr(OWNER_CTX_KEY) {
+            Some(owner) if owner == current_pool.cast() => {}
+            Some(owner) => {
+                // SAFETY: the previous pool still counts this live worker in
+                // `running`, so its memory is alive until this decrement.
+                unsafe {
+                    (*owner.cast::<Self>()).decrement_running();
+                }
+                self.increment_running();
+                _ = local.set_ptr(OWNER_CTX_KEY, current_pool.cast());
+            }
+            None => {
+                _ = local.set_ptr(OWNER_CTX_KEY, current_pool.cast());
+            }
+        }
+    }
+
     /// Try to create a coroutine in this pool.
     ///
     /// # Errors
     /// if create failed.
     pub fn submit_co(
+        &self,
+        f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
+        stack_size: Option<usize>,
+        priority: Option<c_longlong>,
+    ) -> std::io::Result<()> {
+        self.submit_co_inner(f, stack_size, priority)
+    }
+
+    fn submit_co_inner(
         &self,
         f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
         stack_size: Option<usize>,
@@ -409,9 +515,14 @@ impl<'p> CoroutinePool<'p> {
                 "The coroutine pool has reached its maximum size !",
             ));
         }
-        self.deref().submit_co(f, stack_size, priority).map(|_| {
-            _ = self.running.fetch_add(1, Ordering::Release);
-        })
+        _ = self.workers.submit_co_with_owner(
+            f,
+            stack_size,
+            priority,
+            std::ptr::from_ref(self).cast(),
+        )?;
+        self.increment_running();
+        Ok(())
     }
 
     fn reset_pop_fail_times(&self) {
@@ -421,6 +532,7 @@ impl<'p> CoroutinePool<'p> {
     fn try_run(&self) -> Option<()> {
         self.task_queue.pop().map(|task| {
             let task_id = task.id();
+            let key = TaskKey::new(task.owner_name().to_owned(), task_id);
             if CANCEL_TASKS.contains(&task_id) {
                 _ = CANCEL_TASKS.remove(&task_id);
                 warn!("Cancel task:{} successfully !", task_id);
@@ -431,24 +543,39 @@ impl<'p> CoroutinePool<'p> {
             }
             let (_, result) = task.run();
             _ = RUNNING_TASKS.remove(&task_id);
-            if self.no_waits.contains(&task_id) {
-                _ = self.no_waits.remove(&task_id);
+            if TASK_NO_WAITS.remove(&key).is_some() {
                 return;
             }
             assert!(
-                self.results.insert(task_id, result).is_none(),
+                TASK_RESULTS.insert(key.clone(), result).is_none(),
                 "The previous result was not retrieved in a timely manner"
             );
-            self.notify(task_id);
+            Self::notify_key(&key);
         })
     }
 
-    fn notify(&self, task_id: u64) {
-        if let Some((_, arc)) = self.waits.remove(&task_id) {
+    fn notify_key(key: &TaskKey) {
+        if let Some((_, arc)) = TASK_WAITS.remove(key) {
             let (lock, cvar) = &*arc;
             let mut pending = lock.lock().expect("notify task failed");
             *pending = false;
             cvar.notify_one();
+        }
+    }
+
+    fn decrement_running(&self) {
+        let mut current = self.running.load(Ordering::Acquire);
+        loop {
+            let next = current.saturating_sub(1);
+            match self.running.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
         }
     }
 
@@ -510,6 +637,22 @@ impl<'p> CoroutinePool<'p> {
         self.try_timeout_schedule_task(get_timeout_time(dur))
     }
 
+    pub(crate) fn try_schedule_task_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        context: &C,
+    ) -> std::io::Result<()> {
+        self.try_timeout_schedule_task_with(u64::MAX, context)
+            .map(|_| ())
+    }
+
+    pub(crate) fn try_timed_schedule_task_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        dur: Duration,
+        context: &C,
+    ) -> std::io::Result<u64> {
+        self.try_timeout_schedule_task_with(get_timeout_time(dur), context)
+    }
+
     /// Attempt to schedule the tasks before the `timeout_time` timestamp.
     ///
     /// Allow multiple threads to concurrently submit task to the scheduler,
@@ -520,14 +663,24 @@ impl<'p> CoroutinePool<'p> {
     /// # Errors
     /// if change to ready fails.
     pub fn try_timeout_schedule_task(&mut self, timeout_time: u64) -> std::io::Result<u64> {
+        let context = ContextPtr::new(std::ptr::from_ref(self));
+        self.try_timeout_schedule_task_with(timeout_time, &context)
+    }
+
+    pub(crate) fn try_timeout_schedule_task_with<C: BindCoroutineContext + ?Sized>(
+        &mut self,
+        timeout_time: u64,
+        context: &C,
+    ) -> std::io::Result<u64> {
+        let _current = Self::enter_current(self);
         match self.state() {
             PoolState::Running | PoolState::Stopping => {
                 drop(self.try_grow());
             }
             PoolState::Stopped => return Err(Error::other("The coroutine pool is stopped !")),
         }
-        let _current = Self::enter_current(self);
-        self.try_timeout_schedule(timeout_time)
+        self.workers
+            .try_timeout_schedule_with(timeout_time, context)
             .map(|(left_time, _)| left_time)
     }
 }

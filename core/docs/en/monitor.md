@@ -32,6 +32,7 @@ The `preemptive` feature currently supports the following targets:
 use open_coroutine_core::co;
 use open_coroutine_core::common::constants::CoroutineState;
 use open_coroutine_core::coroutine::Coroutine;
+use std::time::Duration;
 
 fn main() -> std::io::Result<()> {
     // Simulate the most extreme dead loop, if the preemptive feature is not enabled,
@@ -40,9 +41,48 @@ fn main() -> std::io::Result<()> {
     assert_eq!(CoroutineState::Suspend((), 0), coroutine.resume()?);
     // will never reach if the preemptive feature is not enabled
     assert_eq!(CoroutineState::Suspend((), 0), coroutine.state());
+
+    // The preemption threshold defaults to 10ms and can be set per resume.
+    let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
+    assert_eq!(
+        CoroutineState::Suspend((), 0),
+        coroutine.resume_with_preempt_after((), Duration::from_millis(100), ())?
+    );
     Ok(())
 }
 ```
+
+### The value yielded when a coroutine is preempted
+
+A preemption needs the coroutine to yield a value: the resumer receives it (`CoroutineState::Suspend(value, _)`), so
+the value has to be provided when the coroutine is resumed. `Coroutine::resume_with_preempt_after(arg, threshold,
+value)` resumes with a preemption threshold (10ms by default) and the value the coroutine yields when it is preempted.
+
+A coroutine's `Param`, `Yield` and `Return` may be any type — preemption and cancellation go through type-erased
+entries generated in the coroutine's own monomorphization, so no coroutine pointer is ever cast to a concrete type.
+
+```rust,no_run
+use open_coroutine_core::co;
+use open_coroutine_core::common::constants::CoroutineState;
+use open_coroutine_core::coroutine::Coroutine;
+use open_coroutine_core::coroutine::suspender::Suspender;
+use std::time::Duration;
+
+fn main() -> std::io::Result<()> {
+    // Any yield type: u32 here
+    let mut coroutine: Coroutine<(), u32, ()> = co!(|_: &Suspender<(), u32>, ()| { loop {} })?;
+    // The coroutine yields 42 when it is preempted, and the resumer gets it
+    assert_eq!(
+        CoroutineState::Suspend(42, 0),
+        coroutine.resume_with_preempt_after((), Duration::from_millis(10), 42u32)?
+    );
+    Ok(())
+}
+```
+
+A cancellation needs a value as well, but the resumer never sees it (the coroutine is reported as `Canceled`):
+`Suspender::cancel_with(value)` provides it from the coroutine itself; an external cancellation (SIGVTALRM) uses
+`Coroutine::set_cancel_yield(value)`, written before the coroutine first runs.
 
 ## Why preempt?
 
@@ -63,24 +103,20 @@ be preempted when it has been running for a long time.
 sequenceDiagram
     actor User Thread
     participant Coroutine
-    participant MonitorListener
     participant Monitor Thread
-    User Thread ->>+ Coroutine: Coroutine::resume_with
-    Coroutine ->>+ MonitorListener: Listener::on_state_changed
-    MonitorListener ->>+ Monitor Thread: Monitor::submit
-    Monitor Thread ->>+ Monitor Thread: libc::sigaction
-    alt Preempting has occurred
-        Coroutine ->> Coroutine: Resumed and the coroutine state is Running for more than 10ms
-        Monitor Thread ->>+ User Thread: libc::pthread_kill
-        User Thread ->>+ User Thread: libc::pthread_sigmask
-        User Thread ->>+ Coroutine: suspend the coroutine, see sigurg_handler
-        Coroutine ->> User Thread: coroutine has been preempted
-    else No preempting
-        Coroutine ->> Coroutine: The coroutine state changes to Suspend/Syscall/Complete/Error
-        Coroutine ->>+ MonitorListener: Listener::on_state_changed
-        MonitorListener ->>+ Monitor Thread: Monitor::remove
-        Monitor Thread ->>+ MonitorListener: return
-        MonitorListener ->>+ Coroutine: return
-        Coroutine ->> User Thread: return
+    User Thread ->>+ Coroutine: Coroutine::resume_with(threshold)
+    Coroutine ->> Monitor Thread: publish the threshold and whether it can be preempted
+    Coroutine ->> Coroutine: The coroutine state changes to Running
+    Coroutine ->> Monitor Thread: publish running(coroutine id, the moment it entered Running)
+    loop scan every 1ms
+        alt The coroutine is Running and exceeded the threshold
+            Monitor Thread ->>+ User Thread: libc::pthread_kill
+            User Thread ->>+ User Thread: libc::pthread_sigmask
+            User Thread ->>+ Coroutine: suspend the coroutine, see on_preempt
+            Coroutine ->> User Thread: coroutine has been preempted
+        else The coroutine state changes to Syscall/Suspend/Complete/Error
+            Coroutine ->> Monitor Thread: publish not_running
+            Monitor Thread ->> Monitor Thread: no more signals for this thread
+        end
     end
 ```

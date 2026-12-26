@@ -80,7 +80,7 @@ sequenceDiagram
             alt in execution
                 Task ->>+ WorkerCoroutine: be preempted or enter syscall
                 WorkerCoroutine ->>+ WorkerCoroutine: The coroutine state changes to Suspend/Syscall
-                WorkerCoroutine ->>+ CoroutineCreator: Listener::on_state_changed
+                WorkerCoroutine ->>+ CoroutineCreator: EventBus state event
                 CoroutineCreator ->>+ WorkerCoroutine: create worker coroutines only if the coroutine pool has not reached its maximum pool size
             end
             alt run success
@@ -89,7 +89,7 @@ sequenceDiagram
             alt run fail
                 Task ->>+ WorkerCoroutine: Task exited abnormally
                 WorkerCoroutine ->>+ WorkerCoroutine: The coroutine state changes to Error
-                WorkerCoroutine ->>+ CoroutineCreator: Listener::on_state_changed
+                WorkerCoroutine ->>+ CoroutineCreator: EventBus state event
                 CoroutineCreator ->>+ CoroutineCreator: reduce the current coroutine count
                 CoroutineCreator ->>+ WorkerCoroutine: recreate worker coroutine only if the coroutine pool has not reached its maximum pool size
             end

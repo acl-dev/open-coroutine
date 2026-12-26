@@ -1,10 +1,24 @@
 use crate::common::constants::{CoroutineState, SyscallName, SyscallState};
+use crate::common::event::{self, Event, EventKind, StateTag};
 use crate::common::now;
 use crate::coroutine::Coroutine;
-use crate::coroutine::listener::Listener;
 use crate::{error, info};
 use std::fmt::Debug;
 use std::io::Error;
+
+fn state_parts<Y, R>(state: &CoroutineState<Y, R>) -> (EventKind, StateTag) {
+    match state {
+        CoroutineState::Ready => (EventKind::READY, StateTag::Ready),
+        CoroutineState::Running => (EventKind::RUNNING, StateTag::Running),
+        CoroutineState::Suspend(_, _) => (EventKind::SUSPEND, StateTag::Suspend),
+        CoroutineState::Syscall(_, _, syscall_state) => {
+            (EventKind::SYSCALL, StateTag::Syscall(*syscall_state))
+        }
+        CoroutineState::Canceled => (EventKind::CANCELED, StateTag::Canceled),
+        CoroutineState::Complete(_) => (EventKind::COMPLETE, StateTag::Complete),
+        CoroutineState::Error(_) => (EventKind::ERROR, StateTag::Error),
+    }
+}
 
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return>
 where
@@ -18,11 +32,36 @@ where
         new_state: CoroutineState<Yield, Return>,
     ) -> CoroutineState<Yield, Return> {
         let old_state = self.state.replace(new_state);
-        self.on_state_changed(self, old_state, new_state);
+        #[cfg(feature = "preemptive")]
+        {
+            // Publish the running state to the monitor: it only preempts a
+            // coroutine that is `Running` and has been so for longer than the
+            // span's threshold. A coroutine that entered a syscall stops
+            // being preempted, so the preempt signal never interrupts it.
+            if matches!(&new_state, CoroutineState::Running) {
+                crate::monitor::publish_running(self.id, now());
+            } else if matches!(&old_state, CoroutineState::Running) {
+                crate::monitor::publish_not_running(self.id);
+            }
+        }
         if let CoroutineState::Error(_) = new_state {
             error!("{} {:?}->{:?}", self.name(), old_state, new_state);
         } else {
             info!("{} {:?}->{:?}", self.name(), old_state, new_state);
+        }
+        let (kind, new_tag) = state_parts(&new_state);
+        let (_, old_tag) = state_parts(&old_state);
+        let local = &self.local;
+        #[allow(unused_variables)]
+        if let Err(err) = event::publish(&Event {
+            kind,
+            co_id: self.id,
+            old: old_tag,
+            new: new_tag,
+            local,
+            owner: event::owner_name(local),
+        }) {
+            error!("{} publish event failed: {err}", self.name());
         }
         old_state
     }
@@ -37,8 +76,7 @@ where
             CoroutineState::Ready => return Ok(()),
             CoroutineState::Suspend(_, timestamp) if timestamp <= now() => {
                 let new_state = CoroutineState::Ready;
-                let old_state = self.change_state(new_state);
-                self.on_ready(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             _ => {}
@@ -64,15 +102,13 @@ where
             CoroutineState::Running => return Ok(()),
             CoroutineState::Ready | CoroutineState::Syscall(_, _, SyscallState::Executing) => {
                 let new_state = CoroutineState::Running;
-                let old_state = self.change_state(new_state);
-                self.on_running(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             // #[cfg(test)] preemptive.rs use this
             CoroutineState::Suspend(_, timestamp) if timestamp <= now() => {
                 let new_state = CoroutineState::Running;
-                let old_state = self.change_state(new_state);
-                self.on_running(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             CoroutineState::Syscall(_, _, SyscallState::Callback | SyscallState::Timeout) => {
@@ -95,8 +131,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Suspend(val, timestamp);
-            let old_state = self.change_state(new_state);
-            self.on_suspend(self, old_state);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(
@@ -121,14 +156,12 @@ where
         match current {
             CoroutineState::Running => {
                 let new_state = CoroutineState::Syscall(val, syscall_name, syscall_state);
-                let old_state = self.change_state(new_state);
-                self.on_syscall(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             CoroutineState::Syscall(_, original_syscall, _) if original_syscall == syscall_name => {
                 let new_state = CoroutineState::Syscall(val, syscall_name, syscall_state);
-                let old_state = self.change_state(new_state);
-                self.on_syscall(self, old_state);
+                _ = self.change_state(new_state);
                 return Ok(());
             }
             _ => {}
@@ -147,15 +180,14 @@ where
     pub(super) fn cancel(&self) -> std::io::Result<()> {
         let current = self.state();
         if CoroutineState::Running == current {
-            let new_state = CoroutineState::Cancelled;
-            let old_state = self.change_state(new_state);
-            self.on_cancel(self, old_state);
+            let new_state = CoroutineState::Canceled;
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(
             "{} unexpected {current}->{:?}",
             self.name(),
-            CoroutineState::<Yield, Return>::Cancelled
+            CoroutineState::<Yield, Return>::Canceled
         )))
     }
 
@@ -167,8 +199,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Complete(val);
-            let old_state = self.change_state(new_state);
-            self.on_complete(self, old_state, val);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(
@@ -186,8 +217,7 @@ where
         let current = self.state();
         if CoroutineState::Running == current {
             let new_state = CoroutineState::Error(msg);
-            let old_state = self.change_state(new_state);
-            self.on_error(self, old_state, msg);
+            _ = self.change_state(new_state);
             return Ok(());
         }
         Err(Error::other(format!(

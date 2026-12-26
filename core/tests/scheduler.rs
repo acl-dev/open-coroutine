@@ -98,50 +98,6 @@ fn scheduler_delay() -> std::io::Result<()> {
 }
 
 #[test]
-fn scheduler_listener() -> std::io::Result<()> {
-    #[cfg(feature = "ci")]
-    let _guard = Guard::init();
-    use open_coroutine_core::coroutine::listener::Listener;
-    use open_coroutine_core::coroutine::local::CoroutineLocal;
-    use open_coroutine_core::scheduler::SchedulableCoroutineState;
-
-    #[derive(Debug, Default)]
-    struct TestListener {}
-    impl Listener<(), Option<usize>> for TestListener {
-        fn on_state_changed(
-            &self,
-            local: &CoroutineLocal,
-            old_state: SchedulableCoroutineState,
-            new_state: SchedulableCoroutineState,
-        ) {
-            println!("{} {}->{}", local, old_state, new_state);
-        }
-
-        fn on_complete(&self, _: &CoroutineLocal, _: SchedulableCoroutineState, _: Option<usize>) {
-            panic!("test on_complete panic, just ignore it");
-        }
-
-        fn on_error(&self, _: &CoroutineLocal, _: SchedulableCoroutineState, _: &str) {
-            panic!("test on_error panic, just ignore it");
-        }
-    }
-
-    let mut scheduler = Scheduler::default();
-    scheduler.add_listener(TestListener::default());
-    _ = scheduler.submit_co(|_, _| panic!("test panic, just ignore it"), None, None)?;
-    _ = scheduler.submit_co(
-        |_, _| {
-            println!("2");
-            None
-        },
-        None,
-        None,
-    )?;
-    scheduler.try_schedule()?;
-    Ok(())
-}
-
-#[test]
 fn scheduler_try_cancel_coroutine() -> std::io::Result<()> {
     #[cfg(feature = "ci")]
     let _guard = Guard::init();

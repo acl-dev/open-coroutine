@@ -1,8 +1,11 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
+use crate::common::constants::{
+    CURRENT_EVENT_LOOP_KEY, CoroutineState, PoolState, SLICE, SyscallName, SyscallState,
+};
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal};
 use crate::io::selector::{Event, Events, Poller, Selector};
-use crate::scheduler::SchedulableCoroutine;
+use crate::scheduler::{ContextPtr, SchedulableCoroutine};
 use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
 use dashmap::DashSet;
 use rand::RngExt;
@@ -185,15 +188,17 @@ impl<'e> EventLoop<'e> {
     }
 
     pub(super) fn wait_event(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
+        let context = ContextPtr::new(std::ptr::from_ref(self));
         let left_time = if SchedulableCoroutine::current().is_some() {
             timeout
         } else if let Some(time) = timeout {
             Some(
-                self.try_timed_schedule_task(time)
+                self.pool
+                    .try_timed_schedule_task_with(time, &context)
                     .map(Duration::from_nanos)?,
             )
         } else {
-            self.try_schedule_task()?;
+            self.pool.try_schedule_task_with(&context)?;
             None
         };
         self.wait_just(left_time)
@@ -491,7 +496,14 @@ impl<'e> EventLoop<'e> {
     }
 }
 
-impl_current_for!(EVENT_LOOP, EventLoop<'e>);
+impl_current_for!(EVENT_LOOP, EventLoop<'e>, CURRENT_EVENT_LOOP_KEY);
+
+impl BindCoroutineContext for EventLoop<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.set_ptr(CURRENT_EVENT_LOOP_KEY, std::ptr::from_ref(self).cast());
+        self.pool.bind_context(local);
+    }
+}
 
 impl_display_by_debug!(EventLoop<'e>);
 

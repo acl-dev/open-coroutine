@@ -36,7 +36,7 @@ triggers:
 |---|---|---|
 | `oc-macos-selftest.sh` | 本目录，macOS 宿主直接跑 | `sh .github/workflows/ci.sh` + `ci-preemptive.sh`（`TARGET=aarch64-apple-darwin`，**stable**；`RUSTUP_TOOLCHAIN=nightly` 可切 nightly，仅用于跟 clippy 差异） |
 | `oc-fedora-selftest.sh` | 本目录，macOS 宿主直接跑 | **macOS 侧驱动**：prlctl 起停 Fedora VM，guest 内（parallels 用户）跑内嵌脚本 = 同上两个 `.sh`（`TARGET=aarch64-unknown-linux-gnu`，`CROSS=0`，stable；macOS 侧 `RUSTUP_TOOLCHAIN` 可透传）+ 额外 io_uring 行（aarch64 本地覆盖，CI 只在 x86_64-linux 跑 io_uring）。guest 脚本内嵌在驱动底部，直接 heredoc 喂给 `prlctl exec` 的 stdin → guest 里 `su - parallels` 的 `bash -s`（repo 根作为 argv[1] 传入），两侧都不落文件 |
-| `oc-windows-selftest.sh` | 本目录，macOS 宿主直接跑 | **macOS 侧驱动**：prlctl 起停 Windows 11 VM，guest 内跑 `oc-windows-selftest.bat`（`.github/workflows/ci.bat` + `ci-preemptive.bat`，Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐） |
+| `oc-windows-selftest.sh` | 本目录，macOS 宿主直接跑 | **macOS 侧驱动**：prlctl 起停 Windows 11 VM，guest 内跑 `oc-windows-selftest.bat`（`.github/workflows/ci.bat` + `ci-preemptive.bat`，Windows 无 sh 时的 cmd 移植版，与 .sh 行对齐）；**guest 里的仓库路径由脚本自己探测**（不写死盘符），都探测不到时把工作区拷进 guest 跑 |
 | `oc-windows-selftest.bat` | 本目录，Windows 11 VM 内（由 `oc-windows-selftest.sh` 驱动） | 同上，guest 内入口 |
 | `selftest.sh` | 本目录，macOS 宿主直接跑 | **总控薄编排**：顺序跑 macos → fedora → windows 三个入口（`selftest.sh fedora windows` 可选子集），各驱动自己负责 VM 起停，全程只有一台 VM 在跑 |
 
@@ -71,7 +71,10 @@ VM）用的 cmd 移植版，行序与开关一致。
 # Windows 11 VM（驱动自动 prlctl start/stop；guest 内跑 oc-windows-selftest.bat，
 # 日志分两个文件，在 repo 根 log/ 下，文件名带时间戳：log\oc-windows-ci@*.log / log\oc-windows-ci-preemptive@*.log）
 ./agents/skills/oc-selftest-macos/oc-windows-selftest.sh
-# 轮询进度: prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "dir /b /o-d Z:\Desktop\projects\open-coroutine\log\oc-windows-ci@*.log"
+# 轮询进度（仓库经 Parallels 共享 \\Mac\Home 可见，Y: 是它的盘符映射）:
+# prlctl exec "Windows 11" --current-user "C:\Windows\System32\cmd.exe" "/c" "dir /b /o-d \\Mac\Home\Desktop\projects\open-coroutine\log\oc-windows-ci@*.log"
+# 只验证路径/cargo/工具链、不跑矩阵（矩阵在 ARM 模拟下是小时级）:
+# OC_WIN_SMOKE=1 ./agents/skills/oc-selftest-macos/oc-windows-selftest.sh
 
 # 一键全量（推荐）：自动起停 VM、串行 macos→fedora→windows，
 # 每步结束关 VM；可传子集如 ./selftest.sh fedora macos
@@ -101,7 +104,11 @@ prlctl list -i "<vm>"              # 详情
   放前面会报 "VM could not be found"。
 - **默认以 SYSTEM 执行**（Windows）/ root（Linux）。Windows 要用
   `--current-user` 跑到已登录用户（dragon-zhang），否则访问不到
-  Z: 映射盘和用户 PATH 里的 cargo。
+  共享盘和用户 PATH 里的 cargo。
+- **stdin 会转发给 guest 命令**（Windows、Linux 都实测可用）：
+  `base64 < f | tr -d '\r\n' | prlctl exec VM --current-user cmd.exe /c
+  "powershell -NoProfile -Command \"[IO.File]::WriteAllBytes('C:\\...',[Convert]::FromBase64String([Console]::In.ReadToEnd()))\""`
+  ——免共享拷贝工作区就靠这条通道（文本通道，别送裸二进制）。
 - **Windows guest 没有 shell 内建命令**：`echo`/`dir`/`whoami` 直接 exec 会
   失败（它们是 cmd builtin 不是 exe）。要走 `"C:\Windows\System32\cmd.exe" "/c" "..."`；
   exe 要写全路径或依赖 PATH。
@@ -145,9 +152,29 @@ prlctl list -i "<vm>"              # 详情
     本仓库目录下已用 `rustup override set stable-x86_64-pc-windows-msvc`
     固定 stable（override 按目录生效，含子目录和 build.rs 的嵌套 cargo）。
     切回 nightly：`rustup override unset`（在 repo 目录里执行）。
-- 仓库映射：`Z:` = `\\Mac\Home` → `Z:\Desktop\projects\open-coroutine`，
-  同样即时可见。产物目录 `CARGO_TARGET_DIR=C:\Users\dragon-zhang\oc-target`
-  放本地磁盘（.bat 脚本已内置）。
+- 仓库映射：**Parallels 共享**（与 macOS 的文件共享无关，**不需要开
+  SMB**）：`Y:` = `\\Mac\Home` → `Y:\Desktop\projects\open-coroutine`，
+  UNC 形式 `\\Mac\Home\Desktop\projects\open-coroutine` 同样可用，
+  同样即时可见。旧做法是把宿主家目录通过 macOS SMB 共享成
+  `\\10.211.55.2\Home` 并映射成 `Z:`——该 share 已取消，`Z:` 现在是
+  断开的旧映射，不要再用。产物目录
+  `CARGO_TARGET_DIR=C:\Users\dragon-zhang\oc-target` 放本地磁盘（.bat 脚本已内置）。
+- **guest 侧路径不写死**：`oc-windows-selftest.sh` 依次探测
+  `$OC_WIN_ROOT` → `Y:\<repo>` → `\\Mac\Home\<repo>` → `Z:\<repo>`
+  （兼容旧映射）→ `\\10.211.55.2\projects\<repo>`（macOS SMB，需要开
+  文件共享），取第一个含 `oc-windows-selftest.bat` 的；**都不通时把工作区
+  兜底拷进 guest**：`core/ hook/ open-coroutine/ macros/ .cargo/`
+  + `Cargo.toml`/`Cargo.lock`/`README.md` + `.github/workflows/ci*.bat`
+  + 入口 `.bat` 打成 tar.gz，base64 后经 `prlctl exec` 的 stdin 通道送进
+  guest，PowerShell 解码 + `tar -xf` 解到 `C:\Users\<user>\oc-selftest`
+  再跑，跑完把两份日志取回宿主 `log/`。
+  调试开关：`OC_WIN_MODE=auto|share|copy`、`OC_WIN_ROOT=<guest 路径>`、
+  `OC_WIN_SMOKE=1`、`OC_WIN_WAIT_SECS=<秒>`。
+- **工具链**：guest 里 `rustup override` 是**按目录**记录的（钉在
+  `UNC\Mac\Home\Desktop\projects\open-coroutine`），而 guest 的默认
+  toolchain 是 **nightly**；所以入口 `.bat` 显式设
+  `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc`（宿主设
+  `RUSTUP_TOOLCHAIN` 时由驱动透传覆盖），换了 guest 路径也用同一工具链。
 - **中断正在跑的 .cmd**：直接把 .cmd 文件截断即可——cmd.exe 按行读批处理，
   读到 EOF 就退出（已验证）。再 `taskkill /F /IM cargo.exe /IM rustc.exe`
   清残留。

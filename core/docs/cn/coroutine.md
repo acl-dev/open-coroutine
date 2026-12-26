@@ -81,12 +81,6 @@ Suspend ← Running ⇄ Syscall
 
 当协程成功完成时，状态将从`Running`变为`Complete`。如果在协程执行过程中发生panic且用户未处理该panic，状态将从`Running`变为`Error`同时记录panic信息。
 
-## `Listener` 设计
-
-To enhance extension, we provide the `Listener` API, which notifies `Listener` whenever Coroutine state changes.
-
-为了增强扩展性，我们提供了`Listener`API，每当协程状态发生变化时，都会通知`Listener`。
-
 ## `CoroutineLocal` 设计
 
 `ThreadLocal`的设计意图是解决多线程环境中的线程安全问题。在多线程程序中，多个线程可能同时访问和修改同一个共享变量，这可能导致线程安全问题，如数据不一致和竞态条件。为了解决这些问题，传统方法是通过锁来同步对共享资源的访问，但这可能导致性能下降，尤其是在高并发场景中。`ThreadLocal`提供了一种新的解决方案，它为每个线程提供变量的独立副本，从而避免了多个线程之间的共享变量冲突，确保了线程安全，并提高了程序的并发性能。

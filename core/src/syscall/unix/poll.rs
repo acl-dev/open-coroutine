@@ -1,3 +1,5 @@
+use crate::common::constants::SLICE;
+use crate::common::wait_slices;
 use crate::io::EventLoops;
 use libc::{nfds_t, pollfd};
 use std::ffi::c_int;
@@ -27,22 +29,22 @@ impl<I: PollSyscall> PollSyscall for NioPollSyscall<I> {
         if crate::syscall::is_bypass() {
             return self.inner.poll(fds, nfds, timeout);
         }
-        let mut t = if timeout < 0 { c_int::MAX } else { timeout };
-        let mut x = 1;
+        // Negative timeout waits forever; every non-negative value —
+        // including `c_int::MAX` — is a finite budget.
+        let budget = (timeout >= 0).then(|| {
+            Duration::from_millis(u64::try_from(timeout).expect("timeout checked non-negative"))
+        });
+        let mut slices = wait_slices(budget, SLICE);
         let mut r;
-        // just check poll every x ms
         loop {
             r = self.inner.poll(fds, nfds, 0);
-            if r != 0 || t == 0 {
+            if r != 0 {
                 break;
             }
-            _ = EventLoops::wait_event(Some(Duration::from_millis(t.min(x).try_into().expect("overflow"))));
-            if t != c_int::MAX {
-                t = if t > x { t - x } else { 0 };
-            }
-            if x < 16 {
-                x <<= 1;
-            }
+            let Some(wait) = slices.next() else {
+                break;
+            };
+            _ = EventLoops::wait_event(Some(wait));
         }
         r
     }

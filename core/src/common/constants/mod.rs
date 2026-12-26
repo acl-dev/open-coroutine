@@ -23,8 +23,31 @@ pub const MONITOR_BEAN: &str = "monitorBean";
 /// Config bean name.
 pub const CONFIG_BEAN: &str = "configBean";
 
+/// Coroutine-local key for the executing scheduler pointer.
+pub const CURRENT_SCHEDULER_KEY: &str = "open_coroutine_current_scheduler";
+
+/// Coroutine-local key for the executing event bus pointer.
+pub const CURRENT_EVENT_BUS_KEY: &str = "open_coroutine_current_event_bus";
+
+/// Coroutine-local key for the executing coroutine pool pointer.
+pub const CURRENT_COROUTINE_POOL_KEY: &str = "open_coroutine_current_coroutine_pool";
+
+/// Coroutine-local key for the executing event loop pointer.
+pub const CURRENT_EVENT_LOOP_KEY: &str = "open_coroutine_current_event_loop";
+
+/// Coroutine-local key for the owner context bound at submit time.
+pub const OWNER_CTX_KEY: &str = "open_coroutine_owner_ctx";
+
 /// Default time slice.
 pub const SLICE: Duration = Duration::from_millis(10);
+
+/// Preemption threshold: a coroutine that keeps `Running` longer than this is
+/// treated as CPU-bound and gets a preempt signal.
+///
+/// Same value as [`SLICE`], but an independent meaning: the slice bounds a
+/// scheduling turn, the threshold bounds how long a coroutine may run before
+/// the monitor asks for a preemption.
+pub const PREEMPT_THRESHOLD: Duration = Duration::from_millis(10);
 
 /// Get the cpu count
 #[must_use]
@@ -89,6 +112,10 @@ pub enum SyscallName {
     nanosleep,
     poll,
     select,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    ppoll,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pselect,
     #[cfg(target_os = "linux")]
     accept4,
     #[cfg(target_os = "linux")]
@@ -187,7 +214,10 @@ pub enum SyscallName {
     #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
     tgkill,
     getpid,
+    pthread_cond_wait,
     pthread_cond_timedwait,
+    #[cfg(target_vendor = "apple")]
+    pthread_cond_timedwait_relative_np,
     pthread_mutex_trylock,
     pthread_mutex_lock,
     pthread_mutex_unlock,
@@ -207,6 +237,15 @@ pub enum SyscallName {
     WSAPoll,
     #[cfg(unix)]
     fcntl,
+    /// Raw `libc::syscall` entry point — registry key for the generic
+    /// syscall interpose on Linux/Android, not a dispatchable syscall.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    syscall,
+    /// `futex` has no libc symbol — it is reachable only through
+    /// `syscall(SYS_futex, ...)`; nothing is ever registered under this
+    /// name and its real entry is the generic `syscall` trampoline.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    futex,
     /// panic!
     #[cfg(unix)]
     abort,
@@ -364,8 +403,8 @@ pub enum CoroutineState<Y, R> {
     Suspend(Y, u64),
     ///The coroutine enters the syscall.
     Syscall(Y, SyscallName, SyscallState),
-    /// The coroutine cancelled.
-    Cancelled,
+    /// The coroutine canceled.
+    Canceled,
     /// The coroutine completed with a return value.
     Complete(R),
     /// The coroutine completed with an error message.

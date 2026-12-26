@@ -1,12 +1,13 @@
 use crate::common::constants::CoroutineState;
 use crate::common::ordered_work_steal::Ordered;
-use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::{impl_current_for, impl_display_by_debug, impl_for_named};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ffi::c_longlong;
 use std::fmt::{Debug, Formatter};
 use std::ops::Deref;
+use std::time::Duration;
 
 /// Coroutine suspender abstraction and impl.
 pub mod suspender;
@@ -14,8 +15,90 @@ pub mod suspender;
 /// Coroutine local abstraction.
 pub mod local;
 
-/// Coroutine listener abstraction and impl.
-pub mod listener;
+// Type-erased handle of the coroutine running on this thread.
+//
+// The `COROUTINE` thread-local stores a type-erased coroutine pointer, but
+// `CoroutineState<Yield, Return>`'s size depends on `Return`, so casting that
+// pointer back to a concrete `Coroutine<...>` reads a mismatched layout
+// whenever the running coroutine has another type. The handle therefore only
+// carries the id and the type-erased suspend/cancel functions, which are
+// generated in the coroutine's own monomorphization — so the cast back to
+// `Coroutine<Param, Yield, Return>` happens where the types are known.
+#[derive(Debug, Copy, Clone)]
+pub(crate) struct RunningCo {
+    /// Id of the coroutine (`Coroutine::id`), used to check that the coroutine
+    /// running on this thread is the one the handle was published for.
+    pub(crate) id: u64,
+    /// The coroutine object (`Coroutine<Param, Yield, Return>`).
+    pub(crate) co: *const std::ffi::c_void,
+    /// Suspends the coroutine, yielding its preemption value.
+    #[cfg_attr(not(feature = "preemptive"), allow(dead_code))]
+    pub(crate) suspend: unsafe fn(*const std::ffi::c_void),
+    /// Cancels the coroutine, yielding its cancellation value.
+    pub(crate) cancel: unsafe fn(*const std::ffi::c_void),
+}
+
+fn no_suspend(_co: *const std::ffi::c_void) {}
+
+thread_local! {
+    // `Cell<RunningCo>` has no drop glue, so first access on a thread never
+    // registers a TLS destructor — the handle is probed from the preempt
+    // signal handler.
+    static CURRENT_CO: Cell<RunningCo> = const {
+        Cell::new(RunningCo {
+            id: 0,
+            co: std::ptr::null(),
+            suspend: no_suspend,
+            cancel: no_suspend,
+        })
+    };
+}
+
+/// The handle of the coroutine running on this thread; `id == 0` = none.
+pub(crate) fn current_co() -> RunningCo {
+    CURRENT_CO.get()
+}
+
+/// Publish the handle of the coroutine about to run; returns the previous one.
+fn enter_co(running: RunningCo) -> RunningCo {
+    CURRENT_CO.replace(running)
+}
+
+/// Restore the handle published before the current resume span.
+fn exit_co(previous: RunningCo) {
+    CURRENT_CO.set(previous);
+}
+
+/// Suspend the running coroutine, yielding its preemption value.
+///
+/// The value is provided by whoever resumed the coroutine
+/// ([`Coroutine::resume_with_preempt_after`]); the resumer receives it as
+/// `CoroutineState::Suspend(value, _)`. A coroutine without a value is not
+/// preemptible.
+#[cfg(feature = "preemptive")]
+pub(crate) fn suspend_current_for_preempt() {
+    let running = current_co();
+    if running.id == 0 {
+        return;
+    }
+    // SAFETY: `running.co` points to the coroutine published by
+    // `resume_with_preempt_after`, and `running.suspend` was generated in
+    // that coroutine's own monomorphization.
+    unsafe { (running.suspend)(running.co) };
+}
+
+/// Cancel the running coroutine, yielding its cancellation value.
+///
+/// The value is dropped by `raw_resume`, which reports
+/// `CoroutineState::Canceled` instead — the resumer never sees it.
+pub(crate) fn cancel_current() {
+    let running = current_co();
+    if running.id == 0 {
+        return;
+    }
+    // SAFETY: see `suspend_current_for_preempt`.
+    unsafe { (running.cancel)(running.co) };
+}
 
 #[cfg(feature = "korosensei")]
 pub use korosensei::Coroutine;
@@ -60,7 +143,7 @@ pub struct StackInfo {
 /// Coroutine state abstraction and impl.
 mod state;
 
-impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
+impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
     /// Get the name of this coroutine.
     pub fn name(&self) -> &str {
         &self.name
@@ -79,11 +162,6 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
         Return: Copy,
     {
         self.state.get()
-    }
-
-    /// Add a listener to this coroutine.
-    pub fn add_listener(&mut self, listener: impl Listener<Yield, Return> + 'c) {
-        self.add_raw_listener(Box::leak(Box::new(listener)));
     }
 
     /// Queries the amount of remaining stack as interpreted by this coroutine.
@@ -157,6 +235,21 @@ where
     }
 }
 
+impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
+    /// Set the value the coroutine yields when it is cancelled.
+    ///
+    /// A cancellation needs a value of the coroutine's `Yield` type to
+    /// suspend it; the resumer never sees the value — `raw_resume` reports
+    /// `CoroutineState::Canceled` instead. Set it before the coroutine runs:
+    /// an external cancellation (SIGVTALRM) suspends the coroutine from the
+    /// signal handler, which can only read the value already stored here.
+    /// Without a value the cancellation is not immediate: the flag is still
+    /// set, so the coroutine is cancelled at its next yield point.
+    pub fn set_cancel_yield(&mut self, value: Yield) {
+        self.cancel_yield.set(Some(value));
+    }
+}
+
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return>
 where
     Param: 'static,
@@ -170,6 +263,52 @@ where
     /// # Errors
     /// if current coroutine state is unexpected.
     pub fn resume_with(&mut self, arg: Param) -> std::io::Result<CoroutineState<Yield, Return>> {
+        // Keep the preemption value the coroutine already has: it stays
+        // preemptible until that value is consumed.
+        self.resume_inner(arg, crate::common::constants::PREEMPT_THRESHOLD, None)
+    }
+
+    /// Resumes the execution of this coroutine and preempts it when it keeps
+    /// running longer than `threshold`.
+    ///
+    /// With the `preemptive` feature the monitor sends a preempt signal to
+    /// the running thread once the coroutine has been `Running` for longer
+    /// than `threshold`; the coroutine is then suspended, this call returns
+    /// `CoroutineState::Suspend` and the resumer receives `preempt_yield` as
+    /// the yielded value. Without the feature `threshold` is ignored.
+    ///
+    /// `preempt_yield` is the value the coroutine yields when it is
+    /// preempted — a preemption needs a value of the coroutine's `Yield`
+    /// type, and the resumer sees it. A coroutine resumed through
+    /// [`Coroutine::resume_with`] keeps the value it had, so it is only
+    /// preemptible while that value is not consumed.
+    ///
+    /// # Errors
+    /// if current coroutine state is unexpected.
+    pub fn resume_with_preempt_after(
+        &mut self,
+        arg: Param,
+        threshold: Duration,
+        preempt_yield: Yield,
+    ) -> std::io::Result<CoroutineState<Yield, Return>> {
+        self.resume_inner(arg, threshold, Some(preempt_yield))
+    }
+
+    /// The shared resume path.
+    ///
+    /// `preempt_yield` replaces the coroutine's preemption value when it is
+    /// given; `None` keeps the value the coroutine already has.
+    fn resume_inner(
+        &mut self,
+        arg: Param,
+        threshold: Duration,
+        preempt_yield: Option<Yield>,
+    ) -> std::io::Result<CoroutineState<Yield, Return>> {
+        #[cfg(not(feature = "preemptive"))]
+        let _ = threshold;
+        if let Some(value) = preempt_yield {
+            self.preempt_yield.set(Some(value));
+        }
         let current = self.state();
         if let CoroutineState::Complete(r) = current {
             return Ok(CoroutineState::Complete(r));
@@ -178,26 +317,94 @@ where
             return Ok(CoroutineState::Error(e));
         }
         let _current = Self::enter_current(self);
-        self.running()?;
-        #[cfg(unix)]
-        crate::signal::register_handler(crate::signal::Signal::Cancel, suspender::on_cancel)
-            .expect("install SIGVTALRM handler failed !");
-        cfg_if::cfg_if! {
-            if #[cfg(feature = "preemptive")] {
-                let type_id = std::any::TypeId::of::<()>();
-                // Keep the guard alive across `raw_resume`; dropping it earlier
-                // would remove the notify node before the coroutine runs.
-                let _preempt_once = if std::any::TypeId::of::<Param>() == type_id
-                    && std::any::TypeId::of::<Yield>() == type_id
-                {
-                    Some(crate::monitor::PreemptOnce::new()?)
-                } else {
-                    None
-                };
-            }
+        // Publish the handle of the coroutine about to run: the preempt and
+        // cancel handlers use its type-erased suspend/cancel functions, so
+        // they never have to cast the coroutine pointer to a concrete
+        // `Coroutine<...>` themselves.
+        let previous = enter_co(RunningCo {
+            id: self.id(),
+            co: std::ptr::from_ref(self).cast(),
+            suspend: suspend_erased::<Param, Yield, Return>,
+            cancel: cancel_erased::<Param, Yield, Return>,
+        });
+        #[cfg(feature = "preemptive")]
+        {
+            // The slot holds the facts about the coroutine that runs on this
+            // thread, so it must exist before the state change publishes them.
+            let _ = crate::monitor::claim_slot();
+            crate::monitor::publish_span(
+                u64::try_from(threshold.as_nanos()).unwrap_or(u64::MAX),
+                self.preempt_yield.get().is_some(),
+            );
         }
-        self.raw_resume(arg)
+        // The state change to `Running` publishes the running timestamp the
+        // monitor reads, so it must happen before the coroutine starts.
+        let running = self.running();
+        let result = match running {
+            Ok(()) => {
+                #[cfg(unix)]
+                crate::signal::register_handler(
+                    crate::signal::Signal::Cancel,
+                    suspender::on_cancel,
+                )
+                .expect("install SIGVTALRM handler failed !");
+                // The monitor thread and the preempt handler are installed once
+                // the coroutine is running: installing them calls
+                // `sigaction`, a hooked syscall that needs the coroutine to be
+                // in `Running` state.
+                #[cfg(feature = "preemptive")]
+                if let Err(e) = crate::monitor::ensure_started() {
+                    exit_co(previous);
+                    return Err(e);
+                }
+                self.raw_resume(arg)
+            }
+            Err(e) => Err(e),
+        };
+        exit_co(previous);
+        result
     }
+}
+
+/// Suspends the coroutine, yielding its preemption value.
+///
+/// Generated in the coroutine's own monomorphization, so the cast back to
+/// `Coroutine<Param, Yield, Return>` — and the read of its suspender — happen
+/// where the types are known.
+unsafe fn suspend_erased<Param, Yield, Return>(co: *const std::ffi::c_void) {
+    // SAFETY: `co` is the `Coroutine<Param, Yield, Return>` published by
+    // `resume_with_preempt_after` for this very coroutine.
+    let co = unsafe { &*co.cast::<Coroutine<'_, Param, Yield, Return>>() };
+    let Some(value) = co.preempt_yield.take() else {
+        return;
+    };
+    // The value is consumed, so the monitor must not keep signalling this
+    // thread — otherwise the coroutine would be interrupted for nothing.
+    #[cfg(feature = "preemptive")]
+    crate::monitor::publish_no_value();
+    let Some(suspender) = suspender::Suspender::<Param, Yield>::current() else {
+        return;
+    };
+    let _ = suspender.suspend_with(value);
+}
+
+/// Cancels the coroutine, yielding its cancellation value.
+///
+/// The value is dropped by `raw_resume`, which reports
+/// `CoroutineState::Canceled` instead.
+unsafe fn cancel_erased<Param, Yield, Return>(co: *const std::ffi::c_void) {
+    // SAFETY: see `suspend_erased`.
+    let co = unsafe { &*co.cast::<Coroutine<'_, Param, Yield, Return>>() };
+    let Some(value) = co.cancel_yield.take() else {
+        // Without a value the coroutine cannot be suspended right away: the
+        // cancellation flag is still set, so the coroutine is cancelled as
+        // soon as it reaches its next yield point.
+        return;
+    };
+    let Some(suspender) = suspender::Suspender::<Param, Yield>::current() else {
+        return;
+    };
+    suspender.cancel_with(value);
 }
 
 impl<Param, Yield, Return> Debug for Coroutine<'_, Param, Yield, Return>

@@ -31,6 +31,7 @@ author: loongs-zhang
 use open_coroutine_core::co;
 use open_coroutine_core::common::constants::CoroutineState;
 use open_coroutine_core::coroutine::Coroutine;
+use std::time::Duration;
 
 fn main() -> std::io::Result<()> {
     // 模拟最极端的死循环，如果未启用preemptive特性，协程恢复后将一直卡在死循环中
@@ -38,9 +39,46 @@ fn main() -> std::io::Result<()> {
     assert_eq!(CoroutineState::Suspend((), 0), coroutine.resume()?);
     // 如果未启用抢占特性，将永远不会到达此处
     assert_eq!(CoroutineState::Suspend((), 0), coroutine.state());
+
+    // 抢占阈值默认10ms，也可以按次恢复指定
+    let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
+    assert_eq!(
+        CoroutineState::Suspend((), 0),
+        coroutine.resume_with_preempt_after((), Duration::from_millis(100), ())?
+    );
     Ok(())
 }
 ```
+
+### 抢占时的让出值
+
+抢占需要协程让出一个值：恢复方会收到它（`CoroutineState::Suspend(value, _)`），因此恢复协程时要提供这个值。
+`Coroutine::resume_with_preempt_after(arg, threshold, value)`按次恢复并指定抢占阈值（默认10ms），`value`就是被抢占时让出的值。
+
+协程的`Param`/`Yield`/`Return`可以是任意类型——抢占与取消都通过协程自身单态化出来的类型擦除入口完成，不会把协程指针强转成某个具体类型。
+
+```rust,no_run
+use open_coroutine_core::co;
+use open_coroutine_core::common::constants::CoroutineState;
+use open_coroutine_core::coroutine::Coroutine;
+use open_coroutine_core::coroutine::suspender::Suspender;
+use std::time::Duration;
+
+fn main() -> std::io::Result<()> {
+    // 让出值类型任意：这里是 u32
+    let mut coroutine: Coroutine<(), u32, ()> = co!(|_: &Suspender<(), u32>, ()| { loop {} })?;
+    // 被抢占时协程让出 42，恢复方收到它
+    assert_eq!(
+        CoroutineState::Suspend(42, 0),
+        coroutine.resume_with_preempt_after((), Duration::from_millis(10), 42u32)?
+    );
+    Ok(())
+}
+```
+
+取消同理需要让出值，但取消的值恢复方看不到（协程会被标记为`Canceled`）：
+`Suspender::cancel_with(value)`由协程自己提供；外部取消（SIGVTALRM）则在协程首次恢复前用
+`Coroutine::set_cancel_yield(value)`写入。
 
 ## 为什么需要抢占？
 
@@ -56,24 +94,20 @@ fn main() -> std::io::Result<()> {
 sequenceDiagram
     actor 用户线程
     participant 协程
-    participant MonitorListener
     participant Monitor线程
-    用户线程 ->>+ 协程: Coroutine::resume_with
-    协程 ->>+ MonitorListener: Listener::on_state_changed
-    MonitorListener ->>+ Monitor线程: Monitor::submit
-    Monitor线程 ->>+ Monitor线程: libc::sigaction
-    alt 发生抢占
-        协程 ->> 协程: 协程状态变为Running超过10ms
-        Monitor线程 ->>+ 用户线程: libc::pthread_kill
-        用户线程 ->>+ 用户线程: libc::pthread_sigmask
-        用户线程 ->>+ 协程: 挂起协程，具体实现可查看sigurg_handler
-        协程 ->> 用户线程: 协程已被抢占
-    else 未发生抢占
-        协程 ->> 协程: 协程状态变为Suspend/Syscall/Complete/Error
-        协程 ->>+ MonitorListener: Listener::on_state_changed
-        MonitorListener ->>+ Monitor线程: Monitor::remove
-        Monitor线程 ->>+ MonitorListener: 返回
-        MonitorListener ->>+ 协程: 返回
-        协程 ->> 用户线程: 返回
+    用户线程 ->>+ 协程: Coroutine::resume_with(阈值)
+    协程 ->> Monitor线程: 发布当前协程的阈值与是否可抢占
+    协程 ->> 协程: 状态变为Running
+    协程 ->> Monitor线程: 发布running(协程id, 进入Running的时刻)
+    loop 每1ms扫描一次
+        alt 协程处于Running且已超过阈值
+            Monitor线程 ->>+ 用户线程: libc::pthread_kill
+            用户线程 ->>+ 用户线程: libc::pthread_sigmask
+            用户线程 ->>+ 协程: 挂起协程，具体实现可查看on_preempt
+            协程 ->> 用户线程: 协程已被抢占
+        else 协程进入Syscall/Suspend/Complete/Error
+            协程 ->> Monitor线程: 发布not_running
+            Monitor线程 ->> Monitor线程: 不再对该线程发信号
+        end
     end
 ```

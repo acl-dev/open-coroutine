@@ -63,6 +63,39 @@ cancel path itself uses `DashMap`/`DashSet` and is thread-safe.
 
 These are behavioral rules, not project facts. They apply to every change.
 
+### Tests: ask first (highest priority)
+
+- Do NOT add tests unless the user explicitly asks for tests or explicitly
+  approves a test you proposed. This covers new `#[cfg(test)] mod tests`
+  blocks, new test files, new assertions in existing tests/examples, new
+  test fixtures, and extra coverage bundled into a bug fix.
+- A bug fix does not imply permission to add tests. This does not cancel
+  test-first: when a test is warranted, propose it first (what it covers and
+  how it reproduces the root cause) and let the user decide whether the test
+  is worth writing. After approval, follow red → fix → green; if the user
+  declines, verify with existing checks/tests only.
+- If you think a test is needed, ask once. You may ask at most twice in
+  total; if the user has not answered after two asks, assume no and proceed
+  without adding tests.
+- OC core's syscall implementations do not carry tests (project rule). Do
+  not add `#[cfg(test)]` there, and do not extract syscall-local helper
+  functions just to make them testable — keep that logic inline.
+- Do not extract trivial single-caller helper functions solely for testing;
+  extract only when the logic is genuinely shared infrastructure or already
+  required by existing tests.
+
+### Reuse existing infrastructure
+
+- Reuse existing building blocks before writing new code: search
+  `core/src/common` (e.g. `get_timeout_time`, `wait_slices`/`get_slices`, the
+  `Duration` ↔ `timespec`/`timeval` conversions) and the existing syscall /
+  macro layers (dispatch chains, `REAL_SYSCALLS`, `ReentrantGuard`, ...).
+  Do not hand-roll a parallel utility.
+- When logic is shared (or clearly reusable) across syscalls, modules, or
+  platforms, factor it out into shared infrastructure instead of duplicating
+  it, following existing conventions (free helpers in `common`, no
+  gratuitous new traits/newtypes).
+
 ### Ask before guessing
 
 If anything is uncertain — an API's contract, a feature interaction, a design
@@ -77,9 +110,10 @@ verifiable from the source/docs does not need approval.
 - Fix at the root cause. No exit-point patches: no added null-checks, retries,
   swallowed errors, or special cases that hide the symptom. Check sibling call
   paths of the same root cause too.
-- Test-first for bug fixes and behavior changes: write a failing test that
-  reproduces the root cause, confirm it is red for the right reason, then fix
-  and watch it go green. Do not fix first and add tests afterwards.
+- Test-first for bug fixes and behavior changes when the user approves a
+  test: propose the failing test that reproduces the root cause, confirm it
+  is red for the right reason, then fix and watch it go green. Do not write
+  tests before the user agrees (see Tests: ask first).
 - Report locations as `Type::method` / `module::function` anchors — **never
   bare line numbers** (they rot under parallel edits). File links are fine as
   supplementary pointers.
@@ -164,6 +198,30 @@ ops on untracked sockets are rejected so the caller falls back to NIO
   (`core/src/common/constants/`), resolved once from the private
   `REAL_SYSCALLS` registry — the hook-registered original entry point —
   falling back to the direct import when no hook is installed.
+
+### `libc::syscall` interposition (Linux/Android)
+
+`hook/src/syscall/unix.rs` exports a variadic `extern "C-unwind" fn syscall`
+detour that forwards the caller's `VaList` unchanged to
+`core::syscall::unix::syscall::syscall` (`core/src/syscall/unix/syscall.rs`).
+That module is **hand-written, not `impl_unpreemptive_syscall!`**: trait
+methods cannot be variadic, and a `VaList` passed into a `...` parameter is
+not forwarded (it arrives as a single argument — verified experimentally),
+so it cannot flow through the macro-generated `impl_raw!`. The chain is
+`SyscallFacade -> RouteSyscall`; `RouteSyscall` consumes `va_arg` slots per
+arm matching each routed dispatch's signature, and its `_` fallback reads
+the six kernel-ABI slots and calls the real `constants::unix::syscall`.
+
+Two semantics the router must preserve:
+
+- Dispatch entries return libc-style `-1` + `errno`; raw `syscall` returns
+  `-errno`. `RouteSyscall` reports libc style on every path (its `_`
+  fallback normalizes the raw `-errno` back to `-1` + errno), and
+  `SyscallFacade` translates `-1` to `-errno` once at its exit — bypassed
+  calls included — or `syscall(SYS_x, ...)` callers see wrong values.
+- Arm coverage is `#[cfg]`-gated per arch (generic-syscall-table arches
+  lack legacy `poll`/`select`/`mkdir` numbers; `stat`-family layout only
+  matches on x86_64). A missing arm passes through raw — never incorrect.
 
 ### Operator and hooked Winsock APIs — known hazard
 
