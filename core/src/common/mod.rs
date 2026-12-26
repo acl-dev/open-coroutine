@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -131,22 +131,62 @@ pub fn get_timeout_time(dur: Duration) -> u64 {
     u64::try_from(dur.as_nanos()).map_or(u64::MAX, |d| d.saturating_add(now()))
 }
 
-/// Make the total time into slices.
-#[must_use]
-pub fn get_slices(total: Duration, slice: Duration) -> Vec<Duration> {
-    let mut result = Vec::new();
-    if Duration::ZERO == total {
-        return result;
-    }
-    let mut left_total = total;
-    while left_total > slice {
-        result.push(slice);
-        if let Some(new_left_total) = left_total.checked_sub(slice) {
-            left_total = new_left_total;
+/// Iterates `total` in `slice`-sized pieces, with the remainder as the last
+/// piece. `None` stands for an unbounded wait and yields `slice` forever; a
+/// zero `total` yields nothing.
+pub fn wait_slices(total: Option<Duration>, slice: Duration) -> impl Iterator<Item = Duration> {
+    let mut left = total;
+    std::iter::from_fn(move || {
+        if let Some(remaining) = left {
+            if remaining.is_zero() {
+                return None;
+            }
+            let next = remaining.min(slice);
+            left = Some(remaining.saturating_sub(next));
+            Some(next)
+        } else {
+            Some(slice)
         }
+    })
+}
+
+/// Converts a kernel `timespec` into a `Duration`.
+///
+/// `libc` (and therefore `std::time::Duration`) implements no `From`/`TryFrom`
+/// between the two types, and the orphan rules forbid adding one here, so
+/// this is the shared conversion. Invalid timespecs (negative fields or
+/// `tv_nsec >= 1_000_000_000`) are reported as `Err(EINVAL)`.
+#[cfg(unix)]
+pub fn duration_from_timespec(ts: &libc::timespec) -> Result<Duration, c_int> {
+    if ts.tv_sec < 0 || !(0..1_000_000_000).contains(&ts.tv_nsec) {
+        return Err(libc::EINVAL);
     }
-    result.push(left_total);
-    result
+    Ok(Duration::new(
+        u64::try_from(ts.tv_sec).expect("tv_sec checked non-negative"),
+        u32::try_from(ts.tv_nsec).expect("tv_nsec checked in range"),
+    ))
+}
+
+/// Converts a kernel `timeval` into a `Duration`, validating it the way the
+/// kernel `select` does (negative fields or `tv_usec >= 1_000_000` are
+/// rejected with `EINVAL`).
+#[cfg(unix)]
+pub fn duration_from_timeval(tv: &libc::timeval) -> Result<Duration, c_int> {
+    if tv.tv_sec < 0 || !(0..1_000_000).contains(&tv.tv_usec) {
+        return Err(libc::EINVAL);
+    }
+    let secs = u64::try_from(tv.tv_sec).expect("tv_sec checked non-negative");
+    let usecs = u32::try_from(tv.tv_usec).expect("tv_usec checked in range");
+    Ok(Duration::from_secs(secs).saturating_add(Duration::from_micros(u64::from(usecs))))
+}
+
+/// Writes `dur` into a kernel `timeval` (seconds + microseconds).
+#[cfg(unix)]
+pub fn duration_into_timeval(dur: Duration, tv: &mut libc::timeval) {
+    let total_usec = dur.as_micros();
+    let previous = (tv.tv_sec, tv.tv_usec);
+    tv.tv_sec = (total_usec / 1_000_000).try_into().unwrap_or(previous.0);
+    tv.tv_usec = (total_usec % 1_000_000).try_into().unwrap_or(previous.1);
 }
 
 /// Get the page size of this system.

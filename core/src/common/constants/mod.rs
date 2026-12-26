@@ -100,6 +100,8 @@ pub enum SyscallName {
     #[cfg(target_os = "linux")]
     epoll_wait,
     #[cfg(target_os = "linux")]
+    epoll_pwait,
+    #[cfg(target_os = "linux")]
     io_uring_enter,
     #[cfg(any(
         target_os = "macos",

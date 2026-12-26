@@ -181,6 +181,25 @@ impl_real_syscall!(
 );
 impl_real_syscall!(close(fd: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(
+    epoll_wait(
+        epfd: c_int,
+        events: *mut libc::epoll_event,
+        maxevents: c_int,
+        timeout: c_int,
+    ) -> c_int
+);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(
+    epoll_pwait(
+        epfd: c_int,
+        events: *mut libc::epoll_event,
+        maxevents: c_int,
+        timeout: c_int,
+        sigmask: *const sigset_t,
+    ) -> c_int
+);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_real_syscall!(
     ppoll(
