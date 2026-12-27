@@ -347,13 +347,13 @@ impl<'p> CoroutinePool<'p> {
                 }
             }
         }
-        let arc = if let Some(arc) = self.waits.get(&task_id) {
-            arc.clone()
-        } else {
-            let arc = Arc::new((Mutex::new(true), Condvar::new()));
-            assert!(self.waits.insert(task_id, arc.clone()).is_none());
-            arc
-        };
+        // entry() makes check-or-insert atomic: concurrent first waiters
+        // share one arc instead of racing insert and panicking on the assert
+        let arc = self
+            .waits
+            .entry(task_id)
+            .or_insert_with(|| Arc::new((Mutex::new(true), Condvar::new())))
+            .clone();
         let (lock, cvar) = &*arc;
         drop(
             cvar.wait_timeout_while(
