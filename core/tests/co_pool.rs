@@ -147,3 +147,72 @@ fn wait_task_result_timeout_then_pool_stop() -> std::io::Result<()> {
     pool.stop(std::time::Duration::from_secs(1))?;
     Ok(())
 }
+
+/// A task submitted to pool A can be stolen through the shared task queue and
+/// executed by pool B. Its result must be routed back to the *owner* (A), not
+/// the *executing* pool (B).
+#[test]
+fn co_pool_stolen_task_owner_accounting() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    let pool_a = open_coroutine_core::co_pool::CoroutinePool::default();
+    let mut pool_b = open_coroutine_core::co_pool::CoroutinePool::default();
+    let task_id =
+        pool_a.submit_task(Some(String::from("stolen_task")), |_| Some(42), None, None)?;
+    // Pool B steals the task from the shared task queue and runs it.
+    pool_b.try_schedule_task()?;
+    assert_eq!(
+        Some(Ok(Some(42))),
+        pool_a.try_take_task_result(task_id),
+        "owner pool must receive the stolen task's result"
+    );
+    assert_eq!(
+        None,
+        pool_b.try_take_task_result(task_id),
+        "thief pool must not keep the stolen task's result"
+    );
+    Ok(())
+}
+
+/// A stolen task that suspends on pool B can finish after its owner pool A has
+/// already timed out waiters, run `do_clean`, and dropped. The task must keep
+/// the owner's completion store alive via `Arc` without UAF or panicking on
+/// the stopped result entry.
+#[test]
+fn co_pool_stolen_task_completes_after_owner_stopped() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    let pool_a = open_coroutine_core::co_pool::CoroutinePool::default();
+    let mut pool_b = open_coroutine_core::co_pool::CoroutinePool::default();
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let finished_clone = finished.clone();
+    let task_id = pool_a.submit_task(
+        Some(String::from("stolen_task_after_stop")),
+        move |_| {
+            if let Some(suspender) = open_coroutine_core::scheduler::SchedulableSuspender::current()
+            {
+                suspender.delay(std::time::Duration::from_millis(80));
+            }
+            finished_clone.store(true, std::sync::atomic::Ordering::Release);
+            Some(99)
+        },
+        None,
+        None,
+    )?;
+    // Pool B steals and starts the task, then returns while it is delayed.
+    pool_b.try_schedule_task()?;
+    assert!(!finished.load(std::sync::atomic::Ordering::Acquire));
+    // Leave a waiter entry in pool A so drop -> do_clean writes a stopped error.
+    assert!(
+        pool_a
+            .wait_task_result(task_id, std::time::Duration::from_millis(5))
+            .is_err()
+    );
+    drop(pool_a);
+    // Resume the stolen task on pool B after pool A is gone.
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    pool_b.try_schedule_task()?;
+    assert!(finished.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(None, pool_b.try_take_task_result(task_id));
+    Ok(())
+}
