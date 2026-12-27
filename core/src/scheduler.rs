@@ -1,9 +1,12 @@
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, SyscallState};
+use crate::common::constants::{
+    CURRENT_SCHEDULER_KEY, CoroutineState, OWNER_CTX_KEY, SyscallState,
+};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{get_timeout_time, now};
 use crate::coroutine::Coroutine;
 use crate::coroutine::listener::Listener;
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal, CoroutineLocalGuard};
 use crate::coroutine::suspender::Suspender;
 use crate::{co, impl_current_for, impl_display_by_debug, impl_for_named, warn};
 use dashmap::{DashMap, DashSet};
@@ -135,7 +138,17 @@ impl Drop for Scheduler<'_> {
 
 impl_for_named!(Scheduler<'s>);
 
-impl_current_for!(SCHEDULER, Scheduler<'s>);
+impl_current_for!(SCHEDULER, Scheduler<'s>, CURRENT_SCHEDULER_KEY);
+
+impl BindCoroutineContext for Scheduler<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.put_ref(CURRENT_SCHEDULER_KEY, self);
+    }
+
+    fn unbind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.remove_ref::<Self>(CURRENT_SCHEDULER_KEY);
+    }
+}
 
 impl_display_by_debug!(Scheduler<'s>);
 
@@ -182,12 +195,39 @@ impl<'s> Scheduler<'s> {
         stack_size: Option<usize>,
         priority: Option<c_longlong>,
     ) -> std::io::Result<u64> {
-        self.submit_raw_co(co!(
+        self.submit_co_inner(f, stack_size, priority, None::<&()>)
+    }
+
+    /// Submit a coroutine owned by `owner_ctx`; the reference is kept in the
+    /// coroutine's local so higher layers can account it even if the coroutine
+    /// is later stolen by another scheduler.
+    pub(crate) fn submit_co_with_owner<O>(
+        &self,
+        f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
+        stack_size: Option<usize>,
+        priority: Option<c_longlong>,
+        owner_ctx: &O,
+    ) -> std::io::Result<u64> {
+        self.submit_co_inner(f, stack_size, priority, Some(owner_ctx))
+    }
+
+    fn submit_co_inner<O>(
+        &self,
+        f: impl FnOnce(&Suspender<(), ()>, ()) -> Option<usize> + 'static,
+        stack_size: Option<usize>,
+        priority: Option<c_longlong>,
+        owner_ctx: Option<&O>,
+    ) -> std::io::Result<u64> {
+        let co = co!(
             Some(format!("{}@{}", self.name(), uuid::Uuid::new_v4())),
             f,
             Some(stack_size.unwrap_or(self.stack_size())),
             priority
-        )?)
+        )?;
+        if let Some(owner) = owner_ctx {
+            _ = co.local.put_ref(OWNER_CTX_KEY, owner);
+        }
+        self.submit_raw_co(co)
     }
 
     /// Add a listener to this scheduler.
@@ -267,6 +307,7 @@ impl<'s> Scheduler<'s> {
         &mut self,
         timeout_time: u64,
     ) -> std::io::Result<(u64, HashMap<u64, Result<Option<usize>, &str>>)> {
+        let _guard = CoroutineLocalGuard::enter(self);
         let _current = Self::enter_current(self);
         let mut results = HashMap::new();
         loop {
@@ -283,10 +324,13 @@ impl<'s> Scheduler<'s> {
                     warn!("Cancel coroutine:{} successfully !", co_id);
                     continue;
                 }
+                CoroutineLocalGuard::bind_all(&coroutine.local);
                 _ = RUNNING_COROUTINES.insert(co_id, crate::signal::current_thread_id());
-                match coroutine.resume().inspect(|_| {
+                let state = coroutine.resume().inspect(|_| {
                     _ = RUNNING_COROUTINES.remove(&co_id);
-                })? {
+                })?;
+                CoroutineLocalGuard::unbind_all(&coroutine.local);
+                match state {
                     CoroutineState::Syscall((), _, state) => {
                         //挂起协程到系统调用表
                         //如果已包含，说明当前系统调用还有上层父系统调用，因此直接忽略插入结果
