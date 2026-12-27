@@ -1,5 +1,5 @@
 use crate::co_pool::creator::CoroutineCreator;
-use crate::co_pool::task::Task;
+use crate::co_pool::task::{Task, TaskStore};
 use crate::common::beans::BeanFactory;
 use crate::common::constants::{
     AtomicPoolState, CURRENT_COROUTINE_POOL_KEY, OWNER_CTX_KEY, PoolState,
@@ -14,9 +14,9 @@ use dashmap::{DashMap, DashSet};
 use std::ffi::c_longlong;
 use std::io::{Error, ErrorKind};
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// Task abstraction and impl.
@@ -56,11 +56,8 @@ pub struct CoroutinePool<'p> {
     keep_alive_time: AtomicU64,
     //阻滞器
     blocker: Arc<CondvarBlocker>,
-    //正在等待结果的
-    waits: DashMap<u64, Arc<(Mutex<bool>, Condvar)>>,
-    //任务执行结果
-    results: DashMap<u64, Result<Option<usize>, &'p str>>,
-    no_waits: DashSet<u64>,
+    //任务结果、等待队列与 no_waits（随 Task 共享，支持跨池窃取后回写提交池）
+    tasks: Arc<TaskStore<'p>>,
 }
 
 impl Drop for CoroutinePool<'_> {
@@ -158,9 +155,7 @@ impl<'p> CoroutinePool<'p> {
             .local_queue(),
             keep_alive_time: AtomicU64::new(keep_alive_time),
             blocker: Arc::default(),
-            results: DashMap::new(),
-            waits: DashMap::default(),
-            no_waits: DashSet::default(),
+            tasks: Arc::default(),
         }
     }
 
@@ -239,7 +234,7 @@ impl<'p> CoroutinePool<'p> {
                 self.do_stop(dur)?;
             }
             PoolState::Stopping => self.do_stop(dur)?,
-            PoolState::Stopped => self.do_clean(),
+            PoolState::Stopped => self.tasks.stop_and_clean(),
         }
         Ok(())
     }
@@ -254,20 +249,8 @@ impl<'p> CoroutinePool<'p> {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(PoolState::Stopping, self.stopped()?);
-        self.do_clean();
+        self.tasks.stop_and_clean();
         Ok(())
-    }
-
-    fn do_clean(&mut self) {
-        // clean up remaining wait tasks; collect keys first — notify()
-        // removes from `waits`, which deadlocks against the live iterator
-        let task_ids: Vec<u64> = self.waits.iter().map(|r| *r.key()).collect();
-        for task_id in task_ids {
-            _ = self
-                .results
-                .insert(task_id, Err("The coroutine pool has stopped"));
-            self.notify(task_id);
-        }
     }
 
     /// Submit a new task to this pool.
@@ -302,22 +285,22 @@ impl<'p> CoroutinePool<'p> {
     ///
     /// Allow multiple threads to concurrently submit task to the pool,
     /// but only allow one thread to execute scheduling.
-    pub(crate) fn submit_raw_task(&self, task: Task<'p>) {
+    pub(crate) fn submit_raw_task(&self, mut task: Task<'p>) {
+        task.set_owner_if_none(&self.tasks);
         self.task_queue.push(task);
         self.blocker.notify();
     }
 
     /// Attempt to obtain task results with the given `task_id`.
     pub fn try_take_task_result(&self, task_id: u64) -> Option<Result<Option<usize>, &'p str>> {
-        self.results.remove(&task_id).map(|(_, r)| r)
+        self.tasks.try_take_result(task_id)
     }
 
     /// clean the task result data.
     pub fn clean_task_result(&self, task_id: u64) {
-        if self.try_take_task_result(task_id).is_some() {
+        if self.tasks.clean_result(task_id) {
             return;
         }
-        _ = self.no_waits.insert(task_id);
         _ = CANCEL_TASKS.remove(&task_id);
     }
 
@@ -332,7 +315,7 @@ impl<'p> CoroutinePool<'p> {
         wait_time: Duration,
     ) -> std::io::Result<Result<Option<usize>, &str>> {
         if let Some(r) = self.try_take_task_result(task_id) {
-            self.notify(task_id);
+            self.tasks.notify(task_id);
             return Ok(r);
         }
         if SchedulableCoroutine::current().is_some() {
@@ -347,13 +330,7 @@ impl<'p> CoroutinePool<'p> {
                 }
             }
         }
-        // entry() makes check-or-insert atomic: concurrent first waiters
-        // share one arc instead of racing insert and panicking on the assert
-        let arc = self
-            .waits
-            .entry(task_id)
-            .or_insert_with(|| Arc::new((Mutex::new(true), Condvar::new())))
-            .clone();
+        let arc = self.tasks.register_wait(task_id);
         let (lock, cvar) = &*arc;
         drop(
             cvar.wait_timeout_while(
@@ -364,7 +341,7 @@ impl<'p> CoroutinePool<'p> {
             .map_err(|e| Error::other(format!("{e}")))?,
         );
         if let Some(r) = self.try_take_task_result(task_id) {
-            self.notify(task_id);
+            self.tasks.notify(task_id);
             return Ok(r);
         }
         Err(Error::new(ErrorKind::TimedOut, "wait timeout"))
@@ -484,37 +461,26 @@ impl<'p> CoroutinePool<'p> {
     }
 
     fn try_run(&self) -> Option<()> {
-        self.task_queue.pop().map(|task| {
+        self.task_queue.pop().map(|mut task| {
             let task_id = task.id();
             if CANCEL_TASKS.contains(&task_id) {
                 _ = CANCEL_TASKS.remove(&task_id);
                 warn!("Cancel task:{} successfully !", task_id);
                 return;
             }
+            let owner = task
+                .take_owner()
+                .expect("submitted task must have an owner store");
             if let Some(co) = SchedulableCoroutine::current() {
                 _ = RUNNING_TASKS.insert(task_id, co.id);
             }
             let (_, result) = task.run();
             _ = RUNNING_TASKS.remove(&task_id);
-            if self.no_waits.contains(&task_id) {
-                _ = self.no_waits.remove(&task_id);
-                return;
-            }
-            assert!(
-                self.results.insert(task_id, result).is_none(),
-                "The previous result was not retrieved in a timely manner"
-            );
-            self.notify(task_id);
+            // Route completion to the submitting pool's store rather than
+            // `self` so stolen tasks (or tasks whose worker migrated during
+            // `task.run()`) still notify the owner.
+            owner.finish(task_id, result);
         })
-    }
-
-    fn notify(&self, task_id: u64) {
-        if let Some((_, arc)) = self.waits.remove(&task_id) {
-            let (lock, cvar) = &*arc;
-            let mut pending = lock.lock().expect("notify task failed");
-            *pending = false;
-            cvar.notify_one();
-        }
     }
 
     /// Try to cancel a task.

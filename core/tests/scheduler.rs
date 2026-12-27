@@ -170,3 +170,105 @@ fn scheduler_try_cancel_coroutine() -> std::io::Result<()> {
     scheduler.try_schedule()?;
     Ok(())
 }
+
+/// A coroutine submitted to scheduler A can be stolen through the global ready
+/// queue and resumed by scheduler B. While executing on B (including across a
+/// suspend/resume cycle), `current` must reflect B while `OWNER_CTX_KEY` and
+/// listener callbacks stay bound to A.
+#[test]
+fn scheduler_stolen_coroutine_owner_accounting() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    use open_coroutine_core::common::constants::{
+        CURRENT_SCHEDULER_KEY, DEFAULT_STACK_SIZE, OWNER_CTX_KEY,
+    };
+    use open_coroutine_core::coroutine::listener::Listener;
+    use open_coroutine_core::coroutine::local::CoroutineLocal;
+    use open_coroutine_core::scheduler::SchedulableCoroutineState;
+    use std::sync::{Arc, Mutex};
+
+    type CompletedLog = Arc<Mutex<Vec<(String, String, Option<usize>)>>>;
+
+    #[derive(Debug, Clone)]
+    struct RecordListener {
+        completed: CompletedLog,
+    }
+    impl Listener<(), Option<usize>> for RecordListener {
+        fn on_complete(
+            &self,
+            local: &CoroutineLocal,
+            _: SchedulableCoroutineState,
+            result: Option<usize>,
+        ) {
+            let owner = local
+                .get_ref::<Scheduler>(OWNER_CTX_KEY)
+                .map(|s| s.name().to_owned())
+                .unwrap_or_default();
+            let current = local
+                .get_ref::<Scheduler>(CURRENT_SCHEDULER_KEY)
+                .map(|s| s.name().to_owned())
+                .unwrap_or_default();
+            _ = local.remove_ref::<Scheduler>(OWNER_CTX_KEY);
+            self.completed
+                .lock()
+                .expect("lock completed")
+                .push((owner, current, result));
+        }
+    }
+
+    let mut sched_a = Scheduler::new(String::from("sched-a"), DEFAULT_STACK_SIZE);
+    let mut sched_b = Scheduler::new(String::from("sched-b"), DEFAULT_STACK_SIZE);
+    let a_completed = Arc::new(Mutex::new(Vec::new()));
+    let b_completed = Arc::new(Mutex::new(Vec::new()));
+    sched_a.add_listener(RecordListener {
+        completed: a_completed.clone(),
+    });
+    sched_b.add_listener(RecordListener {
+        completed: b_completed.clone(),
+    });
+
+    let seen_in_co = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen_in_co.clone();
+    let co = open_coroutine_core::co!(
+        Some(String::from("stolen-co")),
+        move |suspender, ()| {
+            let first = Scheduler::current()
+                .map(|s| s.name().to_owned())
+                .unwrap_or_default();
+            suspender.suspend();
+            let second = Scheduler::current()
+                .map(|s| s.name().to_owned())
+                .unwrap_or_default();
+            seen_clone
+                .lock()
+                .expect("lock seen")
+                .extend([first, second]);
+            Some(42)
+        },
+        Some(DEFAULT_STACK_SIZE),
+        None,
+    )?;
+    _ = co.put_ref(OWNER_CTX_KEY, &sched_a);
+    let co_id = sched_a.submit_raw_co(co)?;
+
+    // Scheduler B steals the coroutine from the shared ready queue and runs it
+    // across a suspend/resume cycle to completion.
+    let results = sched_b.try_schedule()?;
+    assert_eq!(results.get(&co_id), Some(&Ok(Some(42))));
+    assert_eq!(
+        *seen_in_co.lock().expect("lock seen"),
+        vec!["sched-b", "sched-b"],
+        "Scheduler::current() inside the stolen coroutine must report the executing scheduler"
+    );
+    assert_eq!(
+        *a_completed.lock().expect("lock a_completed"),
+        vec![(String::from("sched-a"), String::from("sched-b"), Some(42))],
+        "owner listener must fire with owner=A and current=B"
+    );
+    assert!(
+        b_completed.lock().expect("lock b_completed").is_empty(),
+        "thief listener must not fire for a stolen coroutine owned by A"
+    );
+    assert!(sched_a.try_schedule()?.is_empty());
+    Ok(())
+}
