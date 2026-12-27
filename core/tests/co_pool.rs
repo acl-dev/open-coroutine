@@ -131,3 +131,19 @@ fn co_pool_stolen_coroutine_owner_accounting() -> std::io::Result<()> {
     assert_eq!(b_running, pool_b.get_running_size());
     Ok(())
 }
+
+/// A `wait_task_result` timeout leaves its entry in `waits`. `stop()` ->
+/// `do_clean` then iterates `waits` while `notify` removes from it — a
+/// same-shard read/write self-deadlock. The pool must stop promptly.
+#[test]
+fn wait_task_result_timeout_then_pool_stop() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    let mut pool = open_coroutine_core::co_pool::CoroutinePool::default();
+    // task_id with no task behind it: the wait times out and registers a
+    // `waits` entry that nothing will ever notify.
+    let result = pool.wait_task_result(7, std::time::Duration::from_millis(50));
+    assert!(result.is_err());
+    pool.stop(std::time::Duration::from_secs(1))?;
+    Ok(())
+}
