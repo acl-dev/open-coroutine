@@ -195,6 +195,8 @@ pub enum SyscallName {
     getpid,
     pthread_cond_wait,
     pthread_cond_timedwait,
+    #[cfg(target_vendor = "apple")]
+    pthread_cond_timedwait_relative_np,
     pthread_mutex_trylock,
     pthread_mutex_lock,
     pthread_mutex_unlock,
