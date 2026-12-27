@@ -11,7 +11,7 @@ const SYSCALL_DEPTH_KEY: &str = "open_coroutine_syscall_depth";
 /// always 0 on plain threads.
 fn dispatch_depth() -> u32 {
     SchedulableCoroutine::current()
-        .and_then(|co| co.get::<Cell<u32>>(SYSCALL_DEPTH_KEY))
+        .and_then(|co| co.get_ref::<Cell<u32>>(SYSCALL_DEPTH_KEY))
         .map_or(0, Cell::get)
 }
 
@@ -57,10 +57,10 @@ impl ReentrantGuard {
                 scope: ReentrantScope::None,
             };
         };
-        if co.get::<Cell<u32>>(SYSCALL_DEPTH_KEY).is_none() {
+        if co.get_ref::<Cell<u32>>(SYSCALL_DEPTH_KEY).is_none() {
             _ = co.put(SYSCALL_DEPTH_KEY, Cell::new(0u32));
         }
-        if let Some(depth) = co.get::<Cell<u32>>(SYSCALL_DEPTH_KEY) {
+        if let Some(depth) = co.get_ref::<Cell<u32>>(SYSCALL_DEPTH_KEY) {
             depth.set(depth.get().saturating_add(1));
             return Self {
                 scope: ReentrantScope::Coroutine,
@@ -76,7 +76,7 @@ impl Drop for ReentrantGuard {
     fn drop(&mut self) {
         if matches!(self.scope, ReentrantScope::Coroutine)
             && let Some(co) = SchedulableCoroutine::current()
-            && let Some(depth) = co.get::<Cell<u32>>(SYSCALL_DEPTH_KEY)
+            && let Some(depth) = co.get_ref::<Cell<u32>>(SYSCALL_DEPTH_KEY)
         {
             depth.set(depth.get().saturating_sub(1));
         }

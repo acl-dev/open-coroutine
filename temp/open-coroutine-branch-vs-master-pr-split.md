@@ -63,21 +63,34 @@
 
 ## PR-B · EventBus 取代 Listener + 协程上下文注入 + 池/调度器重写
 
-**动机**：work-steal 迁移后 worker/task 在「错误的池/调度器」上下文执行、`running` 计数与 owner 归属错乱（B24）；旧 `Listener` 机制无法表达「谁在哪个上下文执行」。
+**动机**：work-steal 迁移后 worker/task 在「错误的池/调度器」上下文执行、`running` 计数与 owner 归属错乱（分支 B24 / master B21）；旧 `Listener` 机制无法表达「谁在哪个上下文执行」。
 
-**文件**
-- `core/src/common/event.rs`（**新增 465 行**）：per-Scheduler 同步 EventBus —— `EventKind` 位掩码、`StateTag`、`CoIdFilter`/`Filter`、`Event`、`Subscriber`、`SubscriptionGuard`、订阅环检测、发布重入保护
-- `core/src/common/macros.rs`：`impl_current_for!` 增加可选 `local_key`（协程 local 指针优先于线程本地回退）
-- `core/src/coroutine/local.rs`：`set_ptr`/`get_ptr`/`remove_ptr`（裸指针存上下文）
-- `core/src/common/constants/mod.rs`：`CURRENT_SCHEDULER_KEY`/`CURRENT_EVENT_BUS_KEY`/`CURRENT_COROUTINE_POOL_KEY`/`CURRENT_EVENT_LOOP_KEY`/`OWNER_CTX_KEY`
-- `core/src/coroutine/listener.rs`（**删除**）、`core/src/coroutine/{mod,state,korosensei}.rs`（`change_state` 发布事件、移除 Listener）
-- `core/src/scheduler.rs`：重写（`ContextPtr`、ready/suspend/syscall 三队列、`check_ready`、协程上下文注入）
-- `core/src/co_pool/{mod,creator,task}.rs`：重写（`running` 计数、owner 绑定、`try_grow`/`try_run`、task 结果按 `(owner, task_id)` 路由）
-- `core/src/io/event_loop.rs`：`BindCoroutineContext` 注入、`try_schedule_task_with`
-- `core/tests/scheduler.rs`（**删除**旧 listener 测试）
-- `core/docs/{cn,en}/{coroutine.md,coroutine-pool.md}`、`BUGS.md`（B22/B23/B24 按实际对应关系登记）
+### B1 · 协程上下文注入 —— ✅ 已落地（`52be466`，BUGS.md B21）
 
-**依赖**：无（不依赖 PR-A）。**注意**：分支的 `common/mod.rs` 还多了 `pub mod event`/`pub mod reentrant`/`get_slices`——`event`/`reentrant` 随本组/PR-D，`get_slices` 若无调用方可不搬。
+只保留 Listener 机制，把「执行上下文指针」注入每个协程的 `CoroutineLocal`：
+
+- `core/src/common/constants/mod.rs`：`CURRENT_SCHEDULER_KEY`/`CURRENT_COROUTINE_POOL_KEY`/`CURRENT_EVENT_LOOP_KEY`/`OWNER_CTX_KEY`（`CURRENT_EVENT_BUS_KEY` 随 bus 再加）
+- `core/src/coroutine/local.rs`：`put_ref`/`get_ref`/`get_mut_ref`/`remove_ref`（存引用地址不装箱；`remove` 会 free 故 ptr 条目必须走 `remove_ref`）+ `BindCoroutineContext` trait + `CoroutineLocalGuard`（TLS context 栈，`enter` 压栈/Drop 弹栈，替代参数穿透）
+- `core/src/common/macros.rs`：`impl_current_for!` 可选 `local_key`，`current()` 先查协程 local 注入值再回退 TLS
+- `core/src/scheduler.rs`：`BindCoroutineContext` impl（bind/unbind 对称）、`submit_co_with_owner<O>(owner_ctx: &O)` 写 `OWNER_CTX_KEY`、`try_timeout_schedule` 内 `CoroutineLocalGuard::enter` + 每次 resume 前 `bind_all`/后 `unbind_all` 注入清理
+- `core/src/co_pool/mod.rs`：`bind_context`（只写 POOL key）、`increment/decrement_running`（原子）、`submit_co` 先计数后提交（失败回滚）、`rebind_worker_pool` 所有权随执行池转移、`try_*_schedule_task` 各自 `enter` guard
+- `core/src/co_pool/creator.rs`：改从 `local.get_ref` 读 owner/current 池引用做跨池 accounting（零 unsafe）
+- `core/src/io/event_loop.rs`：`bind_context`（只写 EVENT_LOOP key）、`wait_event` 调度分支 `enter` guard
+
+### B2 · EventBus 取代 Listener + 池/调度器重写 —— ⬜ 待做
+
+**文件**（沿用分支设计，按上轮融合结论修正）
+- `core/src/common/event.rs`（**新增**）：泛型 type-erased bus —— `Event` trait + `EventSubscriber<E>`/`EventFilter<E>`，`type_name::<E>()` 路由；`Rc` 快照分发替代 `dispatching`+`pending_removals`；parent 链 `*const EventBus`；订阅期环检测 + 发布期重入保护；`impl_event_bus_methods!` 宏（借自 part3）
+- `core/src/common/constants/mod.rs`：补 `CURRENT_EVENT_BUS_KEY`
+- `core/src/coroutine/listener.rs`（**删除**）、`core/src/coroutine/{mod,state,korosensei}.rs`（`change_state` 发布事件、`Coroutine` 持 child bus + parent 指针、移除 Listener）
+- `core/src/scheduler.rs`：`events` bus 字段、`subscribe`/`subscribe_filtered`、三队列重构（`check_ready` 已具备基础）
+- `core/src/co_pool/{mod,creator,task}.rs`：creator 改 typed `EventSubscriber`、task 结果按 owner 路由（`TaskKey`）
+- `core/tests/scheduler.rs`：移植 part3 `scheduler_event_bus*` 三个测试场景（父子作用域/过滤/退订/panic 隔离）
+- `core/docs/{cn,en}/{coroutine.md,coroutine-pool.md}`、`BUGS.md`（B22/B23 按实际对应关系登记）
+
+**约束**（已确认）：保留 `Coroutine<'c>` 生命周期；无 `Arc`（单线程 bus，`Rc` 快照即可）；事件可携带真实 `&'a CoroutineLocal<'c>` 借用（`type_name` 不要求 `'static`）；`EventSubscription` 用 RAII Guard（不用 part3 的 drop-不退订 handle）；不引入 `Arc<CoroutineLocal>`/`String` key。
+
+**依赖**：B1 已落地（ctx 注入是 bus 的地基）。**注意**：分支的 `common/mod.rs` 还多了 `pub mod event`/`pub mod reentrant`/`get_slices`——`event` 随本组、`reentrant` 随 PR-D、`get_slices` 若无调用方可不搬。
 
 ---
 

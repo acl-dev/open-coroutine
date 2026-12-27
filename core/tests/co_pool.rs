@@ -106,3 +106,28 @@ fn co_pool_cancel() -> std::io::Result<()> {
     )?;
     pool.try_schedule_task()
 }
+
+/// A coroutine submitted to pool A can be stolen through the global ready
+/// queue and resumed by pool B's scheduler. Its terminal transition must be
+/// accounted to the *owner* (A), not the *executing* pool (B) — BUGS.md B21.
+#[test]
+fn co_pool_stolen_coroutine_owner_accounting() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    let pool_a = open_coroutine_core::co_pool::CoroutinePool::default();
+    let mut pool_b = open_coroutine_core::co_pool::CoroutinePool::default();
+    let a_running = pool_a.get_running_size();
+    let b_running = pool_b.get_running_size();
+    // Completes on first resume; owned by pool A.
+    pool_a.submit_co(|_, _| Some(0), None, None)?;
+    assert_eq!(a_running + 1, pool_a.get_running_size());
+    // Pool B steals the coroutine from the shared ready queue and runs it.
+    pool_b.try_schedule_task()?;
+    assert_eq!(
+        a_running,
+        pool_a.get_running_size(),
+        "owner pool must reclaim the stolen coroutine's running count"
+    );
+    assert_eq!(b_running, pool_b.get_running_size());
+    Ok(())
+}

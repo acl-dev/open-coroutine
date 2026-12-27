@@ -1,9 +1,12 @@
 use crate::co_pool::creator::CoroutineCreator;
 use crate::co_pool::task::Task;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{AtomicPoolState, PoolState};
+use crate::common::constants::{
+    AtomicPoolState, CURRENT_COROUTINE_POOL_KEY, OWNER_CTX_KEY, PoolState,
+};
 use crate::common::ordered_work_steal::{OrderedLocalQueue, OrderedWorkStealQueue};
 use crate::common::{CondvarBlocker, get_timeout_time, now};
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal, CoroutineLocalGuard};
 use crate::coroutine::suspender::Suspender;
 use crate::scheduler::{SchedulableCoroutine, Scheduler};
 use crate::{error, impl_current_for, impl_display_by_debug, impl_for_named, trace, warn};
@@ -112,7 +115,21 @@ impl DerefMut for CoroutinePool<'_> {
 
 impl_for_named!(CoroutinePool<'p>);
 
-impl_current_for!(COROUTINE_POOL, CoroutinePool<'p>);
+impl_current_for!(
+    COROUTINE_POOL,
+    CoroutinePool<'p>,
+    CURRENT_COROUTINE_POOL_KEY
+);
+
+impl BindCoroutineContext for CoroutinePool<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.put_ref(CURRENT_COROUTINE_POOL_KEY, self);
+    }
+
+    fn unbind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.remove_ref::<Self>(CURRENT_COROUTINE_POOL_KEY);
+    }
+}
 
 impl_display_by_debug!(CoroutinePool<'p>);
 
@@ -160,6 +177,18 @@ impl<'p> CoroutinePool<'p> {
     /// Gets the number of coroutines currently running in this pool.
     pub fn get_running_size(&self) -> usize {
         self.running.load(Ordering::Acquire)
+    }
+
+    fn increment_running(&self) {
+        _ = self.running.fetch_add(1, Ordering::Release);
+    }
+
+    fn decrement_running(&self) {
+        _ = self
+            .running
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                Some(c.saturating_sub(1))
+            });
     }
 
     /// Set the maximum coroutine number in this pool.
@@ -360,8 +389,13 @@ impl<'p> CoroutinePool<'p> {
         let create_time = now();
         self.submit_co(
             move |suspender, ()| {
+                let mut accounted_pool: *const () = std::ptr::null();
                 loop {
-                    let pool = Self::current().expect("current pool not found");
+                    let pool = Self::current()?;
+                    if accounted_pool != std::ptr::from_ref(pool).cast::<()>() {
+                        pool.rebind_worker_pool();
+                        accounted_pool = std::ptr::from_ref(pool).cast::<()>();
+                    }
                     if pool.try_run().is_some() {
                         pool.reset_pop_fail_times();
                         continue;
@@ -390,6 +424,26 @@ impl<'p> CoroutinePool<'p> {
         )
     }
 
+    /// Rebind a worker coroutine's ownership to the pool currently executing
+    /// it (`self`). Moves the `running` accounting from the previous pool
+    /// (which may have been stopped after the worker was stolen) to `self`.
+    fn rebind_worker_pool(&self) {
+        let Some(co) = SchedulableCoroutine::current() else {
+            return;
+        };
+        let local = &co.local;
+        match local.get_ref::<Self>(OWNER_CTX_KEY) {
+            Some(owner) if std::ptr::eq(owner, self) => {}
+            owner => {
+                if let Some(owner) = owner {
+                    owner.decrement_running();
+                }
+                self.increment_running();
+                _ = local.put_ref(OWNER_CTX_KEY, self);
+            }
+        }
+    }
+
     /// Try to create a coroutine in this pool.
     ///
     /// # Errors
@@ -409,9 +463,19 @@ impl<'p> CoroutinePool<'p> {
                 "The coroutine pool has reached its maximum size !",
             ));
         }
-        self.deref().submit_co(f, stack_size, priority).map(|_| {
-            _ = self.running.fetch_add(1, Ordering::Release);
-        })
+        // Count the worker before it becomes visible to other schedulers, so
+        // a stolen worker can never rebind ownership ahead of this increment.
+        self.increment_running();
+        match self
+            .workers
+            .submit_co_with_owner(f, stack_size, priority, self)
+        {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                self.decrement_running();
+                Err(e)
+            }
+        }
     }
 
     fn reset_pop_fail_times(&self) {
@@ -520,6 +584,7 @@ impl<'p> CoroutinePool<'p> {
     /// # Errors
     /// if change to ready fails.
     pub fn try_timeout_schedule_task(&mut self, timeout_time: u64) -> std::io::Result<u64> {
+        let _guard = CoroutineLocalGuard::enter(self);
         match self.state() {
             PoolState::Running | PoolState::Stopping => {
                 drop(self.try_grow());
@@ -527,7 +592,8 @@ impl<'p> CoroutinePool<'p> {
             PoolState::Stopped => return Err(Error::other("The coroutine pool is stopped !")),
         }
         let _current = Self::enter_current(self);
-        self.try_timeout_schedule(timeout_time)
+        self.workers
+            .try_timeout_schedule(timeout_time)
             .map(|(left_time, _)| left_time)
     }
 }

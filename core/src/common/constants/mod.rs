@@ -23,6 +23,18 @@ pub const MONITOR_BEAN: &str = "monitorBean";
 /// Config bean name.
 pub const CONFIG_BEAN: &str = "configBean";
 
+/// Key of the executing scheduler injected into a coroutine local.
+pub const CURRENT_SCHEDULER_KEY: &str = "currentSchedulerKey";
+
+/// Key of the executing coroutine pool injected into a coroutine local.
+pub const CURRENT_COROUTINE_POOL_KEY: &str = "currentCoroutinePoolKey";
+
+/// Key of the executing event loop injected into a coroutine local.
+pub const CURRENT_EVENT_LOOP_KEY: &str = "currentEventLoopKey";
+
+/// Key of the pool that submitted (owns) a coroutine, stored in its local.
+pub const OWNER_CTX_KEY: &str = "ownerCtxKey";
+
 /// Default time slice.
 pub const SLICE: Duration = Duration::from_millis(10);
 

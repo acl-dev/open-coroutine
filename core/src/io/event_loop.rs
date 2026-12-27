@@ -1,6 +1,9 @@
 use crate::co_pool::CoroutinePool;
 use crate::common::beans::BeanFactory;
-use crate::common::constants::{CoroutineState, PoolState, SLICE, SyscallName, SyscallState};
+use crate::common::constants::{
+    CURRENT_EVENT_LOOP_KEY, CoroutineState, PoolState, SLICE, SyscallName, SyscallState,
+};
+use crate::coroutine::local::{BindCoroutineContext, CoroutineLocal, CoroutineLocalGuard};
 use crate::io::selector::{Event, Events, Poller, Selector};
 use crate::scheduler::SchedulableCoroutine;
 use crate::{error, impl_current_for, impl_display_by_debug, info, warn};
@@ -187,14 +190,18 @@ impl<'e> EventLoop<'e> {
     pub(super) fn wait_event(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
         let left_time = if SchedulableCoroutine::current().is_some() {
             timeout
-        } else if let Some(time) = timeout {
-            Some(
-                self.try_timed_schedule_task(time)
-                    .map(Duration::from_nanos)?,
-            )
         } else {
-            self.try_schedule_task()?;
-            None
+            let _guard = CoroutineLocalGuard::enter(self);
+            if let Some(time) = timeout {
+                Some(
+                    self.pool
+                        .try_timed_schedule_task(time)
+                        .map(Duration::from_nanos)?,
+                )
+            } else {
+                self.pool.try_schedule_task()?;
+                None
+            }
         };
         self.wait_just(left_time)
     }
@@ -491,7 +498,17 @@ impl<'e> EventLoop<'e> {
     }
 }
 
-impl_current_for!(EVENT_LOOP, EventLoop<'e>);
+impl_current_for!(EVENT_LOOP, EventLoop<'e>, CURRENT_EVENT_LOOP_KEY);
+
+impl BindCoroutineContext for EventLoop<'_> {
+    fn bind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.put_ref(CURRENT_EVENT_LOOP_KEY, self);
+    }
+
+    fn unbind_context(&self, local: &CoroutineLocal<'_>) {
+        _ = local.remove_ref::<Self>(CURRENT_EVENT_LOOP_KEY);
+    }
+}
 
 impl_display_by_debug!(EventLoop<'e>);
 
