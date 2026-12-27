@@ -63,7 +63,8 @@
       "Exec(printf)",
       "Exec(otool)",
       "Exec(prlctl start)",
-      "Exec(touch)"
+      "Exec(touch)",
+      "Exec(xargs grep)"
     ]
   }
 }

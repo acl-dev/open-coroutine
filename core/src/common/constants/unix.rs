@@ -179,6 +179,14 @@ impl_real_syscall!(
         abstime: *const timespec,
     ) -> c_int
 );
+#[cfg(target_vendor = "apple")]
+impl_real_syscall!(
+    pthread_cond_timedwait_relative_np(
+        cond: *mut pthread_cond_t,
+        lock: *mut pthread_mutex_t,
+        reltime: *const timespec,
+    ) -> c_int
+);
 impl_real_syscall!(close(fd: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
 #[cfg(target_os = "linux")]

@@ -36,6 +36,7 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
             return self.inner.pthread_cond_timedwait(cond, lock, abstime);
         }
 
+        // todo 完成重构后，这里不会再收到信号
         #[cfg(feature = "preemptive")]
         if crate::monitor::Monitor::current().is_some() {
             return self.inner.pthread_cond_timedwait(

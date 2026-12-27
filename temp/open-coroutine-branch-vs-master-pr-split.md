@@ -1,8 +1,8 @@
-# open-coroutine `syscall-20261225` vs `master` 改动梳理（已提交部分）
+# open-coroutine `syscall-20261225` vs 当前 master 改动梳理（PR 分组）
 
-> 目的：给下一次会话把这一坨改动**拆成一批互相独立的 PR**。
-> 范围：`master...syscall-20261225`（HEAD = `a15e64c`），16 个提交、51 个文件、+3238 / −660。
-> **不包含**工作区未提交的改动（当前仅有 `agents/skills/oc-selftest-macos/oc-windows-selftest.{sh,bat}` 两个文件，与本次功能无关）。
+> 目的：把 `syscall-20261225` 上**仍然值得搬到 master 的改动**拆成一批互相独立的 PR。
+> 范围：当前工作区（`master` = `689c2e4`，外加未提交的 condvar hook 改动）vs `syscall-20261225`（HEAD = `69a35a7`）。
+> 差异规模：48 个文件、+2195 / −887——但**大部分已不需要搬**：master 在 `5eb54b5..689c2e4` 四个提交里用另一套实现覆盖了旧版 PR-1~PR-5 的大部分内容（详见 §2）。
 
 ---
 
@@ -10,221 +10,181 @@
 
 起因是 CI run `51878913417`（PR 标题 `hook syscall ppoll pselect futex`）的多平台失败：
 
-| 现象 | 根因 | 对应分组 |
+| 现象 | 根因 | 状态 |
 |---|---|---|
-| `armv7` / `thumbv7neon`（32 位）编译失败 | `c_long::from(u32)` 在 32 位无 `From` 实现；`as c_int` 退化成 `i32 as i32` 触发 `trivial_numeric_casts`；`SigsetArgpack` 在 32 位下 `dead_code` | PR-2 |
-| macOS `std_condvar_co` 在 `preemptive` 下必失败 | Apple 的 std `Condvar::wait_timeout` 走 `pthread_cond_timedwait_relative_np`（未被 hook）→ 协程在内核阻塞时被 monitor 每 1ms 一次 SIGURG 打断 → macOS 上被信号打断的 condvar 等待返回 `0`（伪唤醒）→ std 判定「已唤醒」，`timed_out()` 为 false | PR-4 + PR-7 |
-| 协程在 syscall 期间被反复打断 | monitor 发送侧只看时间戳、不看协程状态 | PR-7 |
-| 独立协程（`Return` 类型与 scheduler 不同）无法被抢占 | handler 把类型无关指针回铸成 `Coroutine<'_, (), (), Option<usize>>`，而 `CoroutineState<Yield, Return>` 大小随 `Return` 变化 → 布局错配 | PR-7 |
+| `armv7` / `thumbv7neon`（32 位）编译失败 | `c_long::from(u32)` 在 32 位无 `From`；`SigsetArgpack` 32 位 `dead_code` | ✅ master 已修（`SigsetArgpack` 有 `cfg(target_pointer_width)`；`syscall_futex` 随 futex 一起待重写） |
+| macOS `std_condvar_co` 在 `preemptive` 下必失败 | Apple std `Condvar::wait_timeout` 走 `pthread_cond_timedwait_relative_np`（未 hook）+ monitor 无状态打断 → condvar 等待被信号打断返回伪 `0` | 🟡 hook 已补（未提交）；打断问题待 PR-C |
+| 协程在 syscall 期间被反复打断 | monitor 发送侧只看时间戳、不看协程状态 | ❌ 未做（PR-C） |
+| 独立协程（`Return` 类型与 scheduler 不同）无法被抢占 | handler 把类型无关指针回铸成 `Coroutine<'_, (), (), Option<usize>>`，`CoroutineState<Yield, Return>` 大小随 `Return` 变化 → 布局错配 | ❌ 未做（PR-C） |
+| work-steal 后 worker/task 在错误的池/调度器上下文执行 | 旧 `Listener` 机制无法表达「谁在哪个上下文执行」 | ❌ 未做（PR-B） |
+| Linux/Android `SYS_futex`（std `Mutex`/`Condvar` 的底层）不可让出 | 无 `futex` dispatch，`syscall()` 未 interpose | ❌ 未做（PR-A，且分支实现有问题需重写） |
 
-台账见仓库 `BUGS.md`：**B21**（futex 绝对/相对超时）、**B25**（Apple condvar）、**B26**（32 位交叉编译）、**B27**（抢占源头状态化 + 类型无关化，本次新增）。
-
----
-
-## 2. 提交序列（master → HEAD）
-
-| # | commit | 主题 | 主要文件 |
-|---|---|---|---|
-| 1 | `1100c1d` | add more syscall hook：hook 基础设施 + futex/select/poll/ppoll/pselect | `core/src/common/constants/*`、`core/src/common/mod.rs`、`core/src/syscall/unix/{syscall,futex,select,poll,ppoll,pselect}.rs`、`hook/src/syscall/unix.rs` |
-| 2 | `2221093` | syscall 示例/测试 | `open-coroutine/examples/syscall_co.rs`、`open-coroutine/tests/syscall_co.rs` |
-| 3 | `d242696` | 小修（creator/常量/状态机/调度器对齐） | `core/src/co_pool/creator.rs`、`core/src/coroutine/{korosensei,state}.rs`、`core/src/scheduler.rs` |
-| 4 | `eec6689` | 调度器/事件总线重构（新增 `common/event.rs`） | `core/src/common/event.rs`(新 520行)、`core/src/co_pool/{mod,creator,task}.rs`、`core/src/scheduler.rs`、`core/src/coroutine/state.rs` |
-| 5 | `e461611` | 删除旧 `Listener` 机制 + 文档 | `core/src/coroutine/listener.rs`(删)、`core/src/common/event.rs`、`core/src/coroutine/{mod,state}.rs`、`core/docs/**` |
-| 6 | `a97b8d3` | 重入保护（`common/reentrant.rs` 新增） | `core/src/common/reentrant.rs`(新)、`core/src/syscall/mod.rs`、`core/src/syscall/unix/{syscall,write}.rs` |
-| 7 | `69ecfd0` | event.rs / 池精简 | `core/src/common/event.rs`、`core/src/co_pool/*`、`core/src/scheduler.rs` |
-| 8 | `bdbb0dd` | event.rs / scheduler 再精简 | `core/src/common/event.rs`、`core/src/scheduler.rs` |
-| 9 | `e47dd71` | 台账 | `BUGS.md` |
-| 10 | `69cc308` | 协程上下文注入（scheduler/event bus/pool/event loop/owner ctx 注入协程 local） | `core/src/coroutine/local.rs`、`core/src/common/{constants/mod.rs,event.rs,macros.rs}`、`core/src/co_pool/{mod,creator}.rs`、`core/src/scheduler.rs`、`core/src/io/event_loop.rs` |
-| 11 | `15bc75e` | 池/调度器/event loop 继续调整 | `core/src/co_pool/mod.rs`、`core/src/coroutine/local.rs`、`core/src/io/event_loop.rs`、`core/src/scheduler.rs` |
-| 12 | `ddb7c20` | Apple condvar：`pthread_cond_timedwait_relative_np` hook + signal 屏蔽能力 + 32 位修复 | `core/src/syscall/unix/pthread_cond_timedwait_relative_np.rs`(新)、`core/src/signal/{mod,unix}.rs`、`core/src/common/constants/{mod,unix}.rs`、`core/src/syscall/unix/{mod,syscall}.rs`、`hook/src/syscall/unix.rs` |
-| 13 | `ad00916` | `pthread_cond_wait` hook + `pthread_cond_timedwait` 调整 | `core/src/syscall/unix/{pthread_cond_wait.rs,pthread_cond_timedwait.rs}`、`hook/src/syscall/unix.rs` |
-| 14 | `6268c2d` | 抢占源头状态化（monitor 按「当前 Running 的协程」判定） | `core/src/monitor/{mod,unix,windows}.rs`、`core/src/coroutine/{mod,state}.rs`、`core/src/common/constants/mod.rs`、`core/docs/**` |
-| 15 | `a15e64c` | 抢占/取消类型无关化（`RunningCo` vtable + 两个让出值槽） | `core/src/coroutine/{mod,korosensei,suspender}.rs`、`core/src/monitor/*`、`core/src/scheduler.rs`、`core/tests/coroutine.rs` |
-| 16 | （含在 #12 `ddb7c20` 内） | 32 位交叉编译修复 | `core/src/common/constants/unix.rs`、`core/src/syscall/unix/syscall.rs` |
-
-> ⚠️ 这些提交是**重构中间态**：逐个 cherry-pick 到 master 往往编译不过（例如 #4 依赖 #10 的上下文注入、#15 依赖 #6/#7 的池形状）。
-> **建议按「最终文件状态」整体搬运**：用 `git diff master...HEAD -- <路径集>` 生成补丁，或先在分支上 squash，再 cherry-pick。
+台账：分支 `BUGS.md` 新增 B21（futex 绝对/相对超时）、B22（select/poll 负 timeval panic）、B23、B24（work-steal 池归属）、B25（Apple condvar）、B26（32 位交叉编译）、B27（抢占源头状态化 + 类型无关化）。**master 的 BUGS.md 只到 B20，这些都还没登记。**
 
 ---
 
-## 3. 功能分组（建议的 PR 单元）
+## 2. 现状盘点：master 已有什么（不要重复搬）
 
-### PR-1 · syscall hook 基础设施（真实入口注册表 + `libc::syscall` 路由 + 重入保护）
+`master`（`689c2e4`）相对 merge-base `08937cb` 的四个提交（`5eb54b5`/`f25d255`/`4a54c6b`/`689c2e4`）已落地：
 
-**动机**：被 hook 的 libc 入口需要拿到「真实入口」而不是再次进 dispatch；同时 `futex` 没有 libc 符号，只能通过 `syscall(SYS_futex, …)` 到达，因此需要一层可按 `SYS_*` 路由的 interpose。
+| 旧文档分组 | master 现状 | 说明 |
+|---|---|---|
+| PR-1 hook 基础设施 | ✅ 已落地，形态不同 | `REAL_SYSCALLS` 注册表（`common/constants/mod.rs`）、`impl_real_syscall!` per-syscall `LazyLock`（`constants/unix.rs`）、`syscall/unix/syscall.rs` 路由器（527 行，ppoll/pselect6 分支）、重入保护**内联**在 `syscall/mod.rs`（`SYSCALL_DEPTH_KEY`/`is_reentrant`/`ReentrantGuard`，无独立 `common/reentrant.rs`）。**`impl_hook!(SYSCALL, ...)` 被注释禁用**（`hook/src/syscall/unix.rs`，注释：`todo 当完成futex部分，才能hook syscall`）→ 路由器目前生产不可达 |
+| PR-2 32 位修复 | ✅ 已落地 | `SigsetArgpack` 的 `cfg(target_pointer_width = "64")` 在；`syscall_futex` 待 PR-A 重写时沿用自然 C 类型传参 |
+| PR-3 select/poll/ppoll/pselect + 超时辅助 | ✅ 已落地，且更多 | 另有 `epoll_wait`/`epoll_pwait`（**分支反而没有**）；`common/mod.rs` 有 `duration_from_timespec`/`duration_from_timeval`/`duration_into_timeval`/`wait_slices`/`get_timeout_time`。**缺 futex** |
+| PR-4 condvar hook | ✅ 基本落地 | `pthread_cond_wait`/`pthread_cond_timedwait` 已 hook（NIO SLICE 分片）；`pthread_cond_timedwait_relative_np` **本次工作区已补**（未提交，含测试） |
+| PR-5 signal 能力 | ✅ 能力在、未接线 | `signal/mod.rs`+`unix.rs` 有 `Signal`/`SignalGuard`/`block_internal_signals`，全仓库无调用方 |
+| PR-6 EventBus/池/调度器重构 | ❌ 未做 | 见 §3 PR-B |
+| PR-7 抢占状态化 + 类型无关化 | ❌ 未做 | 见 §3 PR-C |
+
+**未提交的工作区改动**（即 PR-4 收尾，待提交）：`pthread_cond_timedwait_relative_np` 全链路（`SyscallName` 变体、`impl_real_syscall!`、`syscall_mod!`、`impl_hook!`，均 `#[cfg(target_vendor = "apple")]`）+ `open-coroutine/{examples,tests}/std_condvar_co.rs`（macOS 门控）。实现要点：预算用 `Instant`（monotonic）而非分支版的 `now()`（wall clock）；保留本地 timedwait 的 `preemptive`+`Monitor` early-out。macOS 实测通过（yield 正常、超时精确、真实线程 notify 可唤醒）。
+
+---
+
+## 3. 剩余差异 → 建议的 PR 分组
+
+### PR-A · futex dispatch + `syscall()` interposition（Linux/Android）
+
+**动机**：std `Mutex`/`Condvar` 在 Linux/Android 的底层等待走 `syscall(SYS_futex, FUTEX_WAIT[_BITSET])`，没有 libc 符号，只能经 `syscall()` 到达；目前 `syscall()` 未 interpose，futex 在内核里阻塞线程。
 
 **文件**
-- `core/src/common/constants/mod.rs`：`SyscallName` 枚举扩展、`REAL_SYSCALLS` 数组（按枚举下标索引）、`register_real_syscall()` / `real_syscall_ptr()`
-- `core/src/common/constants/unix.rs`：`impl_real_syscall!` 宏 + 每个 syscall 的真实入口 `LazyLock`（hook 注册优先 → `dlsym(RTLD_NEXT)` → 直接 import）
-- `core/src/syscall/unix/syscall.rs`（**新增 ~529 行**）：`Syscall` trait、`SyscallFacade`、`SyscallRouter`（`SYS_ppoll` / `SYS_pselect6` / `SYS_futex` 等分支，`VaList` 参数搬运，`sigset_argpack` 处理）
-- `core/src/common/reentrant.rs`（**新增 ~128 行**）：`ReentrantGuard` / `depth()` / `is_reentrant()`（按 key 的线程/协程级重入深度）
-- `core/src/syscall/mod.rs`：`SYSCALL_DEPTH_KEY`、`impl_facade!` 接入 `ReentrantGuard`（修 B14：日志 `write` → hook → 递归 dispatch 打乱外层 syscall 状态）
-- `core/src/syscall/unix/write.rs`：write 走统一 dispatch
-- `hook/src/syscall/unix.rs`：`impl_hook!(SYSCALL, syscall(number, ...))`
+- `core/src/syscall/unix/futex.rs`（分支 148 行）：轮询 futex 字 + `EventLoops::wait_event` 分片模拟 `FUTEX_WAIT`/`FUTEX_WAIT_BITSET`；其余 cmd 透传
+- `core/src/syscall/unix/syscall.rs`：放开 `SYS_futex` 路由分支（现为注释）
+- `core/src/syscall/unix/mod.rs`：`syscall_mod!` 加 `futex`（linux/android 门控）
+- `hook/src/syscall/unix.rs`：放开 `impl_hook!(SYSCALL, syscall(number, ...))`
+- `open-coroutine/examples/syscall_co.rs` + `tests/syscall_co.rs`（随本 PR）
+- `BUGS.md`：登记 B21 相关条目
 
-**风险**：`syscall.rs` 的路由表很大且用 `VaList` 搬参数，容易出错；`SA_RESTART`/errno 语义要保持。
+**⚠️ 重要：不要直接 cherry-pick 分支的 `futex.rs`。** 分支实现被作者判定有问题（`syscall-20261225` 的 `SYS_futex` 路由 + hook 是被主动禁掉的前身；B21 记的 `FUTEX_WAIT_BITSET` 绝对/相对超时混淆虽在分支上"fixed (unverified)"，但 WSL 运行时验证一直 pending）。建议：以分支 `futex.rs` + `syscall.rs` 路由器为底稿**重写/审查**，重点核对 `FUTEX_WAIT_BITSET` 的 `CLOCK_REALTIME`/`CLOCK_MONOTONIC` 绝对 deadline 语义，并在 WSL/Fedora 上跑 `syscall_co` + `std_condvar_co`（后者在分支上就是为这个写的）再合。
 
----
-
-### PR-2 · 32 位交叉编译修复（可独立先合）
-
-**动机**：`armv7` / `thumbv7neon` CI 编译失败。
-
-**文件**
-- `core/src/common/constants/unix.rs`：`syscall_futex` 改为按自然 C 类型传六个参数（`ptr`/`c_int`/`u32`…），返回值保留 `c_long → c_int` 收窄并 `#[allow(trivial_numeric_casts)]`
-- `core/src/syscall/unix/syscall.rs`：`SigsetArgpack` 加 `#[cfg(target_pointer_width = "64")]`（只在 `SYS_pselect6` 分支构造）
-
-**依赖**：只依赖 PR-1 的常量定义，可与 PR-1 一起走。
+**依赖**：无（master 的路由器/注册表已就位，只差放开开关）。
 
 ---
 
-### PR-3 · 新增 unix IO syscall hook：futex / select / poll / ppoll / pselect
+## PR-B · EventBus 取代 Listener + 协程上下文注入 + 池/调度器重写
 
-**动机**：让 std 的 `Mutex`/`Condvar`/IO 在协程里可让出、可抢占；顺带修 `select` 的 timeval 单位（1000× 膨胀，B8）。
-
-**文件**
-- `core/src/syscall/unix/futex.rs`（新）：`FUTEX_WAIT` 相对超时 / `FUTEX_WAIT_BITSET` 绝对超时（`CLOCK_REALTIME` / `CLOCK_MONOTONIC`）语义；用「轮询 futex 字 + `EventLoops::wait_event` 分片」模拟等待（内核无等待队列，避免 `Syscall(Executing)` 死锁）
-- `core/src/syscall/unix/select.rs`、`poll.rs`、`ppoll.rs`、`pselect.rs`：统一超时解析/校验（`EINVAL`）、`wait_slices` 分片、剩余时间回写
-- `core/src/common/mod.rs`：`duration_from_timespec` / `duration_from_timeval` / `duration_into_timeval` / `wait_slices` / `get_timeout_time`
-- `core/src/common/constants/{mod,unix}.rs`、`core/src/syscall/unix/mod.rs`（`syscall_mod!` 注册）、`hook/src/syscall/unix.rs`
-
-**依赖**：PR-1（真实入口/路由）、PR-2。
-
----
-
-### PR-4 · condvar hook：pthread_cond_timedwait / pthread_cond_timedwait_relative_np / pthread_cond_wait
-
-**动机**：Apple 的 std `Condvar::wait_timeout` 走 `pthread_cond_timedwait_relative_np`（**相对**单调超时），此前完全未 hook → 协程直接阻塞在内核、且被 SIGURG 打断后返回伪 `0`。
+**动机**：work-steal 迁移后 worker/task 在「错误的池/调度器」上下文执行、`running` 计数与 owner 归属错乱（B24）；旧 `Listener` 机制无法表达「谁在哪个上下文执行」。
 
 **文件**
-- `core/src/syscall/unix/pthread_cond_timedwait_relative_np.rs`（新，Apple 专用）：绝对 deadline + `SLICE` 分片（内层真实等待 + `EventLoops::wait_event`），到期返回 `ETIMEDOUT`
-- `core/src/syscall/unix/pthread_cond_wait.rs`（新）：无超时版本 → 无穷 deadline 复用同一分片逻辑
-- `core/src/syscall/unix/pthread_cond_timedwait.rs`：改为复用同一分片逻辑（绝对 `abstime`）
-- `core/src/syscall/unix/mod.rs`、`hook/src/syscall/unix.rs`（对应 `impl_hook!`）
-
-**依赖**：PR-1/PR-2。
-
-**已知问题（下一批再修）**：这两个 NIO 层在「协程让出期间仍持有 mutex」，`pthread_cond_signal` 又未被 hook → **无界等待会丢通知**（join 场景会挂死）。根治需要 `pthread_cond_signal`/`broadcast` hook + 协程等待队列。
-
----
-
-### PR-5 · 运行时自身信号屏蔽能力（signal 模块）
-
-**动机**：屏蔽 runtime 自己的 `SIGURG`/`SIGVTALRM`，避免它们打断 condvar 等待。
-
-**文件**
-- `core/src/signal/mod.rs`：`Signal` 枚举（`Preempt`=SIGURG / `Cancel`=SIGVTALRM）、`unblock_signal()`
-- `core/src/signal/unix.rs`：`register_handler`（`SA_SIGINFO|SA_RESTART`）、`send_to_thread`（`pthread_kill`）、`unblock_signal`
-
-**状态**：当前分支里 `block_signals` / `block_internal_signals` 已具备但**未被 condvar 路径调用**（架构调整中，见 B25/B27）。建议与 PR-4 合并，或作为独立小 PR 保留能力。
-
----
-
-### PR-6 · 调度器 / 事件总线重构（EventBus 取代 Listener）+ 协程池修正
-
-**动机**：`work-steal` 迁移后 worker/task 会在「错误的池」下执行、`running` 计数与 owner 归属错乱；旧 `Listener` 机制无法表达「谁在哪个上下文执行」。
-
-**文件**
-- `core/src/common/event.rs`（**新增 ~465 行**）：per-Scheduler 同步 EventBus —— `EventKind` 位掩码、`StateTag`、`CoIdFilter`/`Filter`、`Event { kind, co_id, old, new, local, owner }`、`Subscriber`、`SubscriptionGuard`、订阅环检测、发布重入保护
-- `core/src/coroutine/listener.rs`（**删除**，旧机制）
-- `core/src/coroutine/local.rs`：新增 `set_ptr` / `get_ptr` / `remove_ptr`（裸指针，零分配地存上下文指针）
-- `core/src/common/macros.rs`：`impl_current_for!` 增加可选 `local_key` —— 协程 local 里的指针优先于线程本地回退
-- `core/src/common/constants/mod.rs`：`CURRENT_SCHEDULER_KEY` / `CURRENT_EVENT_BUS_KEY` / `CURRENT_COROUTINE_POOL_KEY` / `CURRENT_EVENT_LOOP_KEY` / `OWNER_CTX_KEY`
-- `core/src/scheduler.rs`：调度器重写（`ContextPtr`、ready/suspend/syscall 三队列、`check_ready`、协程上下文注入）
-- `core/src/co_pool/{mod,creator,task}.rs`：池重写（`running` 计数、owner 绑定、`try_grow`/`try_run`、task 结果按 `(owner, task_id)` 路由）
-- `core/src/coroutine/{mod,state,korosensei}.rs`：`change_state` 发布状态事件、移除 Listener
+- `core/src/common/event.rs`（**新增 465 行**）：per-Scheduler 同步 EventBus —— `EventKind` 位掩码、`StateTag`、`CoIdFilter`/`Filter`、`Event`、`Subscriber`、`SubscriptionGuard`、订阅环检测、发布重入保护
+- `core/src/common/macros.rs`：`impl_current_for!` 增加可选 `local_key`（协程 local 指针优先于线程本地回退）
+- `core/src/coroutine/local.rs`：`set_ptr`/`get_ptr`/`remove_ptr`（裸指针存上下文）
+- `core/src/common/constants/mod.rs`：`CURRENT_SCHEDULER_KEY`/`CURRENT_EVENT_BUS_KEY`/`CURRENT_COROUTINE_POOL_KEY`/`CURRENT_EVENT_LOOP_KEY`/`OWNER_CTX_KEY`
+- `core/src/coroutine/listener.rs`（**删除**）、`core/src/coroutine/{mod,state,korosensei}.rs`（`change_state` 发布事件、移除 Listener）
+- `core/src/scheduler.rs`：重写（`ContextPtr`、ready/suspend/syscall 三队列、`check_ready`、协程上下文注入）
+- `core/src/co_pool/{mod,creator,task}.rs`：重写（`running` 计数、owner 绑定、`try_grow`/`try_run`、task 结果按 `(owner, task_id)` 路由）
 - `core/src/io/event_loop.rs`：`BindCoroutineContext` 注入、`try_schedule_task_with`
 - `core/tests/scheduler.rs`（**删除**旧 listener 测试）
+- `core/docs/{cn,en}/{coroutine.md,coroutine-pool.md}`、`BUGS.md`（B22/B23/B24 按实际对应关系登记）
 
-**依赖**：PR-1（`impl_current_for` / 常量）。
+**依赖**：无（不依赖 PR-A）。**注意**：分支的 `common/mod.rs` 还多了 `pub mod event`/`pub mod reentrant`/`get_slices`——`event`/`reentrant` 随本组/PR-D，`get_slices` 若无调用方可不搬。
 
 ---
 
-### PR-7 · 抢占源头状态化 + 抢占/取消类型无关化
+## PR-C · 抢占源头状态化 + 抢占/取消类型无关化
 
-**动机**：(a) monitor 发送侧无状态感知 → 协程在 syscall 期间被每 1ms 一次 SIGURG 打断（macOS condvar 伪唤醒）；(b) 抢占路径绑死 `(Param, Yield) == ((), ())` → 独立协程不能被抢占、且存在指针回铸的布局错配。
+**动机**：(a) monitor 发送侧无状态感知 → 协程在 syscall 期间被每 1ms 一次 SIGURG 打断（macOS condvar 伪唤醒，B25 后半）；(b) 抢占路径绑死 `(Param, Yield) == ((), ())` → 独立协程不能被抢占 + 指针回铸布局错配（B27）。
 
 **文件**
-- `core/src/monitor/mod.rs`：per-thread slot 语义改为「当前 Running 的协程」的事实 —— `running_id` / `running_since` / `threshold_ns` / `has_value`（全标量、无协程指针）；`arm`/`disarm`/`publish_span`/`publish_running`/`publish_not_running`/`publish_no_value`；发送条件 = 当前协程 Running **且** 有让出值 **且** 超阈值
-- `core/src/monitor/unix.rs`、`core/src/monitor/windows.rs`：handler 改为「读 slot + 线程本地协程 id 校验身份」→ 完全类型无关
-- `core/src/coroutine/mod.rs`：模块级线程本地 `RunningCo { id, co, suspend, cancel }`（类型擦除 vtable，在 `resume_with_preempt_after` 单态化处生成 → 回铸在同单态化内完成）；`resume_with_preempt_after(arg, threshold, value)`；`suspend_current_for_preempt()` / `cancel_current()`
-- `core/src/coroutine/korosensei.rs`：`Coroutine` 新增 `preempt_yield` / `cancel_yield` 两个值槽
-- `core/src/coroutine/suspender.rs`：`Suspender::cancel_with(value)`（去掉 `suspend_with(zeroed())` 的 UB）、`cancel()` 收窄到 `Yield = ()`、`on_cancel` 走类型无关入口
-- `core/src/coroutine/state.rs`：`change_state` 在状态替换后发布 running / not_running
-- `core/src/scheduler.rs`：池内协程改走 `resume_with_preempt_after((), PREEMPT_THRESHOLD, ())`，创建时写 `cancel_yield = Some(())`
 - `core/src/common/constants/mod.rs`：`PREEMPT_THRESHOLD`（10ms）
-- `core/tests/coroutine.rs`：`coroutine_preemptive` 改走抢占入口、`coroutine_cancel` 先写取消让出值
+- `core/src/monitor/{mod,unix,windows}.rs`：per-thread slot 改为「当前 Running 的协程」事实 —— `running_id`/`running_since`/`threshold_ns`/`has_value`（全标量、无协程指针）；`arm`/`disarm`/`publish_span`/`publish_running`/`publish_not_running`/`publish_no_value`；发送条件 = 当前协程 Running **且** 有让出值 **且** 超阈值
+- `core/src/coroutine/mod.rs`：模块级线程本地 `RunningCo { id, co, suspend, cancel }`（类型擦除 vtable，在 `resume_with_preempt_after` 单态化处生成）；`resume_with_preempt_after(arg, threshold, value)`；`suspend_current_for_preempt()`/`cancel_current()`
+- `core/src/coroutine/korosensei.rs`：`preempt_yield`/`cancel_yield` 两个值槽
+- `core/src/coroutine/suspender.rs`：`Suspender::cancel_with(value)`（消除 `suspend_with(zeroed())` UB）、`cancel()` 收窄到 `Yield = ()`
+- `core/src/coroutine/state.rs`：`change_state` 在状态替换后发布 running/not_running
+- `core/src/scheduler.rs`：池内协程改走 `resume_with_preempt_after((), PREEMPT_THRESHOLD, ())`，创建时写 `cancel_yield = Some(())`
+- `core/tests/coroutine.rs`：`coroutine_preemptive`/`coroutine_cancel` 适配
+- `core/docs/{cn,en}/monitor.md`、`BUGS.md`（B25 收尾 + B27）
 
-**依赖**：PR-4（condvar hook，否则 syscall 期间仍会被打断）、PR-6（`change_state` / `scheduler.rs` 形状冲突，建议在 PR-6 之后做）。
+**依赖**：**必须在 PR-B 之后**（`change_state`/`scheduler.rs`/`co_pool` 形状冲突，且 B 的 ctx 注入是 C 的身份校验基础）。
 
-**语义变化（需在 PR 描述里写清）**：普通 `resume()` **不再隐含可抢占** —— 新协程没有让出值 → 不可抢占（安全降级，不会退化成无效 SIGURG 风暴）。
-
----
-
-### PR-8 · 测试 / 示例 / 文档（随对应功能 PR 走，不要单独成 PR）
-
-- `open-coroutine/examples/std_condvar_co.rs` + `open-coroutine/tests/std_condvar_co.rs` → 随 PR-4/PR-7
-- `open-coroutine/examples/syscall_co.rs` + `open-coroutine/tests/syscall_co.rs` → 随 PR-3
-- `core/docs/{cn,en}/monitor.md`（抢占策略、让出值说明、流程图） → 随 PR-5/PR-7
-- `core/docs/{cn,en}/{coroutine.md,coroutine-pool.md}` → 随 PR-6
-- `BUGS.md`（B21 / B25 / B26 / B27） → 随对应 PR 分次追加
-- `AGENTS.md`、`README.md`、`.devin/config.local.json` → 随 PR-1
+**语义变化（PR 描述需写清）**：普通 `resume()` 不再隐含可抢占 —— 新协程没有让出值 → 不可抢占（安全降级）。
 
 ---
 
-## 4. 建议的 PR 顺序与依赖
+## PR-D · `common/reentrant.rs` 泛型化（可选，建议并入 PR-B 或单独小 PR）
+
+分支把重入深度从 `syscall/mod.rs` 内联实现抽成 `common::reentrant::{ReentrantGuard, is_reentrant}`（按 key 参数化）。master 的内联版功能等价（B14 修复已在）。**仅当 PR-B/C 需要在 syscall 之外复用重入保护时才值得搬**；否则跳过，避免无谓 churn。
+
+---
+
+## PR-E · 文档与台账（随对应功能 PR 走，不单独成 PR）
+
+- `AGENTS.md`：分支新增「Tests: ask first」「Reuse existing infrastructure」「`libc::syscall` interposition」三节 —— 前两节是工作规则可随时合，第三节随 PR-A
+- `README.md` / `README_ZH.md`：**注意方向**——diff 显示分支的 IOCP 描述比 master 旧，**不要**用分支版回退 master 的
+- `BUGS.md`：B21~B27 按 PR-A/B/C 分次登记（注意按 master 实际实现重写描述，别照抄分支文本）
+- `core/docs/{cn,en}/monitor.md` → PR-C；`coroutine*.md` → PR-B
+- `temp/open-coroutine-branch-vs-master-pr-split.md` 本文件 → 合并 master 时处理
+
+---
+
+## 4. 建议顺序与依赖
 
 ```
-PR-1 (hook 基础设施 + 重入) ──┬─> PR-2 (32 位修复)
-                             ├─> PR-3 (futex/select/poll/ppoll/pselect) ──> PR-8a(示例)
-                             └─> PR-4 (condvar hook) ──> PR-5 (signal 能力)
-PR-6 (EventBus + 池/调度器) ──────────────> PR-7 (抢占源头状态化 + 类型无关化) ──> PR-8b(文档)
+PR-A (futex + syscall hook)   独立，可先行 —— 但 futex 实现需重写审查
+PR-B (EventBus + 池/调度器)   独立，可与 PR-A 并行
+PR-C (抢占状态化 + 类型无关)   依赖 PR-B
+PR-D (reentrant 泛型化)       可选，并入 PR-B 或跳过
+PR-E (文档/台账)              随各 PR 分摊
 ```
 
-- PR-1 必须最先（其它都依赖真实入口表与路由）。
-- PR-6 体量最大、且与 PR-7 在 `core/src/coroutine/state.rs`、`core/src/scheduler.rs`、`core/src/co_pool/*` 有重叠 → **PR-6 先合，PR-7 再基于它**。
-- PR-4 的「无界 condvar 丢通知」问题留给下一批（需要 `pthread_cond_signal`/`broadcast` hook + 协程等待队列），不要和 PR-4 混在一起。
+**搬运方式警告**：master 与分支在 `syscall/unix/{syscall,select,pselect,pthread_cond_timedwait}.rs`、`common/{mod.rs,constants/*}`、`hook/src/syscall/unix.rs`、`syscall/mod.rs`、`syscall/unix/write.rs` 上**都有分歧**（重入保护位置、epoll hook、futex 开关、relative_np 实现细节）。这些文件**不要整文件 cherry-pick**，只按 §3 的清单摘需要的 hunk；select.rs/pselect.rs 的差异仅是变量改名/排版，**不值得搬**。
 
 ---
 
-## 5. 通用验证清单（每个 PR 都要跑）
+## 5. 验证清单（macOS 开发机；每个 PR 都要跑）
+
+> 本节按 **macOS 开发机**实际流程写。Windows 开发机的等价流程见 `agents/skills/oc-selftest/SKILL.md`，两边脚本同名不同驱动方式，别混用。
 
 ```bash
-# 静态检查
+# ① 静态检查（宿主机直接跑，所有 PR 必做）
 cargo +nightly fmt --all -- --check
 cargo +stable clippy --all -- -D warnings
 cargo +stable clippy --all --all-features -- -D warnings
 
-# 单测（仓库要求串行：共享进程级队列/静态量）
+# ② 单测（仓库要求串行：共享进程级队列/静态量；RUST_TEST_THREADS=1 或 -- --test-threads=1）
 RUST_TEST_THREADS=1 cargo +stable test --workspace --all-features
 
-# macOS 本机自测（= CI 的 ci.sh + ci-preemptive.sh，debug + release）
+# ③ macOS 宿主自测 = CI 的 ci.sh + ci-preemptive.sh（aarch64-apple-darwin，stable）
 ./agents/skills/oc-selftest-macos/oc-macos-selftest.sh
 # 日志：log/oc-macos-ci@*.log、log/oc-macos-ci-preemptive@*.log
 
-# 32 位交叉编译（CI 会在 armv7/thumbv7neon 上编译）
-cargo +stable check -p open-coroutine-core \
-  --target armv7-unknown-linux-gnueabihf --features preemptive,ci --all-targets
-# 需要 arm 交叉 gcc；没有时可用 clang 包装：
-#   CC_armv7_unknown_linux_gnueabihf="clang --target=arm-linux-gnueabihf" AR_...=ar
-
-# Windows / Fedora 环境（需本机 prlctl；CodeBuddy 沙箱内 /bin/ps 被拦，无法代跑）
-./agents/skills/oc-selftest-macos/oc-windows-selftest.sh
+# ④ Linux 运行时：prlctl 驱动 Fedora VM（aarch64-linux），guest 内跑同一组 ci.sh/ci-preemptive.sh + io_uring 行
 ./agents/skills/oc-selftest-macos/oc-fedora-selftest.sh
+# 日志：log/oc-fedora-ci@*.log、log/oc-fedora-ci-preemptive@*.log
+
+# ⑤ Windows 运行时：prlctl 驱动 Windows 11 VM，guest 内跑 ci.bat/ci-preemptive.bat
+./agents/skills/oc-selftest-macos/oc-windows-selftest.sh
+# 日志：log/oc-windows-ci@*.log（guest 内经 \\Mac\Home\... 写回）
+
+# ⑥ 一键全量（推荐）：自动起停 VM、严格串行 macos → fedora → windows；
+#    同时只允许一台 VM 运行，用完即关。可传子集，如 ./selftest.sh fedora macos
+./agents/skills/oc-selftest-macos/selftest.sh
 ```
 
-CI 矩阵见 `.github/workflows/ci.yml`（stable / nightly / MSRV 1.99 × 多架构交叉，含 `x86_64-apple-darwin`、`aarch64-apple-darwin`）。
+**各 PR 的侧重**：
+
+- **PR-A（futex/syscall）**：④ 必跑——futex 是 Linux/Android 路径，macOS/Windows 自测覆盖不到；Fedora VM 是 aarch64-linux，`SYS_futex` 路径与 x86_64 一致可验证。x86_64-linux 的 io_uring 行 CI 独跑，VM 覆盖不到，靠 CI 兜底。
+- **PR-B/C（EventBus/抢占）**：③④⑤ 全跑——monitor/preemptive 是 unix+windows 双后端，且 B/C 改的是调度器核心，三端都要过 `ci` + `preemptive,ci` 两套矩阵。
+- **PR-D（reentrant，可选）**：①② 即可。
+
+**注意**：
+
+- 三环境**必须串行**，且同一时刻只允许一台 VM 在跑（`selftest.sh` 已编排；手动跑时测完 Fedora 立刻 `prlctl stop "Fedora 36 ARM64"` 再起 Windows，反之亦然）。
+- `prlctl` 依赖 `/bin/ps`，在部分沙箱环境会被拒（`Operation not permitted`）——此时 VM 自测需在自己的终端跑，静态检查不受影响。
+- 32 位交叉编译（`armv7`/`thumbv7neon`）本机无对应 target/工具链，交给 CI 覆盖；本地如需可 `rustup target add` + clang 包装 `CC_*`，非必需。
 
 ---
 
 ## 6. 已知遗留 / 坑（别重复踩）
 
-1. **无界 condvar 丢通知**（PR-4）：NIO 层在让出期间仍持有 mutex，且 `pthread_cond_signal`/`broadcast` 未 hook → 无界等待可能永久挂死（join 场景）。根治需要 condvar 的协程等待队列 + signal/broadcast hook。
-2. **全链路类型假设**（PR-7 未覆盖）：`SchedulableCoroutine::current()` 被 25+ 处调用（syscall facade、reentrant 深度、event loop、co_pool…），它把类型无关指针回铸成 `Coroutine<'_, (), (), Option<usize>>`；独立协程（`Return != Option<usize>`）在 hook 打开时触发 syscall facade 仍会错位读写 `state`。彻底解决需把「相位」从泛型 `CoroutineState<Yield, Return>` 拆成非泛型存储，并让全链路类型无关可达。
-3. **nested resume span**（PR-7 内部曾踩）：monitor 若按「resume span」记账（armed/armed_id），同一线程上外层协程的 span 会覆盖内层，导致 `armed_id` 与「当前 Running 的协程」不一致 → handler 放弃抢占 → 外层忙循环协程永不让出 → 内层等待方永不被调度。最终实现按「当前 Running 的协程」发布事实。
-4. **`Monitor::arm` 触发的 `sigaction` 必须发生在 `self.running()` 之后**：否则 facade 的状态记账错位（`change to syscall failed`），`running()` 变空操作 → 运行状态从未发布 → 抢占彻底失效。
-5. **信号打断 condvar**：macOS 上被信号打断的 `pthread_cond_timedwait*` 返回 `0`（不是 EINTR），与真实 `cond_signal` 不可区分 —— 这正是 PR-4/PR-7 要解决的根因。
-6. **prlctl 沙箱限制**：本机 `prlctl` 依赖 `/bin/ps`，在 CodeBuddy 沙箱内被拒（`Operation not permitted`），Fedora/Windows 自测无法代跑，需用户在自己终端执行。
+1. **同线程协作式 notify 必然丢失**（已实测确认）：condvar 的 NIO 分片让出期间没有任何线程阻塞在内核 condvar 等待里，同线程协程发的 `pthread_cond_signal`/`notify_one` 按 condvar 语义直接丢弃 —— waiter 协程永远等不到。跨 OS 线程的 notify 不受影响（实测 ~145ms 唤醒）。根治需要 `pthread_cond_signal`/`broadcast` hook + 协程等待队列（不在本批范围）。
+2. **全链路类型假设**（PR-C 未覆盖）：`SchedulableCoroutine::current()` 被 25+ 处调用（syscall facade、reentrant 深度、event loop、co_pool…），把类型无关指针回铸成 `Coroutine<'_, (), (), Option<usize>>`；独立协程（`Return != Option<usize>`）在 hook 打开时触发 syscall facade 仍会错位读写 `state`。彻底解决需把「相位」从泛型 `CoroutineState<Yield, Return>` 拆成非泛型存储。
+3. **nested resume span**（PR-C 内部曾踩）：monitor 若按「resume span」记账，同线程外层协程的 span 会覆盖内层 → `armed_id` 与「当前 Running 的协程」不一致 → handler 放弃抢占 → 外层忙循环协程永不让出 → 内层等待方永不被调度。最终实现按「当前 Running 的协程」发布事实。
+4. **`Monitor::arm` 触发的 `sigaction` 必须发生在 `self.running()` 之后**：否则 facade 状态记账错位，`running()` 变空操作 → 运行状态从未发布 → 抢占彻底失效。
+5. **信号打断 condvar**：macOS 上被信号打断的 `pthread_cond_timedwait*` 返回 `0`（不是 EINTR），与真实 `cond_signal` 不可区分 —— PR-C 源头修复后 syscall 期间不再收信号；`pthread_cond_timedwait{,_relative_np}.rs` 里的 `preemptive`+`Monitor` early-out 是过渡兜底（文件里已有 `// todo 完成重构后，这里不会再收到信号`）。
+6. **prlctl 沙箱限制**：本机 `prlctl` 依赖 `/bin/ps`，在沙箱内被拒，Fedora/Windows 自测无法代跑。
+7. **分支 futex 实现有前科**：`SYS_futex` 路由 + `impl_hook!(SYSCALL)` 在分支上是被禁用状态的产物；B21 的超时语义修复未经运行时验证。PR-A 必须重写审查 + Linux 实测，不能照搬。
 
 ---
 
