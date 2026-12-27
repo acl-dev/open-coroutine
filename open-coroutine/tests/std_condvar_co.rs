@@ -1,4 +1,4 @@
-#![cfg(all(target_vendor = "apple", not(feature = "preemptive")))]
+#![cfg(not(feature = "preemptive"))]
 
 include!("../examples/std_condvar_co.rs");
 
