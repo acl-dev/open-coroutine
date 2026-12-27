@@ -762,6 +762,7 @@ syscall_mod!(
 );
 #[cfg(any(target_os = "linux", target_os = "android"))]
 syscall_mod!(
+    futex;
     syscall;
     pread64;
     pwrite64;
