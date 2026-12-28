@@ -148,8 +148,8 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
 
 impl<Yield, Return> Coroutine<'_, (), Yield, Return>
 where
-    Yield: Debug + Copy + Eq + 'static,
-    Return: Debug + Copy + Eq + 'static,
+    Yield: Debug + Copy + Eq,
+    Return: Debug + Copy + Eq,
 {
     /// A simpler version of [`Coroutine::resume_with`].
     pub fn resume(&mut self) -> std::io::Result<CoroutineState<Yield, Return>> {
@@ -159,9 +159,8 @@ where
 
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return>
 where
-    Param: 'static,
-    Yield: Debug + Copy + Eq + 'static,
-    Return: Debug + Copy + Eq + 'static,
+    Yield: Debug + Copy + Eq,
+    Return: Debug + Copy + Eq,
 {
     /// Resumes the execution of this coroutine.
     ///
@@ -184,12 +183,13 @@ where
             .expect("install SIGVTALRM handler failed !");
         cfg_if::cfg_if! {
             if #[cfg(feature = "preemptive")] {
-                let type_id = std::any::TypeId::of::<()>();
+                // `type_name` has no `'static` bound, unlike `TypeId`, so this
+                // unit-type check keeps working for non-`'static` coroutines.
+                let is_unit = std::any::type_name::<Param>() == std::any::type_name::<()>()
+                    && std::any::type_name::<Yield>() == std::any::type_name::<()>();
                 // Keep the guard alive across `raw_resume`; dropping it earlier
                 // would remove the notify node before the coroutine runs.
-                let _preempt_once = if std::any::TypeId::of::<Param>() == type_id
-                    && std::any::TypeId::of::<Yield>() == type_id
-                {
+                let _preempt_once = if is_unit {
                     Some(crate::monitor::PreemptOnce::new()?)
                 } else {
                     None
