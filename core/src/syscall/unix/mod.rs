@@ -835,7 +835,9 @@ syscall_mod!(
     fstatat;
     mmap;
     munmap;
+    sigemptyset;
     sigaction;
+    sigaddset;
     pthread_sigmask;
     sigprocmask;
     pthread_kill;

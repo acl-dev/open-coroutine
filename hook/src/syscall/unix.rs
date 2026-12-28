@@ -418,6 +418,11 @@ impl_hook!(
     SIGACTION,
     sigaction(signum: c_int, act: *const libc::sigaction, oldact: *mut libc::sigaction) -> c_int
 );
+impl_hook!(SIGEMPTYSET, sigemptyset(set: *mut libc::sigset_t) -> c_int);
+impl_hook!(
+    SIGADDSET,
+    sigaddset(set: *mut libc::sigset_t, signum: c_int) -> c_int
+);
 impl_hook!(
     PTHREAD_SIGMASK,
     pthread_sigmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
