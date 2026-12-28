@@ -23,6 +23,10 @@ rem The guest rustup override is directory-scoped (it is pinned to the
 rem \\Mac\Home\... path) and the guest default toolchain is nightly — pin
 rem stable explicitly so that any guest path builds with the same toolchain.
 if not defined RUSTUP_TOOLCHAIN set "RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc"
+rem Test repeat count: %1 wins over the ROUNDS env var (exported into this
+rem cmd session by the macOS driver); default 1.
+if not "%~1"=="" set "ROUNDS=%~1"
+if not defined ROUNDS set "ROUNDS=1"
 set "FAILED="
 echo live output below; full logs: %ROOT%\log\oc-windows-ci@*.log / oc-windows-ci-preemptive@*.log
 echo.

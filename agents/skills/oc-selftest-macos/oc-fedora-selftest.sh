@@ -11,10 +11,12 @@
 # x86_64-linux, so the completion_io rows are extra aarch64 coverage on top
 # of CI parity.
 #
-# RUSTUP_TOOLCHAIN is forwarded into the guest when set (the guest
-# script defaults to stable). Usage:
+# RUSTUP_TOOLCHAIN and ROUNDS (ci*.sh test repeat count, default 1) are
+# forwarded into the guest when set (the guest script defaults to stable
+# / 1 round). Usage:
 #   ./oc-fedora-selftest.sh
 #   RUSTUP_TOOLCHAIN=nightly ./oc-fedora-selftest.sh
+#   ROUNDS=20 ./oc-fedora-selftest.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -83,8 +85,14 @@ fi
 # pipe, so the repo root (the prl_fs share path) is passed as argv[1].
 TOOLCHAIN_PREFIX=""
 [ -n "${RUSTUP_TOOLCHAIN:-}" ] && TOOLCHAIN_PREFIX="RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN "
+# ROUNDS does not cross prlctl either — inject it like the toolchain, but
+# only digits are allowed into the guest command string.
+ROUND_PREFIX=""
+if [[ "${ROUNDS:-}" =~ ^[0-9]+$ ]] && [ "${ROUNDS}" -ge 1 ]; then
+    ROUND_PREFIX="ROUNDS=$ROUNDS "
+fi
 prlctl exec "$FEDORA_VM" \
-    "su - parallels -c '${TOOLCHAIN_PREFIX}bash -s -- \"$VM_ROOT\"'" <<'GUEST_EOF'
+    "su - parallels -c '${TOOLCHAIN_PREFIX}${ROUND_PREFIX}bash -s -- \"$VM_ROOT\"'" <<'GUEST_EOF'
 #!/bin/bash
 # Fedora VM self-test inner script — fed to `bash -s` via prlctl exec
 # stdin by oc-fedora-selftest.sh (macOS driver). Repo root arrives as $1.
@@ -98,6 +106,9 @@ export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
 # queue and fail when run in parallel.
 export RUST_TEST_THREADS=1
 export RUST_BACKTRACE=1
+# Test-round repeat count injected by the host driver (default 1).
+export ROUNDS="${ROUNDS:-1}"
+[ "$ROUNDS" -ge 1 ] 2>/dev/null || ROUNDS=1
 # ci.sh only puts $PROJECT_DIR/target/*/deps on the loader path, but
 # CARGO_TARGET_DIR redirects artifacts to oc-target — doctest binaries
 # run from a temp dir and would not find libopen_coroutine_hook.so.
@@ -130,8 +141,8 @@ step() { # step <label> <logfile> <cmd...>
   fi
 }
 
-step ci.sh "$LOG_CI" sh "$ROOT/.github/workflows/ci.sh"
-step ci-preemptive.sh "$LOG_PRE" sh "$ROOT/.github/workflows/ci-preemptive.sh"
+step ci.sh "$LOG_CI" sh "$ROOT/.github/workflows/ci.sh" "$ROUNDS"
+step ci-preemptive.sh "$LOG_PRE" sh "$ROOT/.github/workflows/ci-preemptive.sh" "$ROUNDS"
 
 # Extra completion_io coverage (ci.sh gates these on x86_64-linux only)
 for pkg in core open-coroutine; do
@@ -147,14 +158,18 @@ for pkg in core open-coroutine; do
     for mode in debug release; do
       rel=""
       [ "$mode" = release ] && rel="--release"
-      echo "===== $pkg --no-default-features --features $feat $rel =====" | tee -a "$log"
-      # shellcheck disable=SC2086
-      cargo test --no-default-features --features "$feat" $rel 2>&1 | tee -a "$log"
-      rc=${PIPESTATUS[0]}
-      if [ "$rc" -eq 0 ]; then
+      row_failed=0
+      for round in $(seq 1 "$ROUNDS"); do
+        echo "===== round $round/$ROUNDS $pkg $feat $rel =====" | tee -a "$log"
+        # shellcheck disable=SC2086
+        cargo test --no-default-features --features "$feat" $rel 2>&1 | tee -a "$log"
+        rc=${PIPESTATUS[0]}
+        [ "$rc" -ne 0 ] && row_failed=1
+      done
+      if [ "$row_failed" -eq 0 ]; then
         echo "PASS $pkg $feat $rel" | tee -a "$log"
       else
-        echo "FAIL $pkg $feat $rel (rc=$rc)" | tee -a "$log"
+        echo "FAIL $pkg $feat $rel" | tee -a "$log"
         FAILED=1
       fi
     done

@@ -8,8 +8,10 @@
 # Only one VM runs at a time; each driver stops its VM when done
 # (success or failure). Usage:
 #   ./selftest.sh [macos] [fedora] [windows]
-# With no args all three run in the order above. RUSTUP_TOOLCHAIN is
-# passed through to the macOS host and Fedora scripts.
+# With no args all three run in the order above. RUSTUP_TOOLCHAIN and
+# ROUNDS (ci*.sh test repeat count, default 1) are passed through to the
+# macOS host and Fedora scripts; the Windows driver forwards ROUNDS into
+# the guest itself.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
