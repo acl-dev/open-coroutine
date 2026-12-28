@@ -787,6 +787,11 @@ syscall_mod!(
 #[cfg(target_vendor = "apple")]
 syscall_mod!(
     pthread_cond_timedwait_relative_np;
+    dispatch_time;
+    dispatch_semaphore_create;
+    dispatch_semaphore_wait;
+    dispatch_semaphore_signal;
+    dispatch_release;
 );
 syscall_mod!(
     abort;
@@ -803,6 +808,11 @@ syscall_mod!(
     pthread_mutex_lock;
     pthread_mutex_trylock;
     pthread_mutex_unlock;
+    pthread_rwlock_rdlock;
+    pthread_rwlock_wrlock;
+    pthread_rwlock_tryrdlock;
+    pthread_rwlock_trywrlock;
+    pthread_rwlock_unlock;
     pwrite;
     pwritev;
     read;

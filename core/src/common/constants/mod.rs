@@ -217,9 +217,24 @@ pub enum SyscallName {
     pthread_cond_timedwait,
     #[cfg(target_vendor = "apple")]
     pthread_cond_timedwait_relative_np,
+    #[cfg(target_vendor = "apple")]
+    dispatch_time,
+    #[cfg(target_vendor = "apple")]
+    dispatch_semaphore_create,
+    #[cfg(target_vendor = "apple")]
+    dispatch_semaphore_wait,
+    #[cfg(target_vendor = "apple")]
+    dispatch_semaphore_signal,
+    #[cfg(target_vendor = "apple")]
+    dispatch_release,
     pthread_mutex_trylock,
     pthread_mutex_lock,
     pthread_mutex_unlock,
+    pthread_rwlock_rdlock,
+    pthread_rwlock_wrlock,
+    pthread_rwlock_tryrdlock,
+    pthread_rwlock_trywrlock,
+    pthread_rwlock_unlock,
     #[cfg(windows)]
     CreateFileW,
     #[cfg(windows)]
