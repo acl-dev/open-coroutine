@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 // Exercise the lock primitive selected by Rust's standard library, rather
 // than calling libc::pthread_rwlock_* directly. Depending on the target,
 // std::sync::RwLock reaches pthread rwlocks or the platform's wait primitive.
