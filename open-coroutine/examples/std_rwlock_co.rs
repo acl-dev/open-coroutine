@@ -32,7 +32,10 @@ pub fn main() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while !holder_locked.load(Ordering::Acquire) {
-        assert!(Instant::now() < deadline, "holder never acquired std RwLock");
+        assert!(
+            Instant::now() < deadline,
+            "holder never acquired std RwLock"
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
 
@@ -63,7 +66,10 @@ pub fn main() {
     assert!(holder.join().expect("holder task panicked").is_some());
     assert!(waiter.join().expect("waiter task panicked").is_some());
     assert!(ticker.join().expect("ticker task panicked").is_some());
-    assert!(waiter_acquired.load(Ordering::Acquire), "std RwLock waiter never acquired");
+    assert!(
+        waiter_acquired.load(Ordering::Acquire),
+        "std RwLock waiter never acquired"
+    );
     assert!(
         ticks.load(Ordering::SeqCst) >= 2,
         "event loop starved while std RwLock was contended: {} ticks",
@@ -87,7 +93,10 @@ pub fn main() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while !reader_locked.load(Ordering::Acquire) {
-        assert!(Instant::now() < deadline, "reader never acquired std RwLock");
+        assert!(
+            Instant::now() < deadline,
+            "reader never acquired std RwLock"
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
 
@@ -115,6 +124,9 @@ pub fn main() {
     assert!(reader.join().expect("reader task panicked").is_some());
     assert!(writer.join().expect("writer task panicked").is_some());
     assert!(ticker.join().expect("ticker task panicked").is_some());
-    assert!(writer_acquired.load(Ordering::Acquire), "std RwLock writer never acquired");
+    assert!(
+        writer_acquired.load(Ordering::Acquire),
+        "std RwLock writer never acquired"
+    );
     assert_eq!(*lock.read().expect("final read lock"), 2);
 }
