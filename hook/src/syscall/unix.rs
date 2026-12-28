@@ -1,5 +1,5 @@
 use libc::{
-    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t, size_t,
+    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t, pthread_rwlock_t, size_t,
     sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
 use std::ffi::{c_char, c_int, c_uint, c_void};
@@ -361,6 +361,26 @@ impl_hook!(
 impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_RDLOCK,
+    pthread_rwlock_rdlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_WRLOCK,
+    pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_TRYRDLOCK,
+    pthread_rwlock_tryrdlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_TRYWRLOCK,
+    pthread_rwlock_trywrlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_UNLOCK,
+    pthread_rwlock_unlock(lock: *mut pthread_rwlock_t) -> c_int
 );
 // Panic-path coverage: stat family, mmap family and signal entry points used
 // by the panic hook, unwind and abort paths.
