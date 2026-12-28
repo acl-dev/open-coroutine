@@ -11,7 +11,7 @@
 use libc::c_long;
 use libc::{
     c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
-    pthread_cond_t, pthread_mutex_t, sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
+    pthread_cond_t, pthread_mutex_t, pthread_rwlock_t, sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
     timeval,
 };
 use std::sync::LazyLock;
@@ -231,6 +231,11 @@ impl_real_syscall!(
 impl_real_syscall!(pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_rdlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_tryrdlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_trywrlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_unlock(lock: *mut pthread_rwlock_t) -> c_int);
 impl_real_syscall!(openat(dirfd: c_int, pathname: *const c_char, flags: c_int, ...) -> c_int);
 impl_real_syscall!(mkdir(path: *const c_char, mode: mode_t) -> c_int);
 impl_real_syscall!(rmdir(path: *const c_char) -> c_int);
