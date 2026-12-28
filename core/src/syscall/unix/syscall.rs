@@ -434,7 +434,12 @@ mod tests {
 
     #[test]
     fn fallback_preserves_libc_minus_one_and_errno() {
-        let r = fallback_syscall(999_999, 0, 0, 0, 0, 0, 0);
+        // `0x9f0100` sits in the ARM-private syscall window
+        // (`__ARM_NR_BASE..=0x9f07ff`): unimplemented numbers there return
+        // -ENOSYS on arm32, while out-of-window numbers get SIGILL from
+        // `arm_syscall`. Every other arch returns -ENOSYS for any
+        // out-of-range number, so this value works everywhere.
+        let r = fallback_syscall(0x9f0100, 0, 0, 0, 0, 0, 0);
         assert_eq!(r, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
