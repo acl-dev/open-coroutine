@@ -69,4 +69,52 @@ pub fn main() {
         "event loop starved while std RwLock was contended: {} ticks",
         ticks.load(Ordering::SeqCst)
     );
+
+    // Reverse the contention direction as well: hold a shared read guard and
+    // make a second coroutine wait for the exclusive write guard.
+    let reader_locked = Arc::new(AtomicBool::new(false));
+    let writer_acquired = Arc::new(AtomicBool::new(false));
+    let (lock_for_reader, reader_flag) = (lock.clone(), reader_locked.clone());
+    let reader = task!(
+        move |_| {
+            let guard = lock_for_reader.read().expect("holder read lock");
+            reader_flag.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(300));
+            drop(guard);
+        },
+        (),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reader_locked.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "reader never acquired std RwLock");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let (lock_for_writer, writer_flag) = (lock.clone(), writer_acquired.clone());
+    let writer = task!(
+        move |_| {
+            let mut guard = lock_for_writer.write().expect("waiter write lock");
+            *guard += 1;
+            writer_flag.store(true, Ordering::Release);
+        },
+        (),
+    );
+
+    let tick_counter = ticks.clone();
+    let ticker = task!(
+        move |_| {
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(10));
+                tick_counter.fetch_add(1, Ordering::SeqCst);
+            }
+        },
+        (),
+    );
+
+    assert!(reader.join().expect("reader task panicked").is_some());
+    assert!(writer.join().expect("writer task panicked").is_some());
+    assert!(ticker.join().expect("ticker task panicked").is_some());
+    assert!(writer_acquired.load(Ordering::Acquire), "std RwLock writer never acquired");
+    assert_eq!(*lock.read().expect("final read lock"), 2);
 }
