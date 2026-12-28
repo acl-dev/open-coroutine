@@ -15,6 +15,26 @@ fi
 export RUST_TEST_THREADS=1
 export RUST_BACKTRACE=1
 
+# Optional repeat count for every test invocation (default 1): positional
+# arg wins over the ROUNDS env var. The loop sits after `cargo clean`, so
+# all rounds share one build.
+ROUNDS="${1:-${ROUNDS:-1}}"
+case "${ROUNDS}" in
+    ''|*[!0-9]*) ROUNDS=1 ;;
+esac
+if [ "${ROUNDS}" -lt 1 ]; then
+    ROUNDS=1
+fi
+
+run_tests() {
+    i=1
+    while [ "${i}" -le "${ROUNDS}" ]; do
+        echo "=== test round ${i}/${ROUNDS} ==="
+        "$@"
+        i=$((i + 1))
+    done
+}
+
 # Doctest binaries run from a temp dir outside target/, so the staged
 # open_coroutine_hook dylib is not found via the exe's own directory.
 # Put the profile deps dirs on the loader search path.
@@ -32,41 +52,27 @@ done
 # test open-coroutine-core mod
 cd "${PROJECT_DIR}"/core
 "${CARGO}" clean
-"${CARGO}" test --target "${TARGET}" --features preemptive,ci
+run_tests "${CARGO}" test --target "${TARGET}" --features preemptive,ci
 "${CARGO}" clean
-"${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
+run_tests "${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
 
 # test open-coroutine
 cd "${PROJECT_DIR}"/open-coroutine
 "${CARGO}" clean
-"${CARGO}" test --target "${TARGET}" --features preemptive,ci
+run_tests "${CARGO}" test --target "${TARGET}" --features preemptive,ci
 "${CARGO}" clean
-"${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
+run_tests "${CARGO}" test --target "${TARGET}" --features preemptive,ci --release
 
-# test completion_io on linux
-if [ "${TARGET}" = "x86_64-unknown-linux-gnu" ]; then
+# test completion_io
+if [ "${TARGET}" = "x86_64-unknown-linux-gnu" ] || [ "${OS}" = "windows-latest" ]; then
     cd "${PROJECT_DIR}"/core
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
+    run_tests "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
+    run_tests "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
     cd "${PROJECT_DIR}"/open-coroutine
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
+    run_tests "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
     "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
-fi
-
-# test completion_io on windows
-if [ "${OS}" = "windows-latest" ]; then
-    cd "${PROJECT_DIR}"/core
-    "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
-    "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
-    cd "${PROJECT_DIR}"/open-coroutine
-    "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci
-    "${CARGO}" clean
-    "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
+    run_tests "${CARGO}" test --target "${TARGET}" --no-default-features --features completion_io,preemptive,ci --release
 fi

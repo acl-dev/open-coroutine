@@ -2,7 +2,8 @@
 # macOS native self-test: run the real CI scripts for aarch64-apple-darwin.
 # Toolchain: respects RUSTUP_TOOLCHAIN (default: stable — nightly is
 # only for chasing clippy differences); set RUSTUP_TOOLCHAIN=nightly
-# to test nightly instead.
+# to test nightly instead. ROUNDS=N repeats every test row N times
+# (env is inherited by ci.sh / ci-preemptive.sh).
 # Both scripts always run (full matrix even on failure); exit code reflects
 # whether anything failed.
 # Logs (repo root log/, one file per phase — same convention as the

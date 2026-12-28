@@ -23,6 +23,9 @@
 #   OC_WIN_SMOKE=1                smoke mode: verify the guest repository
 #                                 root, cargo and the resolved toolchain
 #                                 instead of running the CI matrix
+#   ROUNDS=N                      repeat every ci*.bat test row N times
+#                                 (default 1; forwarded as `set "ROUNDS=N"`
+#                                 on the guest command line)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -283,12 +286,18 @@ GUEST_BAT="$GUEST_ROOT\\$GUEST_ENTRY"
 # Same pin as the guest entry .bat: the guest's rustup override is
 # directory-scoped and its default toolchain is nightly.
 GUEST_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable-x86_64-pc-windows-msvc}"
+# ROUNDS (test repeat count) crosses prlctl as a `set` prefix on the guest
+# command line; only digits are allowed into it.
+GUEST_ROUNDS=""
+if [[ "${ROUNDS:-}" =~ ^[0-9]+$ ]] && [ "${ROUNDS}" -ge 1 ]; then
+    GUEST_ROUNDS="set \"ROUNDS=$ROUNDS\" && "
+fi
 if [ "${OC_WIN_SMOKE:-0}" = "1" ]; then
     # Smoke mode: prove the guest root is usable and which toolchain cargo
     # resolves there — the matrix itself takes hours under emulation.
     GUEST_CMD="set \"RUSTUP_TOOLCHAIN=$GUEST_TOOLCHAIN\" && pushd \"$GUEST_ROOT\" && cd /d core && cargo --version && rustup show active-toolchain && dir /b ..\\.github\\workflows"
 else
-    GUEST_CMD="set \"RUSTUP_TOOLCHAIN=$GUEST_TOOLCHAIN\" && call \"$GUEST_BAT\""
+    GUEST_CMD="${GUEST_ROUNDS}set \"RUSTUP_TOOLCHAIN=$GUEST_TOOLCHAIN\" && call \"$GUEST_BAT\""
 fi
 guest_cmd "$GUEST_CMD"
 rc=$?

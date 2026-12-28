@@ -82,6 +82,19 @@ VM）用的 cmd 移植版，行序与开关一致。
 # 汇总日志: repo 根 log/oc-selftest-summary@*.log
 ```
 
+**稳定性/flake 测试**：设 `ROUNDS=N` 环境变量，ci.sh/ci-preemptive.sh
+（及其 Windows 移植 ci*.bat）会把每个测试行重复跑 N 轮——`cargo clean`
+仍只执行一次，轮询只重跑测试二进制，不重复构建。env 会沿
+selftest.sh → 各驱动 → guest（prlctl 注入 / cmd `set` 前缀）一路透传；
+直接调 ci 脚本时也可用位置参数 `sh ci.sh N` / `ci.bat N`（参数优先于
+env，非数字或 <1 回退为 1）。每轮在日志里有 `=== test round i/N ===`
+（bat 为 `===== round i/N =====`）标记。
+
+```bash
+ROUNDS=20 ./agents/skills/oc-selftest-macos/selftest.sh fedora
+ROUNDS=10 ./agents/skills/oc-selftest-macos/oc-macos-selftest.sh
+```
+
 注意：Linux guest 的 exec 是 `bash -c` 包装；**io_uring 行在 CI 只跑
 x86_64-linux**，Fedora 是 aarch64——`oc-fedora-selftest.sh` 内嵌的 guest
 脚本在跑完 `ci.sh`/`ci-preemptive.sh` 后额外补跑 io_uring 行，结果有价值
