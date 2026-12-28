@@ -8,10 +8,9 @@ author: loongs-zhang
 
 ## Background
 
-`CoroutinePool::try_cancel_task` can cancel a task that is already running only on Unix: it sends `SIGVTALRM` to the
-scheduling thread, and the `SIGVTALRM` handler calls `Suspender::cancel`. On Windows the branch is still a
-`todo windows support`, so a running task can only be marked for cancellation and takes effect the next time the
-coroutine is scheduled.
+`CoroutinePool::try_cancel_task` cancels a task that is already running on both platforms: on Unix it sends
+`SIGVTALRM` to the scheduling thread, and the `SIGVTALRM` handler calls `Suspender::cancel`; on Windows it uses the
+thread-hijack transport to call the same cancel handler on the target thread.
 
 The `monitor` module already contains the missing piece: a platform-specific way to interrupt a thread that is executing
 a coroutine.
@@ -37,8 +36,6 @@ The plan is to extract this transport into a standalone `signal` module. `monito
 - Replacing `trap_handler`; it can adopt the same pattern later, but is out of scope here.
 - Changing the cancellation queue semantics (`CANCEL_TASKS`/`CANCEL_COROUTINES`).
 - Implementing `CancelIoEx` or other IOCP cancellation work.
-- Supporting running-task cancellation on Windows in this iteration: `CoroutinePool::try_cancel_task` keeps its
-  Unix branch and Windows TODO, and the Windows signal backend currently carries only `Preempt`.
 - Removing the inherent risk of hijacking a thread at an arbitrary point on Windows (see BUGS.md B1).
 
 ## Module Layout
@@ -58,32 +55,44 @@ The crate does not use `nix`: the Unix backend calls `libc` directly (`sigaction
 
 ```rust,ignore
 // signal/mod.rs
-const PREEMPT_SIGNAL: i32 = 23;
-const CANCEL_SIGNAL: i32 = 26;
+const SIGURG: i32 = 23;
+const SIGVTALRM: i32 = 26;
 
 #[repr(i32)]
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub(crate) enum Signal {
-    Preempt = PREEMPT_SIGNAL,
-    Cancel = CANCEL_SIGNAL,
+pub enum Signal {
+    Preempt = SIGURG,
+    Cancel = SIGVTALRM,
 }
 
 #[cfg(unix)]
-pub(crate) type Handler =
+pub type Handler =
     extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut std::ffi::c_void);
 
 #[cfg(windows)]
-pub(crate) type Handler = extern "C" fn(std::ffi::c_int);
+pub type Handler = extern "C" fn(std::ffi::c_int);
 
-pub(crate) fn register_handler(signal: Signal, handler: Handler) -> std::io::Result<()>;
+pub fn register_handler(signal: Signal, handler: Handler) -> std::io::Result<()>;
 
-pub(crate) fn send_to_thread(thread: usize, signal: Signal) -> bool;
+pub fn send_to_thread(thread: usize, signal: Signal) -> bool;
 
-pub(crate) fn current_thread_id() -> usize;
+pub fn current_thread_id() -> usize;
 
 #[cfg(unix)]
-pub(crate) fn unblock_signal(signal: Signal) -> std::io::Result<()>;
+pub fn unblock_signal(signal: Signal) -> std::io::Result<()>;
+
+#[cfg(unix)]
+pub struct SignalGuard;
+
+#[cfg(unix)]
+pub fn block_internal_signals() -> SignalGuard;
+
+#[cfg(unix)]
+pub fn block_signals(signals: &[Signal]) -> SignalGuard;
 ```
+
+The module is public so the signal primitives can be exercised directly by integration tests; the transport remains
+free of scheduling and coroutine policy.
 
 The `Signal` enum is shared by all platforms. Its discriminants are our own constants matching Unix signal numbers
 and chosen not to collide with Windows CRT signals; each platform backend maps the variant to its native delivery
@@ -127,8 +136,8 @@ There is no OS signal to install. `register_handler` stores the caller's `Handle
 the target thread, suspends it, rewrites its context so `preempt_asm` calls the registered handler, and resumes it.
 
 `preempt_asm` stays in `signal/windows.rs`: it is transport, not policy. The handler it calls is selected by the
-`Signal` slot. Both `Preempt` and `Cancel` have handler slots in this iteration, but only `Preempt` is wired into
-monitor preemption; Windows running-task cancellation remains deferred.
+`Signal` slot. Both `Preempt` and `Cancel` are wired: `Preempt` drives monitor preemption and `Cancel` drives
+running-task cancellation.
 
 ## Business Integration
 
@@ -141,8 +150,8 @@ The preemption policy stays in `monitor`:
 
 - `monitor/unix.rs` defines `on_preempt(signum, siginfo, context)`: skip coroutines that are not in `Running` state,
   unmask `SIGURG`, and suspend the current suspender.
-- `monitor/windows.rs` defines `on_preempt(signum)`: keep the two-level preemption behavior, skip non-`Running`
-  coroutines, and suspend the current suspender.
+- `monitor/windows.rs` defines `on_preempt(signum)`: skip non-`Running` coroutines and suspend the current
+  suspender.
 
 `Monitor::start` calls `signal::register_handler(Signal::Preempt, platform::on_preempt)?`; `platform::on_preempt` is monitor's
 own platform submodule, not part of `signal`. The monitor thread calls `signal::send_to_thread(thread, Signal::Preempt)`.
@@ -151,11 +160,11 @@ own platform submodule, not part of `signal`. The monitor thread calls `signal::
 
 The cancellation policy stays with the suspender:
 
-- `suspender.rs` defines a Unix `on_cancel` that unmasks `SIGVTALRM` and cancels the current suspender.
-- `Coroutine::resume_with` calls `signal::register_handler(Signal::Cancel, suspender::on_cancel)` instead of the old
-  `setup_sigvtalrm_handler`.
-- `CoroutinePool::try_cancel_task` calls `signal::send_to_thread(thread, Signal::Cancel)` on Unix. The Windows branch remains
-  `todo windows support`; running-task cancellation on Windows is deferred to a later change.
+- `suspender.rs` defines Unix `on_cancel` (unmask `SIGVTALRM` and cancel the current suspender) and Windows
+  `on_cancel` (cancel the current suspender from the hijack handler).
+- `Coroutine::resume_with` calls `signal::register_handler(Signal::Cancel, suspender::on_cancel)` on both platforms
+  instead of the old `setup_sigvtalrm_handler`.
+- `CoroutinePool::try_cancel_task` calls `signal::send_to_thread(thread, Signal::Cancel)` on both platforms.
 
 `Scheduler::RUNNING_COROUTINES` stores `signal::current_thread_id()` on both platforms. This also fixes the current
 Windows bug where the map stores the `GetCurrentThread()` pseudo-handle (`-2`) instead of a usable thread id.
@@ -171,13 +180,11 @@ Windows bug where the map stores the `GetCurrentThread()` pseudo-handle (`-2`) i
    `preempt`, and `current_thread_id`.
 4. Move the `SIGVTALRM` handler to the suspender side, register it through `signal::register_handler`, and delete
    `Coroutine::setup_sigvtalrm_handler`.
-5. Switch `Scheduler::RUNNING_COROUTINES` to `signal::current_thread_id()` on both platforms, and switch Unix
-   `CoroutinePool::try_cancel_task` to `signal::send_to_thread`; keep the Windows cancellation TODO.
+5. Switch `Scheduler::RUNNING_COROUTINES` to `signal::current_thread_id()` on both platforms, and switch
+   `CoroutinePool::try_cancel_task` to `signal::send_to_thread` on both platforms.
 6. Add tests and update documentation.
 
 ## Verification
-
-Windows running-cancellation tests are deferred with the Windows cancellation implementation.
 
 Required checks:
 
@@ -186,6 +193,8 @@ Required checks:
 - `open-coroutine-core` with `preemptive,ci` (debug and release)
 - Windows `open-coroutine-core` with `iocp,ci` (no preemptive) and `iocp,preemptive,ci`
 - Unix cancellation and monitor preemption tests, including the existing `coroutine_preemptive` test
+- Windows cancellation tests covering direct running-coroutine cancellation and
+  `CoroutinePool::try_cancel_task` on a running task
 
 ## Risks
 

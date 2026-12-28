@@ -488,11 +488,8 @@ impl<'p> CoroutinePool<'p> {
         // 检查正在运行的任务是否是要取消的任务
         if let Some(info) = RUNNING_TASKS.get(&task_id) {
             let co_name = *info;
-            // todo windows support
-            #[allow(unused_variables)]
             if let Some(thread) = Scheduler::get_scheduling_thread(co_name) {
                 // 发送取消信号，在运行时取消任务
-                #[cfg(unix)]
                 if crate::signal::send_to_thread(thread, crate::signal::Signal::Cancel) {
                     warn!(
                         "Attempt to cancel task:{} running on coroutine:{} by thread:{}, cancelling...",

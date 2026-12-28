@@ -220,7 +220,13 @@ fn coroutine_preemptive() -> std::io::Result<()> {
         .name("preemptive".to_string())
         .spawn(move || {
             let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
-            match coroutine.resume()? {
+            // The coroutine needs a value to yield when it is preempted, so it
+            // is resumed through the preemption entry.
+            match coroutine.resume_with_preempt_after(
+                (),
+                open_coroutine_core::common::constants::PREEMPT_THRESHOLD,
+                (),
+            )? {
                 CoroutineState::Suspend((), 0) => {
                     assert_eq!(CoroutineState::Suspend((), 0), coroutine.state());
                 }
@@ -305,51 +311,73 @@ fn coroutine_syscall_not_preemptive() -> std::io::Result<()> {
     }
 }
 
-#[cfg(all(
-    unix,
-    not(feature = "preemptive"),
-    not(target_os = "linux"),
-    not(target_arch = "x86_64")
-))]
+#[cfg(not(feature = "preemptive"))]
 #[test]
 fn coroutine_cancel() -> std::io::Result<()> {
     #[cfg(feature = "ci")]
     let _guard = Guard::init();
-    use std::os::unix::prelude::JoinHandleExt;
-    let pair = std::sync::Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
-    let pair2 = pair.clone();
+
+    use open_coroutine_core::signal::{self, Signal};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    // The spawned thread runs a coroutine forever; the main thread waits
+    // until it is Running and then delivers Signal::Cancel to its thread.
+    let pair = Arc::new((Mutex::new(true), Condvar::new()));
+    let pair2 = Arc::clone(&pair);
+    let tid = Arc::new(AtomicUsize::new(0));
+    let tid2 = Arc::clone(&tid);
+    let running = Arc::new(AtomicBool::new(false));
+    let running2 = Arc::clone(&running);
     let handle = std::thread::Builder::new()
-        .name("cancel".to_string())
-        .spawn(move || {
-            let mut coroutine: Coroutine<(), (), ()> = co!(|_, ()| { loop {} })?;
+        .name("cancel_running".to_string())
+        .spawn(move || -> std::io::Result<()> {
+            // Publish the native thread id before resuming so the main thread
+            // knows where to send the cancel signal.
+            tid2.store(signal::current_thread_id(), Ordering::Release);
+            let mut coroutine: Coroutine<(), (), ()> = co!(move |_, ()| {
+                // Set only after `resume_with` has installed the cancel
+                // handler and entered the coroutine, so the signal cannot race
+                // registration.
+                running2.store(true, Ordering::Release);
+                loop {}
+            })?;
+            // The cancel handler suspends the coroutine with this value, which
+            // needs a Yield value ready before the asynchronous interruption.
+            coroutine.set_cancel_yield(());
             assert_eq!(CoroutineState::Canceled, coroutine.resume()?);
             assert_eq!(CoroutineState::Canceled, coroutine.state());
-            // should execute to here
+            // Signal completion to the waiting main thread.
             let (lock, cvar) = &*pair2;
-            let mut pending = lock.lock().unwrap();
+            let mut pending = lock.lock().expect("lock pending");
             *pending = false;
             cvar.notify_one();
-            Ok::<(), std::io::Error>(())
+            Ok(())
         })?;
-    // wait for the thread to start up
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let err = unsafe { libc::pthread_kill(handle.as_pthread_t(), libc::SIGVTALRM) };
-    if err != 0 {
-        return Err(std::io::Error::from_raw_os_error(err));
+    while !running.load(Ordering::Acquire) {
+        std::thread::yield_now();
     }
+    let thread_id = tid.load(Ordering::Acquire);
+    assert_ne!(thread_id, 0, "thread id must be reported");
+    assert!(
+        signal::send_to_thread(thread_id, Signal::Cancel),
+        "cancel signal delivery must succeed"
+    );
+    // Wait for the target thread to finish its assertions before joining it.
     let (lock, cvar) = &*pair;
     let result = cvar
         .wait_timeout_while(
-            lock.lock().unwrap(),
-            std::time::Duration::from_millis(3000),
+            lock.lock().expect("lock pending"),
+            Duration::from_secs(3),
             |&mut pending| pending,
         )
-        .unwrap();
+        .expect("wait cancel thread");
     if result.1.timed_out() {
-        Err(std::io::Error::other(
-            "The test thread should send signals to coroutines in running state",
-        ))
-    } else {
-        Ok(())
+        return Err(std::io::Error::other(
+            "cancel signal did not cancel the running coroutine",
+        ));
     }
+    handle.join().expect("join cancel thread")?;
+    Ok(())
 }

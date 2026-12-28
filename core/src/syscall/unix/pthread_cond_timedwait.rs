@@ -35,16 +35,6 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
         if crate::syscall::is_bypass() {
             return self.inner.pthread_cond_timedwait(cond, lock, abstime);
         }
-
-        // todo 完成重构后，这里不会再收到信号
-        #[cfg(feature = "preemptive")]
-        if crate::monitor::Monitor::current().is_some() {
-            return self.inner.pthread_cond_timedwait(
-                cond,
-                lock,
-                abstime,
-            );
-        }
         let abstimeout = if abstime.is_null() {
             u64::MAX
         } else {

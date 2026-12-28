@@ -20,17 +20,13 @@ pub(super) fn current_thread_id() -> usize {
     (unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }) as usize
 }
 
+// Windows registration cannot fail; keep `io::Result` to match the platform API used by unix.
+#[allow(clippy::unnecessary_wraps)]
 pub(super) fn register_handler(signal: Signal, handler: Handler) -> io::Result<()> {
-    let slot = handler_slot(signal);
-    if slot.get().is_some() {
-        return Ok(());
-    }
-    slot.set(handler).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "signal handler already registered",
-        )
-    })
+    // Multiple threads may resume their first coroutine concurrently and
+    // register the same handler; `get_or_init` makes that race idempotent.
+    _ = handler_slot(signal).get_or_init(|| handler);
+    Ok(())
 }
 
 pub(super) fn send_to_thread(thread: usize, signal: Signal) -> bool {
