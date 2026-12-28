@@ -33,7 +33,7 @@ const SIGTEST: i32 = 30;
 /// mechanism.
 #[repr(i32)]
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub(crate) enum Signal {
+pub enum Signal {
     /// Preempt the coroutine running on the target thread.
     Preempt = SIGURG,
     /// Cancel the coroutine running on the target thread.
@@ -69,27 +69,44 @@ impl TryFrom<std::ffi::c_int> for Signal {
 }
 
 /// Platform-native signal or hijack handler.
+///
+/// On Unix the handler receives the full `sigaction` `SA_SIGINFO` arguments.
 #[cfg(unix)]
-pub(crate) type Handler = extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut std::ffi::c_void);
+pub type Handler = extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut std::ffi::c_void);
 
 /// Platform-native signal or hijack handler.
 ///
 /// Matches the Windows CRT signal handler signature (`void (__cdecl *)(int)`).
 #[cfg(windows)]
-pub(crate) type Handler = extern "C" fn(std::ffi::c_int);
+pub type Handler = extern "C" fn(std::ffi::c_int);
 
 /// Register `handler` for `signal`.
-pub(crate) fn register_handler(signal: Signal, handler: Handler) -> std::io::Result<()> {
+///
+/// Registration is first-wins and idempotent: once a handler has been
+/// installed for `signal`, later calls return `Ok(())` without replacing it.
+///
+/// # Errors
+///
+/// Returns the OS error if installing the signal action fails.
+pub fn register_handler(signal: Signal, handler: Handler) -> std::io::Result<()> {
     platform::register_handler(signal, handler)
 }
 
-/// Send `signal` to `thread`; returns false if not registered or delivery failed.
-pub(crate) fn send_to_thread(thread: usize, signal: Signal) -> bool {
+/// Send `signal` to `thread`.
+///
+/// `thread` must be an id obtained from [`current_thread_id`] on the target
+/// thread. Returns `false` when no handler is registered for `signal` or
+/// delivery fails.
+#[must_use]
+pub fn send_to_thread(thread: usize, signal: Signal) -> bool {
     platform::send_to_thread(thread, signal)
 }
 
 /// Current thread id in the platform's native representation.
-pub(crate) fn current_thread_id() -> usize {
+///
+/// The returned value is the handle accepted by [`send_to_thread`].
+#[must_use]
+pub fn current_thread_id() -> usize {
     platform::current_thread_id()
 }
 
@@ -98,12 +115,21 @@ pub(crate) fn current_thread_id() -> usize {
 /// A signal handler is entered with its own signal blocked; clearing it from
 /// the thread mask lets the same signal re-enter the handler.
 #[cfg(unix)]
-pub(crate) fn unblock_signal(signal: Signal) -> std::io::Result<()> {
+pub fn unblock_signal(signal: Signal) -> std::io::Result<()> {
     platform::unblock_signal(signal)
 }
 
-/// Blocks the runtime's own preemption (`Signal::Preempt`) and cancellation
-/// (`Signal::Cancel`) signals on the calling thread until dropped.
+/// Restores the thread's previous signal mask when dropped.
+///
+/// Created by [`block_signals`] and [`block_internal_signals`]. See
+/// [`SignalGuard`] for why the runtime masks its own signals around blocking
+/// waits.
+#[cfg(unix)]
+pub use unix::SignalGuard;
+
+/// Block the runtime's own preemption (`Signal::Preempt`) and cancellation
+/// (`Signal::Cancel`) signals on the calling thread until the returned guard
+/// is dropped.
 ///
 /// A POSIX condition-variable wait interrupted by a signal may return `0`
 /// (indistinguishable from a real `cond_signal` wakeup) rather than `EINTR` —
@@ -112,15 +138,19 @@ pub(crate) fn unblock_signal(signal: Signal) -> std::io::Result<()> {
 /// own preemption signals from being mistaken for a condition notification.
 /// All other signals remain deliverable.
 #[cfg(unix)]
-pub(crate) use unix::SignalGuard;
-
-#[cfg(unix)]
-pub(crate) fn block_internal_signals() -> SignalGuard {
+#[must_use]
+pub fn block_internal_signals() -> SignalGuard {
     platform::block_signals(&[Signal::Preempt, Signal::Cancel])
 }
 
+/// Block `signals` on the calling thread until the returned guard is dropped.
+///
+/// Signals that are already blocked remain blocked after the guard is dropped:
+/// dropping the guard restores the thread's signal mask as it was when this
+/// function was called.
 #[cfg(unix)]
-pub(crate) fn block_signals(signals: &[Signal]) -> SignalGuard {
+#[must_use]
+pub fn block_signals(signals: &[Signal]) -> SignalGuard {
     unix::block_signals(signals)
 }
 

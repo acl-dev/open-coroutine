@@ -71,8 +71,10 @@ pub mod coroutine;
 mod monitor;
 
 /// Cross-platform thread interruption transport.
-#[allow(dead_code)]
-mod signal;
+///
+/// Registers handlers for preemption and cancellation signals and delivers
+/// them to the thread currently running a coroutine.
+pub mod signal;
 
 /// Schedule many coroutines.
 pub mod scheduler;

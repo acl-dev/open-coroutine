@@ -66,7 +66,12 @@ pub(super) fn unblock_signal(signal: Signal) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) struct SignalGuard {
+/// Restores the calling thread's previous signal mask when dropped.
+///
+/// Created by [`super::block_signals`] or [`super::block_internal_signals`].
+/// If installing the mask failed, dropping the guard is a no-op.
+#[derive(Debug)]
+pub struct SignalGuard {
     previous: libc::sigset_t,
     blocked: bool,
 }

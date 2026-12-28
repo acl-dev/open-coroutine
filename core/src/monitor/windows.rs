@@ -1,57 +1,22 @@
-use crate::common::constants::CoroutineState;
-use crate::scheduler::{SchedulableCoroutine, SchedulableSuspender};
-use std::cell::Cell;
-
-// Thread-local flag for two-level preemption on Windows.
-// Level 1: SuspendThread fires, on_preempt sets this flag and returns
-//          without switching coroutines — the thread continues executing
-//          and exits any critical section (heap allocation, IO, etc.).
-//          If it reaches a hooked syscall, the Nio/Iocp layer will call
-//          Suspender::suspend_with cooperatively.
-// Level 2: If the flag is still set on the next SuspendThread (~1ms later),
-//          the coroutine is truly CPU-bound with no syscalls — on_preempt
-//          forces an immediate context switch.
-thread_local! {
-    static PREEMPT_PENDING: Cell<bool> = const { Cell::new(false) };
-}
-
 pub(super) extern "C" fn on_preempt(_signum: std::ffi::c_int) {
-    PREEMPT_PENDING.with(|flag| {
-        if flag.get() {
-            // Flag was already set from a previous SuspendThread attempt but the
-            // coroutine never yielded (no hooked syscalls) — it is truly CPU-bound.
-            // Force immediate suspension.
-            flag.set(false);
-            //只抢占处于Running状态的协程。
-            //PreemptOnce的设计理念是不对Syscall状态的协程发送信号。
-            //但PreemptOnce在resume_with返回时才移除节点，而协程可能在raw_resume内先进入Syscall状态，
-            //SuspendThread可能在这个窗口到达。
-            //如果此时抢占，协程会被放入syscall_map但无人唤醒（因为没有io_uring/epoll注册），
-            //导致死锁。
-            // Skip preemption for coroutines in Syscall state.
-            // PreemptOnce's design is to NOT send signals to Syscall-state
-            // coroutines. However, the node is removed only when `resume_with`
-            // returns, while the coroutine may enter Syscall state inside
-            // `raw_resume`, so SuspendThread can arrive in that window. If
-            // preempted here, the coroutine lands in the syscall map with no
-            // io_uring/epoll/timer registration to wake it, causing a deadlock.
-            if let Some(co) = SchedulableCoroutine::current()
-                && !matches!(co.state(), CoroutineState::Running)
-            {
-                return;
-            }
-            if let Some(suspender) = SchedulableSuspender::current() {
-                suspender.suspend();
-            }
-        } else {
-            // First attempt: set the flag and return without suspending.
-            // preempt_asm will restore all registers and return to the original
-            // code. This gives the thread time to exit any critical section.
-            // If the coroutine reaches a hooked syscall, the Nio/Iocp layer
-            // will yield cooperatively via Suspender::suspend_with.
-            flag.set(true);
-        }
-    });
+    //只抢占处于Running状态的协程。
+    // The monitor only signals a coroutine that is `Running` and has been so
+    // for longer than the span's threshold; this check closes the remaining
+    // race: the monitor may have sent the signal just before the coroutine
+    // entered a syscall. The handle is type-agnostic, so it works for every
+    // coroutine type.
+    if !crate::monitor::should_preempt_now() {
+        return;
+    }
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Suspending a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
+    crate::coroutine::suspend_current_for_preempt();
 }
 
 #[cfg(test)]
@@ -83,7 +48,11 @@ mod tests {
                     co_running2.store(true, Ordering::Release);
                     loop {}
                 })?;
-                match coroutine.resume()? {
+                match coroutine.resume_with_preempt_after(
+                    (),
+                    crate::common::constants::PREEMPT_THRESHOLD,
+                    (),
+                )? {
                     CoroutineState::Suspend((), 0) => {
                         assert_eq!(CoroutineState::Suspend((), 0), coroutine.state());
                     }
@@ -106,17 +75,9 @@ mod tests {
         crate::signal::register_handler(crate::signal::Signal::Preempt, super::on_preempt)?;
         let thread_id = usize::try_from(thread_id).expect("thread id overflow");
         // Directly send the preempt signal to the running coroutine.
-        // Two-level preemption: the first call sets a cooperative flag (the
-        // coroutine continues running), the second call forces suspension.
         assert!(
             crate::signal::send_to_thread(thread_id, crate::signal::Signal::Preempt),
-            "preempt signal should succeed (set cooperative flag)"
-        );
-        // Allow the first preempt_asm to complete before the second call
-        std::thread::sleep(Duration::from_millis(1));
-        assert!(
-            crate::signal::send_to_thread(thread_id, crate::signal::Signal::Preempt),
-            "preempt signal should succeed (force suspend)"
+            "preempt signal should succeed"
         );
 
         // Wait for thread to complete

@@ -1,13 +1,13 @@
 use crate::common::beans::BeanFactory;
 use crate::common::constants::MONITOR_BEAN;
-use crate::common::{CondvarBlocker, get_timeout_time, now};
+use crate::common::{CondvarBlocker, now};
 use crate::{catch, error, impl_current_for, impl_display_by_debug, info};
 use std::cell::{Cell, UnsafeCell};
 use std::fmt::Debug;
 use std::io::{Error, ErrorKind};
 use std::mem::MaybeUninit;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -32,15 +32,26 @@ const NOTIFY_MAX_CHUNKS: usize = 64;
 struct NotifySlot {
     /// Owning thread: `pthread_t` on unix, thread id on windows. 0 = unclaimed.
     thread: AtomicUsize,
-    /// Preemption deadline in `now()` units; 0 = no pending node.
-    timestamp: AtomicU64,
+    /// Id of the coroutine that currently runs on this thread; 0 = none.
+    running_id: AtomicU64,
+    /// When the running coroutine entered `Running`; 0 = not running.
+    running_since: AtomicU64,
+    /// Preemption threshold of the running coroutine, in `now()` units.
+    threshold_ns: AtomicU64,
+    /// Whether the running coroutine has a preemption value left. Without one
+    /// it cannot be preempted, and the monitor must not signal the thread —
+    /// otherwise the coroutine would be interrupted for nothing.
+    has_value: AtomicBool,
 }
 
 impl NotifySlot {
     const fn new() -> Self {
         Self {
             thread: AtomicUsize::new(0),
-            timestamp: AtomicU64::new(0),
+            running_id: AtomicU64::new(0),
+            running_since: AtomicU64::new(0),
+            threshold_ns: AtomicU64::new(0),
+            has_value: AtomicBool::new(false),
         }
     }
 }
@@ -58,11 +69,9 @@ impl NotifyChunk {
     }
 }
 
-#[repr(C)]
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-struct NotifyNode {
-    slot: usize,
-    timestamp: u64,
+thread_local! {
+    /// The notify slot claimed by this thread; `usize::MAX` = not claimed yet.
+    static NOTIFY_SLOT: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
 /// Enums used to describe monitor state
@@ -155,8 +164,18 @@ impl Monitor {
             let now = now();
             for chunk in monitor.notify_chunks() {
                 for slot in &chunk.slots {
-                    let timestamp = slot.timestamp.load(Ordering::Acquire);
-                    if timestamp == 0 || now < timestamp {
+                    // 只对处于Running且超过阈值的协程发信号：协程一旦进入
+                    //Syscall/Suspend/Complete就不再被抢占，避免信号打断系统调用。
+                    let running_id = slot.running_id.load(Ordering::Acquire);
+                    if running_id == 0 || !slot.has_value.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let running_since = slot.running_since.load(Ordering::Acquire);
+                    if running_since == 0 {
+                        continue;
+                    }
+                    let threshold = slot.threshold_ns.load(Ordering::Acquire);
+                    if now.saturating_sub(running_since) < threshold {
                         continue;
                     }
                     let thread = slot.thread.load(Ordering::Acquire);
@@ -165,8 +184,6 @@ impl Monitor {
                     }
                     //实际上只对陷入重度计算的协程发送信号抢占
                     //对于陷入执行系统调用的协程不发送信号(如果发送信号，会打断系统调用，进而降低总体性能)
-                    // The RAII preemption guard in `Coroutine::resume_with`
-                    // removes the node when the coroutine's resume span ends.
                     if !crate::signal::send_to_thread(thread, crate::signal::Signal::Preempt) {
                         error!(
                             "Attempt to preempt scheduling for thread:{} failed !",
@@ -208,10 +225,10 @@ impl Monitor {
 
     fn any_notify_pending(&self) -> bool {
         self.notify_chunks().any(|chunk| {
-            chunk
-                .slots
-                .iter()
-                .any(|slot| slot.timestamp.load(Ordering::Acquire) != 0)
+            chunk.slots.iter().any(|slot| {
+                slot.running_id.load(Ordering::Acquire) != 0
+                    && slot.running_since.load(Ordering::Acquire) != 0
+            })
         })
     }
 
@@ -224,29 +241,19 @@ impl Monitor {
         unsafe { &*ptr }.slots.get(index % NOTIFY_CHUNK_SIZE)
     }
 
-    fn submit(timestamp: u64) -> std::io::Result<NotifyNode> {
-        let instance = Self::get_instance();
-        instance.start()?;
-        let index = Self::claim_slot(instance)?;
-        instance
-            .slot_at(index)
-            .ok_or_else(|| Error::new(ErrorKind::WouldBlock, "monitor notify slot lost"))?
-            .timestamp
-            .store(timestamp, Ordering::Release);
-        instance.blocker.notify();
-        Ok(NotifyNode {
-            slot: index,
-            timestamp,
-        })
+    /// The calling thread's notify slot, if it claimed one.
+    fn current_slot() -> Option<&'static NotifySlot> {
+        let index = NOTIFY_SLOT.with(Cell::get);
+        if index == usize::MAX {
+            return None;
+        }
+        Self::get_instance().slot_at(index)
     }
 
     /// Returns this thread's notify slot index, claiming a free slot on first
     /// use. A thread runs at most one coroutine at a time, so one slot per
     /// thread is sufficient; the TLS index is cached for subsequent submits.
     fn claim_slot(instance: &Self) -> std::io::Result<usize> {
-        thread_local! {
-            static NOTIFY_SLOT: Cell<usize> = const { Cell::new(usize::MAX) };
-        }
         let cached = NOTIFY_SLOT.with(Cell::get);
         if cached != usize::MAX {
             return Ok(cached);
@@ -290,39 +297,86 @@ impl Monitor {
             "monitor notify slots exhausted",
         ))
     }
-
-    /// CAS timestamp -> 0: a stale node (same slot, superseded timestamp)
-    /// fails the compare and cannot clear a newer node.
-    fn remove(node: &NotifyNode) -> bool {
-        Self::get_instance().slot_at(node.slot).is_some_and(|slot| {
-            slot.timestamp
-                .compare_exchange(node.timestamp, 0, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-        })
-    }
 }
 
 impl_current_for!(MONITOR, Monitor);
 
-/// RAII guard for the preemption notify node of one `resume_with` span.
+/// Claim the calling thread's notify slot, if it has none yet.
 ///
-/// Created on the scheduling stack before entering the coroutine; dropping it
-/// removes the node when `raw_resume` returns (yield, syscall, completion,
-/// error, or unwind).
-#[derive(Debug)]
-pub(crate) struct PreemptOnce {
-    node: NotifyNode,
+/// The slot holds the facts about the coroutine that runs on this thread, so
+/// it must exist before the first state change publishes them.
+pub(crate) fn claim_slot() -> std::io::Result<()> {
+    let instance = Monitor::get_instance();
+    let _ = Monitor::claim_slot(instance)?;
+    Ok(())
 }
 
-impl PreemptOnce {
-    pub(crate) fn new() -> std::io::Result<PreemptOnce> {
-        let timestamp = get_timeout_time(Duration::from_millis(10));
-        Monitor::submit(timestamp).map(|node| PreemptOnce { node })
-    }
+/// Start the monitor thread and install the preempt signal handler.
+pub(crate) fn ensure_started() -> std::io::Result<()> {
+    Monitor::get_instance().start()
 }
 
-impl Drop for PreemptOnce {
-    fn drop(&mut self) {
-        _ = Monitor::remove(&self.node);
+/// Publish the preemption facts of the coroutine that runs on this thread.
+///
+/// `threshold_ns` is the time the coroutine may run before the monitor
+/// preempts it, `has_value` tells whether the coroutine has a preemption
+/// value left — without one it cannot be preempted.
+pub(crate) fn publish_span(threshold_ns: u64, has_value: bool) {
+    let Some(slot) = Monitor::current_slot() else {
+        return;
+    };
+    slot.threshold_ns.store(threshold_ns, Ordering::Release);
+    slot.has_value.store(has_value, Ordering::Release);
+}
+
+/// Publish that the running coroutine has no preemption value left.
+pub(crate) fn publish_no_value() {
+    let Some(slot) = Monitor::current_slot() else {
+        return;
+    };
+    slot.has_value.store(false, Ordering::Release);
+}
+
+/// Publish that the coroutine `id` entered `Running` at `since`.
+pub(crate) fn publish_running(id: u64, since: u64) {
+    let Some(slot) = Monitor::current_slot() else {
+        return;
+    };
+    if crate::coroutine::current_co().id != id {
+        return;
     }
+    slot.running_id.store(id, Ordering::Release);
+    slot.running_since.store(since, Ordering::Release);
+}
+
+/// Publish that the coroutine `id` left `Running`.
+pub(crate) fn publish_not_running(id: u64) {
+    let Some(slot) = Monitor::current_slot() else {
+        return;
+    };
+    if crate::coroutine::current_co().id != id {
+        return;
+    }
+    slot.running_id.store(0, Ordering::Release);
+    slot.running_since.store(0, Ordering::Release);
+}
+
+/// Whether the coroutine running on this thread may be preempted now.
+///
+/// True when the running coroutine takes part in preemption, it is `Running`,
+/// and the monitor already waited for its threshold. The check is
+/// type-agnostic: the slot only holds plain counters, never a coroutine
+/// pointer.
+pub(crate) fn should_preempt_now() -> bool {
+    let Some(slot) = Monitor::current_slot() else {
+        return false;
+    };
+    let running_id = slot.running_id.load(Ordering::Acquire);
+    if running_id == 0 || slot.running_since.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    if !slot.has_value.load(Ordering::Acquire) {
+        return false;
+    }
+    crate::coroutine::current_co().id == running_id
 }

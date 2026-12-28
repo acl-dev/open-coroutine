@@ -37,16 +37,6 @@ impl<I: PthreadCondTimedwaitRelativeNpSyscall> PthreadCondTimedwaitRelativeNpSys
                 .inner
                 .pthread_cond_timedwait_relative_np(cond, lock, reltime);
         }
-
-        // todo 完成重构后，这里不会再收到信号
-        #[cfg(feature = "preemptive")]
-        if crate::monitor::Monitor::current().is_some() {
-            return self.inner.pthread_cond_timedwait_relative_np(
-                cond,
-                lock,
-                reltime,
-            );
-        }
         // `reltime` is a monotonic relative timeout — this is the only entry
         // point Apple's std `Condvar::wait_timeout`/`park_timeout` reaches the
         // kernel through on `target_vendor = "apple"`. The budget is tracked
