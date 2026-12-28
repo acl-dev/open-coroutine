@@ -1,4 +1,11 @@
-#![cfg(any(target_os = "linux", target_os = "android"))]
+// 64-bit only: test 1 feeds an invalid syscall number to `libc::syscall`,
+// and arm32's `arm_syscall` raises SIGILL for out-of-window numbers instead
+// of returning -ENOSYS. On 64-bit targets every out-of-range number yields
+// -ENOSYS, so the whole file is gated to pointer-width-64 unixes.
+#![cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    target_pointer_width = "64"
+))]
 
 use open_coroutine::task;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
