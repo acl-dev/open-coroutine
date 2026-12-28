@@ -220,6 +220,11 @@ pub enum SyscallName {
     pthread_mutex_trylock,
     pthread_mutex_lock,
     pthread_mutex_unlock,
+    pthread_rwlock_rdlock,
+    pthread_rwlock_wrlock,
+    pthread_rwlock_tryrdlock,
+    pthread_rwlock_trywrlock,
+    pthread_rwlock_unlock,
     #[cfg(windows)]
     CreateFileW,
     #[cfg(windows)]
