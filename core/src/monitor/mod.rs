@@ -54,6 +54,26 @@ impl NotifySlot {
             has_value: AtomicBool::new(false),
         }
     }
+
+    /// The id of the coroutine that may be preempted at `now`, or 0.
+    ///
+    /// A coroutine is due when it is `Running`, has a preemption value left,
+    /// and its continuous running span exceeded the published threshold —
+    /// the same predicate the monitor scans with and the preempt handler
+    /// re-verifies, so a stale signal can never preempt a fresh span.
+    fn due_running_id(&self, now: u64) -> u64 {
+        let running_id = self.running_id.load(Ordering::Acquire);
+        if running_id == 0 || !self.has_value.load(Ordering::Acquire) {
+            return 0;
+        }
+        let running_since = self.running_since.load(Ordering::Acquire);
+        if running_since == 0
+            || now.saturating_sub(running_since) < self.threshold_ns.load(Ordering::Acquire)
+        {
+            return 0;
+        }
+        running_id
+    }
 }
 
 #[derive(Debug)]
@@ -166,16 +186,7 @@ impl Monitor {
                 for slot in &chunk.slots {
                     // 只对处于Running且超过阈值的协程发信号：协程一旦进入
                     //Syscall/Suspend/Complete就不再被抢占，避免信号打断系统调用。
-                    let running_id = slot.running_id.load(Ordering::Acquire);
-                    if running_id == 0 || !slot.has_value.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    let running_since = slot.running_since.load(Ordering::Acquire);
-                    if running_since == 0 {
-                        continue;
-                    }
-                    let threshold = slot.threshold_ns.load(Ordering::Acquire);
-                    if now.saturating_sub(running_since) < threshold {
+                    if slot.due_running_id(now) == 0 {
                         continue;
                     }
                     let thread = slot.thread.load(Ordering::Acquire);
@@ -371,12 +382,6 @@ pub(crate) fn should_preempt_now() -> bool {
     let Some(slot) = Monitor::current_slot() else {
         return false;
     };
-    let running_id = slot.running_id.load(Ordering::Acquire);
-    if running_id == 0 || slot.running_since.load(Ordering::Acquire) == 0 {
-        return false;
-    }
-    if !slot.has_value.load(Ordering::Acquire) {
-        return false;
-    }
-    crate::coroutine::current_co().id == running_id
+    let running_id = crate::coroutine::current_co().id;
+    running_id != 0 && slot.due_running_id(now()) == running_id
 }
