@@ -11,8 +11,8 @@
 use libc::c_long;
 use libc::{
     c_char, c_int, c_uint, c_void, fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd,
-    pthread_cond_t, pthread_mutex_t, sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
-    timeval,
+    pthread_cond_t, pthread_mutex_t, pthread_rwlock_t, sigset_t, size_t, sockaddr, socklen_t,
+    ssize_t, timespec, timeval,
 };
 use std::sync::LazyLock;
 
@@ -231,6 +231,11 @@ impl_real_syscall!(
 impl_real_syscall!(pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
 impl_real_syscall!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_rdlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_tryrdlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_trywrlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_real_syscall!(pthread_rwlock_unlock(lock: *mut pthread_rwlock_t) -> c_int);
 impl_real_syscall!(openat(dirfd: c_int, pathname: *const c_char, flags: c_int, ...) -> c_int);
 impl_real_syscall!(mkdir(path: *const c_char, mode: mode_t) -> c_int);
 impl_real_syscall!(rmdir(path: *const c_char) -> c_int);
@@ -360,6 +365,34 @@ impl_real_unwind!(futex(syscall_futex)(
     uaddr2: *mut u32,
     val3: u32
 ) -> c_int);
+// Original libdispatch entry points on Apple, used by `std::sync::RwLock`'s
+// `queue` backend via `Thread::park` (`dispatch_semaphore_wait`).
+#[cfg(target_vendor = "apple")]
+unsafe extern "C-unwind" {
+    #[link_name = "dispatch_time"]
+    fn syscall_dispatch_time(when: u64, delta: i64) -> u64;
+    #[link_name = "dispatch_semaphore_create"]
+    fn syscall_dispatch_semaphore_create(value: isize) -> *mut c_void;
+    #[link_name = "dispatch_semaphore_wait"]
+    fn syscall_dispatch_semaphore_wait(dsema: *mut c_void, timeout: u64) -> isize;
+    #[link_name = "dispatch_semaphore_signal"]
+    fn syscall_dispatch_semaphore_signal(dsema: *mut c_void) -> isize;
+    #[link_name = "dispatch_release"]
+    fn syscall_dispatch_release(object: *mut c_void);
+}
+#[cfg(target_vendor = "apple")]
+impl_real_unwind!(dispatch_time(syscall_dispatch_time)(when: u64, delta: i64) -> u64);
+#[cfg(target_vendor = "apple")]
+impl_real_unwind!(dispatch_semaphore_create(syscall_dispatch_semaphore_create)(value: isize) -> *mut c_void);
+#[cfg(target_vendor = "apple")]
+impl_real_unwind!(dispatch_semaphore_wait(syscall_dispatch_semaphore_wait)(
+    dsema: *mut c_void,
+    timeout: u64
+) -> isize);
+#[cfg(target_vendor = "apple")]
+impl_real_unwind!(dispatch_semaphore_signal(syscall_dispatch_semaphore_signal)(dsema: *mut c_void) -> isize);
+#[cfg(target_vendor = "apple")]
+impl_real_unwind!(dispatch_release(syscall_dispatch_release)(object: *mut c_void) -> ());
 
 unsafe extern "C-unwind" {
     // Direct links to the real unwinder entry points, used only as the

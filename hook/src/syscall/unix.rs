@@ -1,6 +1,6 @@
 use libc::{
-    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t, size_t,
-    sockaddr, socklen_t, ssize_t, timespec, timeval,
+    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t,
+    pthread_rwlock_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
@@ -361,6 +361,50 @@ impl_hook!(
 impl_hook!(
     PTHREAD_MUTEX_UNLOCK,
     pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_RDLOCK,
+    pthread_rwlock_rdlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_WRLOCK,
+    pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_TRYRDLOCK,
+    pthread_rwlock_tryrdlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_TRYWRLOCK,
+    pthread_rwlock_trywrlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+impl_hook!(
+    PTHREAD_RWLOCK_UNLOCK,
+    pthread_rwlock_unlock(lock: *mut pthread_rwlock_t) -> c_int
+);
+// Apple's `std::sync::RwLock` uses the queue backend, whose `Thread::park`
+// waits on a libdispatch semaphore rather than `pthread_rwlock_*`.
+#[cfg(target_vendor = "apple")]
+impl_hook!(DISPATCH_TIME, dispatch_time(when: u64, delta: i64) -> u64);
+#[cfg(target_vendor = "apple")]
+impl_hook!(
+    DISPATCH_SEMAPHORE_CREATE,
+    dispatch_semaphore_create(value: isize) -> *mut c_void
+);
+#[cfg(target_vendor = "apple")]
+impl_hook!(
+    DISPATCH_SEMAPHORE_WAIT,
+    dispatch_semaphore_wait(dsema: *mut c_void, timeout: u64) -> isize
+);
+#[cfg(target_vendor = "apple")]
+impl_hook!(
+    DISPATCH_SEMAPHORE_SIGNAL,
+    dispatch_semaphore_signal(dsema: *mut c_void) -> isize
+);
+#[cfg(target_vendor = "apple")]
+impl_hook!(
+    DISPATCH_RELEASE,
+    dispatch_release(object: *mut c_void) -> ()
 );
 // Panic-path coverage: stat family, mmap family and signal entry points used
 // by the panic hook, unwind and abort paths.
