@@ -13,6 +13,7 @@ use std::ffi::c_longlong;
 use std::fmt::Debug;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Error;
+use std::marker::PhantomData;
 
 cfg_if::cfg_if! {
     if #[cfg(windows)] {
@@ -27,6 +28,11 @@ pub struct Coroutine<'c, Param, Yield, Return> {
     pub(crate) id: u64,
     pub(crate) name: String,
     inner: corosensei::Coroutine<Param, Yield, Result<Return, &'static str>, DefaultStack>,
+    /// Same role as `corosensei::ScopedCoroutine`'s `'a` marker: the
+    /// coroutine body may borrow `'c` data, so the coroutine must not be
+    /// used or dropped past `'c`. `&'c mut ()` makes `'c` invariant and
+    /// ties the struct's drop to `'c`.
+    marker: PhantomData<&'c mut ()>,
     pub(crate) state: Cell<CoroutineState<Yield, Return>>,
     stack_infos: UnsafeCell<VecDeque<StackInfo>>,
     pub(crate) listeners: VecDeque<&'c dyn Listener<Yield, Return>>,
@@ -414,11 +420,10 @@ impl<Param, Yield, Return> Drop for Coroutine<'_, Param, Yield, Return> {
     }
 }
 
-impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return>
+impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return>
 where
-    Param: 'static,
-    Yield: Debug + Copy + Eq + 'static,
-    Return: Debug + Copy + Eq + 'static,
+    Yield: Debug + Copy + Eq,
+    Return: Debug + Copy + Eq,
 {
     /// Create a new coroutine.
     ///
@@ -431,7 +436,7 @@ where
         priority: Option<c_longlong>,
     ) -> std::io::Result<Self>
     where
-        F: FnOnce(&Suspender<Param, Yield>, Param) -> Return + 'static,
+        F: FnOnce(&Suspender<Param, Yield>, Param) -> Return + 'c,
     {
         let stack_size = stack_size
             .unwrap_or(crate::common::constants::DEFAULT_STACK_SIZE)
@@ -443,19 +448,25 @@ where
         }]));
         let name = name.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let co_name = name.clone().leak();
-        let inner = corosensei::Coroutine::with_stack(stack, move |y, p| {
-            catch!(
-                move || {
-                    let suspender = Suspender::new(y);
-                    Suspender::<Param, Yield>::init_current(&suspender);
-                    let r = f(&suspender, p);
-                    Suspender::<Param, Yield>::clean_current();
-                    r
-                },
-                format!("coroutine {co_name} failed without message"),
-                co_name
-            )
-        });
+        // SAFETY: `with_stack_unchecked` lifts corosensei's `'static` bounds
+        // so the coroutine body may borrow `'c` data. The `marker` field
+        // makes `Coroutine<'c>` invariant in `'c` and ties its drop to `'c`,
+        // so those borrows outlive the coroutine.
+        let inner = unsafe {
+            corosensei::Coroutine::with_stack_unchecked(stack, move |y, p| {
+                catch!(
+                    move || {
+                        let suspender = Suspender::new(y);
+                        Suspender::<Param, Yield>::init_current(&suspender);
+                        let r = f(&suspender, p);
+                        Suspender::<Param, Yield>::clean_current();
+                        r
+                    },
+                    format!("coroutine {co_name} failed without message"),
+                    co_name
+                )
+            })
+        };
         let mut hasher = DefaultHasher::new();
         name.hash(&mut hasher);
         let id = hasher.finish();
@@ -468,6 +479,7 @@ where
             listeners: VecDeque::default(),
             local: CoroutineLocal::default(),
             priority,
+            marker: PhantomData,
         };
         Ok(co)
     }
