@@ -1,6 +1,6 @@
 use libc::{
-    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t, pthread_rwlock_t, size_t,
-    sockaddr, socklen_t, ssize_t, timespec, timeval,
+    fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t,
+    pthread_rwlock_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
