@@ -52,8 +52,8 @@
 
 use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::config::Config;
+use open_coroutine_core::io::EventLoops;
 use open_coroutine_core::io::join::JoinHandle;
-use open_coroutine_core::io::{EventLoops, UserFunc};
 use open_coroutine_core::scheduler::SchedulableCoroutine;
 use std::ffi::{c_int, c_longlong, c_uint};
 use std::time::Duration;
@@ -148,7 +148,7 @@ pub extern "C-unwind" fn task_timeout_join(handle: &JoinHandle, ns_time: u64) ->
 pub extern "C-unwind" fn maybe_grow_stack(
     red_zone: usize,
     stack_size: usize,
-    f: UserFunc,
+    f: UserTaskFunc,
     param: usize,
 ) -> c_longlong {
     let red_zone = if red_zone > 0 {
