@@ -375,6 +375,7 @@ pub fn connect_timeout<A: ToSocketAddrs>(addr: A, timeout: Duration) -> std::io:
 mod tests {
     use crate::{init, shutdown};
     use open_coroutine_core::config::Config;
+    use std::time::Duration;
 
     #[test]
     fn test() {
@@ -382,9 +383,17 @@ mod tests {
         let _guard = open_coroutine_core::common::ci::Guard::init();
         init(Config::single());
         _ = any_join!(task!(|()| 1, ()), task!(|()| 2, ()), task!(|()| 3, ()));
+        _ = task!(
+            |()| {
+                panic!("Try panic!");
+            },
+            (),
+        );
         task!(
             |()| {
-                unreachable!("Try cancel!");
+                loop {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             },
             (),
         )
