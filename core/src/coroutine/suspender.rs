@@ -72,6 +72,7 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
                 .push_front(true);
         });
         _ = self.suspend_with(value);
+        // todo use std::panic::resume_unwind(Box::new("coroutine cancelled"))
         unreachable!()
     }
 
@@ -124,6 +125,14 @@ pub(crate) extern "C" fn on_cancel(
     _context: *mut std::ffi::c_void,
 ) {
     use crate::signal::{Signal, unblock_signal};
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Suspending a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
     //删除对SIGVTALRM信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
     unblock_signal(Signal::Cancel).expect("Failed to remove SIGVTALRM signal mask!");
     // The running coroutine cancels itself through its type-erased cancel
@@ -134,6 +143,14 @@ pub(crate) extern "C" fn on_cancel(
 
 #[cfg(windows)]
 pub(crate) extern "C" fn on_cancel(_signum: std::ffi::c_int) {
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Suspending a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
     // The running coroutine cancels itself through its type-erased cancel
     // function, which knows its own `Yield` type and yields the cancellation
     // value it was given.
