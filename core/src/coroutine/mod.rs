@@ -91,17 +91,135 @@ pub(crate) fn suspend_current_for_preempt() {
     unsafe { (running.suspend)(running.co) };
 }
 
-/// Cancel the running coroutine, yielding its cancellation value.
+/// Payload carried by the unwind that cancels a coroutine.
 ///
-/// The value is dropped by `raw_resume`, which reports
-/// `CoroutineState::Canceled` instead — the resumer never sees it.
-pub(crate) fn cancel_current() {
+/// Owned by the `coroutine` layer: `Suspender::cancel_with` is only the
+/// low-level jump, while the coroutine root recognizes this type and reports
+/// `CoroutineState::Canceled`.
+#[derive(Debug)]
+pub(crate) struct CoroutineCancelled;
+
+/// Cancel the running coroutine by unwinding its stack.
+///
+/// Works with the `monitor` transport alone (no `co_pool` needed); `raw_resume`
+/// reports `CoroutineState::Canceled` once the unwind reaches the coroutine
+/// root. Task-level cancellation (`task_id` bookkeeping and retry) belongs to
+/// `CoroutinePool::try_cancel_task`.
+pub fn cancel_current() {
     let running = current_co();
     if running.id == 0 {
         return;
     }
     // SAFETY: see `suspend_current_for_preempt`.
     unsafe { (running.cancel)(running.co) };
+}
+
+#[cfg(unix)]
+thread_local! {
+    // Original PC of the interrupted instruction, saved by `on_cancel` before
+    // redirecting to `cancel_unwind_impl`. `Cell<usize>` has no drop glue, so
+    // first access never registers a TLS destructor from signal context.
+    static CANCEL_RETURN_PC: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Redirect the signal-interrupted coroutine to `cancel_unwind_impl`.
+///
+/// Unwinding directly out of a POSIX signal handler is undefined behaviour.
+/// Rewriting `ucontext_t`'s PC makes `sigreturn` resume the coroutine at a
+/// Rust `extern "C-unwind"` frame with ordinary unwind info.
+#[cfg(unix)]
+pub(crate) fn redirect_to_cancel_trampoline(context: *mut std::ffi::c_void) {
+    macro_rules! redirect {
+        ($pc:expr, $ty:ty) => {{
+            CANCEL_RETURN_PC.set(usize::try_from($pc).expect("overflow"));
+            $pc = <$ty>::try_from(cancel_unwind_impl as *const () as usize).expect("overflow");
+        }};
+    }
+    unsafe {
+        //do not disable clippy::transmute_ptr_to_ref
+        #[allow(clippy::transmute_ptr_to_ref)]
+        let context: &mut libc::ucontext_t = std::mem::transmute(context);
+        cfg_if::cfg_if! {
+            if #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))] {
+                redirect!(context.uc_mcontext.gregs[usize::try_from(libc::REG_RIP).expect("overflow")], libc::c_longlong);
+            } else if #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86"))] {
+                redirect!(context.uc_mcontext.gregs[usize::try_from(libc::REG_EIP).expect("overflow")], i32);
+            } else if #[cfg(all(target_vendor = "apple", target_arch = "x86_64"))] {
+                redirect!((*context.uc_mcontext).__ss.__rip, u64);
+            } else if #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))] {
+                redirect!(context.uc_mcontext.pc, u64);
+            } else if #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "arm"))] {
+                redirect!(context.uc_mcontext.arm_pc, u32);
+            } else if #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "riscv64", target_arch = "riscv32")))] {
+                redirect!(context.uc_mcontext.__gregs[libc::REG_PC], std::ffi::c_ulong);
+            } else if #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))] {
+                redirect!((*context.uc_mcontext).__ss.__pc, u64);
+            } else if #[cfg(all(target_os = "linux", target_arch = "loongarch64"))] {
+                redirect!(context.uc_mcontext.__pc, u64);
+            } else {
+                compile_error!("Unsupported platform");
+            }
+        }
+    }
+}
+
+/// Unwind entry reached after the cancel signal/hijack frame has been left.
+///
+/// The compiler emits normal unwind info for this frame, so `resume_unwind`
+/// walks from here into the interrupted coroutine's own frames and lands in
+/// the `catch_unwind` at the coroutine root. If cancellation was declined,
+/// control returns to the original instruction instead.
+#[cfg(unix)]
+extern "C-unwind" fn cancel_unwind_impl() -> ! {
+    cancel_current();
+    let pc = CANCEL_RETURN_PC.take();
+    if pc != 0 {
+        cfg_if::cfg_if! {
+            if #[cfg(any(target_arch = "x86_64", target_arch = "x86"))] {
+                unsafe { core::arch::asm!("jmp {0}", in(reg) pc, options(noreturn)) };
+            } else if #[cfg(target_arch = "aarch64")] {
+                unsafe { core::arch::asm!("br {0}", in(reg) pc, options(noreturn)) };
+            } else if #[cfg(target_arch = "arm")] {
+                unsafe { core::arch::asm!("bx {0}", in(reg) pc, options(noreturn)) };
+            } else if #[cfg(any(
+                target_arch = "riscv64",
+                target_arch = "riscv32",
+                target_arch = "loongarch64",
+            ))] {
+                unsafe { core::arch::asm!("jr {0}", in(reg) pc, options(noreturn)) };
+            } else {
+                compile_error!("Unsupported platform");
+            }
+        }
+    }
+    unreachable!("cancel_current must unwind the coroutine")
+}
+
+/// Windows counterpart: `signal::windows::cancel_unwind_trampoline` tail-jumps
+/// here with the interrupted stack pointer and instruction pointer.
+#[cfg(windows)]
+pub(crate) extern "C-unwind" fn cancel_unwind_impl(interrupted_sp: usize, original_pc: usize) -> ! {
+    cancel_current();
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::asm!(
+            "mov rsp, {sp}",
+            "jmp {pc}",
+            sp = in(reg) interrupted_sp,
+            pc = in(reg) original_pc,
+            options(noreturn),
+        );
+    }
+    #[cfg(target_arch = "x86")]
+    unsafe {
+        core::arch::asm!(
+            "mov esp, {sp}",
+            "jmp {pc}",
+            sp = in(reg) interrupted_sp,
+            pc = in(reg) original_pc,
+            options(noreturn),
+        );
+    }
 }
 
 #[cfg(feature = "korosensei")]
@@ -245,14 +363,13 @@ where
 }
 
 impl<Param, Yield, Return> Coroutine<'_, Param, Yield, Return> {
-    /// Set the value the coroutine yields when it is cancelled.
+    /// Enable external cancellation of this coroutine.
     ///
-    /// A cancellation needs a value of the coroutine's `Yield` type to
-    /// suspend it; the resumer never sees the value — `raw_resume` reports
-    /// `CoroutineState::Canceled` instead. Set it before the coroutine runs:
-    /// an external cancellation (SIGVTALRM on Unix, thread hijack on Windows)
-    /// suspends the coroutine from the handler, which can only read the value
-    /// already stored here.
+    /// Cancellation now unwinds the coroutine stack (`Suspender::cancel_with`)
+    /// and reports `CoroutineState::Canceled`; the `value` is kept for API
+    /// compatibility and is no longer yielded. Set it before the coroutine
+    /// runs: an external cancellation (SIGVTALRM on Unix, thread hijack on
+    /// Windows) can only read this flag from the handler/trampoline.
     pub fn set_cancel_yield(&mut self, value: Yield) {
         self.cancel_yield.set(Some(value));
     }
@@ -334,16 +451,14 @@ where
             suspend: suspend_erased::<Param, Yield, Return>,
             cancel: cancel_erased::<Param, Yield, Return>,
         });
+        // The slot holds the facts about the coroutine that runs on this
+        // thread, so it must exist before the state change publishes them.
+        let _ = crate::monitor::claim_slot();
         #[cfg(feature = "preemptive")]
-        {
-            // The slot holds the facts about the coroutine that runs on this
-            // thread, so it must exist before the state change publishes them.
-            let _ = crate::monitor::claim_slot();
-            crate::monitor::publish_span(
-                u64::try_from(threshold.as_nanos()).unwrap_or(u64::MAX),
-                self.preempt_yield.get().is_some(),
-            );
-        }
+        crate::monitor::publish_span(
+            u64::try_from(threshold.as_nanos()).unwrap_or(u64::MAX),
+            self.preempt_yield.get().is_some(),
+        );
         // The state change to `Running` publishes the running timestamp the
         // monitor reads, so it must happen before the coroutine starts.
         let running = self.running();
@@ -354,11 +469,9 @@ where
                     suspender::on_cancel,
                 )
                 .expect("install cancel handler failed !");
-                // The monitor thread and the preempt handler are installed once
-                // the coroutine is running: installing them calls `sigaction`,
-                // a hooked syscall that needs the coroutine to be in `Running`
-                // state.
-                #[cfg(feature = "preemptive")]
+                // The monitor thread is installed once the coroutine is
+                // running: installing the handlers calls `sigaction`, a hooked
+                // syscall that needs the coroutine to be in `Running` state.
                 if let Err(e) = crate::monitor::ensure_started() {
                     exit_co(previous);
                     return Err(e);
@@ -394,21 +507,18 @@ unsafe fn suspend_erased<Param, Yield, Return>(co: *const std::ffi::c_void) {
     let _ = suspender.suspend_with(value);
 }
 
-/// Cancels the coroutine, yielding its cancellation value.
+/// Cancels the coroutine by unwinding its stack.
 ///
-/// The value is dropped by `raw_resume`, which reports
-/// `CoroutineState::Canceled` instead.
+/// This is the `coroutine` layer's cancel half (paired with `co_pool`'s task
+/// half); `raw_resume` reports `CoroutineState::Canceled`.
 unsafe fn cancel_erased<Param, Yield, Return>(co: *const std::ffi::c_void) {
     // SAFETY: see `suspend_erased`.
     let co = unsafe { &*co.cast::<Coroutine<'_, Param, Yield, Return>>() };
-    let Some(value) = co.cancel_yield.take() else {
-        // Without a value the coroutine cannot be suspended right away.
+    if co.cancel_yield.take().is_none() {
+        // External cancellation was not enabled for this coroutine.
         return;
-    };
-    let Some(suspender) = suspender::Suspender::<Param, Yield>::current() else {
-        return;
-    };
-    suspender.cancel_with(value);
+    }
+    std::panic::resume_unwind(Box::new(CoroutineCancelled));
 }
 
 impl<Param, Yield, Return> Debug for Coroutine<'_, Param, Yield, Return>

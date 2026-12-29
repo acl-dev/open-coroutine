@@ -425,4 +425,14 @@ impl<'s> Scheduler<'s> {
     pub fn get_scheduling_thread(co_id: u64) -> Option<usize> {
         RUNNING_COROUTINES.get(&co_id).map(|r| *r)
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_insert_running_coroutine(co_id: u64, thread: usize) {
+        _ = RUNNING_COROUTINES.insert(co_id, thread);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_remove_running_coroutine(co_id: u64) {
+        _ = RUNNING_COROUTINES.remove(&co_id);
+    }
 }

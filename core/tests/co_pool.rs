@@ -1,6 +1,23 @@
 #[cfg(feature = "ci")]
 use open_coroutine_core::common::ci::Guard;
 
+/// A call that may unwind keeps the caller's landing pads (and therefore
+/// destructor glue for locals) alive even in release builds.
+#[inline(never)]
+fn spin_forever() -> ! {
+    loop {
+        std::hint::black_box(());
+    }
+}
+
+struct DropFlag(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 #[test]
 fn co_pool_basic() -> std::io::Result<()> {
     #[cfg(feature = "ci")]
@@ -122,7 +139,7 @@ fn co_pool_cancel_running_task() -> std::io::Result<()> {
         Some(String::from("running_cancel")),
         move |_| {
             started_in_task.store(true, Ordering::Release);
-            loop {}
+            spin_forever()
         },
         None,
         None,
@@ -136,6 +153,65 @@ fn co_pool_cancel_running_task() -> std::io::Result<()> {
     pool.try_schedule_task()?;
     canceller.join().expect("canceller thread panicked");
     assert_eq!(0, pool.get_running_size());
+    Ok(())
+}
+
+/// Cancelling a running task must unwind its coroutine stack so locals (here a
+/// `MutexGuard`) are dropped; otherwise the lock stays held forever and any
+/// other thread touching it hangs.
+#[test]
+fn co_pool_cancel_running_task_releases_guard() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut pool = open_coroutine_core::co_pool::CoroutinePool::default();
+    pool.set_max_size(1);
+    let started = Arc::new(AtomicBool::new(false));
+    let started_in_task = Arc::clone(&started);
+    let mutex = Arc::new(std::sync::Mutex::new(()));
+    let mutex_in_task = Arc::clone(&mutex);
+    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped_in_task = Arc::clone(&dropped);
+    let task_id = pool.submit_task(
+        Some(String::from("running_cancel_guard")),
+        move |_| {
+            let _guard = (
+                mutex_in_task.lock().expect("lock held"),
+                DropFlag(dropped_in_task),
+            );
+            started_in_task.store(true, Ordering::Release);
+            spin_forever()
+        },
+        None,
+        None,
+    )?;
+    let canceller = std::thread::spawn(move || {
+        while !started.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        open_coroutine_core::co_pool::CoroutinePool::try_cancel_task(task_id);
+    });
+    pool.try_schedule_task()?;
+    canceller.join().expect("canceller thread panicked");
+    assert_eq!(0, pool.get_running_size());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !dropped.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        dropped.load(Ordering::Acquire),
+        "cancellation must drop locals"
+    );
+    // Cancellation unwinds via a panic, so the guard poisons the mutex while
+    // dropping; clearing poison proves the lock itself was released.
+    mutex.clear_poison();
+    let probe = std::thread::spawn(move || mutex.try_lock().is_ok());
+    assert!(
+        probe.join().expect("probe thread panicked"),
+        "cancellation must drop locals and release the mutex"
+    );
     Ok(())
 }
 

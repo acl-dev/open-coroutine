@@ -1,9 +1,9 @@
 use crate::common::constants::CoroutineState;
-use crate::coroutine::StackInfo;
 use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
 use crate::coroutine::suspender::Suspender;
-use crate::{catch, warn};
+use crate::coroutine::{CoroutineCancelled, StackInfo};
+use crate::{error, warn};
 use corosensei::CoroutineResult;
 use corosensei::stack::{DefaultStack, Stack};
 use corosensei::trap::TrapHandlerRegs;
@@ -22,12 +22,29 @@ cfg_if::cfg_if! {
     }
 }
 
+/// How a coroutine body left the stack: normally, by panicking, or by
+/// unwinding from `Suspender::cancel_with`.
+#[derive(Debug)]
+enum CoroutineExit {
+    Error(&'static str),
+    Cancelled,
+}
+
+/// Cleans the `Suspender` TLS slot even when the coroutine body unwinds.
+struct SuspendGuard(fn());
+
+impl Drop for SuspendGuard {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 /// Use `corosensei` as the low-level coroutine.
 #[repr(C)]
 pub struct Coroutine<'c, Param, Yield, Return> {
     pub(crate) id: u64,
     pub(crate) name: String,
-    inner: corosensei::Coroutine<Param, Yield, Result<Return, &'static str>, DefaultStack>,
+    inner: corosensei::Coroutine<Param, Yield, Result<Return, CoroutineExit>, DefaultStack>,
     /// Same role as `corosensei::ScopedCoroutine`'s `'a` marker: the
     /// coroutine body may borrow `'c` data, so the coroutine must not be
     /// used or dropped past `'c`. `&'c mut ()` makes `'c` invariant and
@@ -101,11 +118,11 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
                     if let Some(co) = Self::current() {
                         let stack_ptr_in_bounds = co.stack_ptr_in_bounds(sp);
                         let regs = co.inner.trap_handler().setup_trap_handler(move || {
-                            Err(if stack_ptr_in_bounds {
+                            Err(CoroutineExit::Error(if stack_ptr_in_bounds {
                                 "invalid memory reference"
                             } else {
                                 "stack overflow"
-                            })
+                            }))
                         });
                         cfg_if::cfg_if! {
                             if #[cfg(all(
@@ -463,17 +480,26 @@ where
         // so those borrows outlive the coroutine.
         let inner = unsafe {
             corosensei::Coroutine::with_stack_unchecked(stack, move |y, p| {
-                catch!(
-                    move || {
-                        let suspender = Suspender::new(y);
-                        Suspender::<Param, Yield>::init_current(&suspender);
-                        let r = f(&suspender, p);
-                        Suspender::<Param, Yield>::clean_current();
-                        r
-                    },
-                    format!("coroutine {co_name} failed without message"),
-                    co_name
-                )
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    let suspender = Suspender::new(y);
+                    Suspender::<Param, Yield>::init_current(&suspender);
+                    let guard = SuspendGuard(Suspender::<Param, Yield>::clean_current);
+                    let r = f(&suspender, p);
+                    drop(guard);
+                    Ok(r)
+                }))
+                .unwrap_or_else(|payload| {
+                    if payload.downcast_ref::<CoroutineCancelled>().is_some() {
+                        return Err(CoroutineExit::Cancelled);
+                    }
+                    let message = if let Some(msg) = payload.downcast_ref::<&'static str>() {
+                        *msg
+                    } else {
+                        format!("coroutine {co_name} failed without message").leak()
+                    };
+                    error!("{} failed with error:{}", co_name, message);
+                    Err(CoroutineExit::Error(message))
+                })
             })
         };
         let mut hasher = DefaultHasher::new();
@@ -507,6 +533,7 @@ where
                     CoroutineState::Running => {
                         if Suspender::<Yield, Param>::is_cancel() {
                             self.cancel()?;
+                            crate::monitor::confirm_cancel(self.id);
                             return Ok(CoroutineState::Canceled);
                         }
                         let timestamp = Suspender::<Yield, Param>::timestamp();
@@ -522,16 +549,21 @@ where
                     ))),
                 }
             }
-            CoroutineResult::Return(result) => {
-                if let Ok(returns) = result {
+            CoroutineResult::Return(result) => match result {
+                Ok(returns) => {
                     self.complete(returns)?;
                     Ok(CoroutineState::Complete(returns))
-                } else {
-                    let message = result.unwrap_err();
+                }
+                Err(CoroutineExit::Cancelled) => {
+                    self.cancel()?;
+                    crate::monitor::confirm_cancel(self.id);
+                    Ok(CoroutineState::Canceled)
+                }
+                Err(CoroutineExit::Error(message)) => {
                     self.error(message)?;
                     Ok(CoroutineState::Error(message))
                 }
-            }
+            },
         }
     }
 }

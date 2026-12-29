@@ -311,6 +311,16 @@ fn coroutine_syscall_not_preemptive() -> std::io::Result<()> {
     }
 }
 
+/// A call that may unwind keeps the caller's landing pads (and therefore
+/// destructor glue for locals) alive even in release builds.
+#[cfg(not(feature = "preemptive"))]
+#[inline(never)]
+fn spin_forever() -> ! {
+    loop {
+        std::hint::black_box(());
+    }
+}
+
 #[cfg(not(feature = "preemptive"))]
 #[test]
 fn coroutine_cancel() -> std::io::Result<()> {
@@ -330,6 +340,8 @@ fn coroutine_cancel() -> std::io::Result<()> {
     let tid2 = Arc::clone(&tid);
     let running = Arc::new(AtomicBool::new(false));
     let running2 = Arc::clone(&running);
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let dropped2 = Arc::clone(&dropped);
     let handle = std::thread::Builder::new()
         .name("cancel_running".to_string())
         .spawn(move || -> std::io::Result<()> {
@@ -337,17 +349,29 @@ fn coroutine_cancel() -> std::io::Result<()> {
             // knows where to send the cancel signal.
             tid2.store(signal::current_thread_id(), Ordering::Release);
             let mut coroutine: Coroutine<(), (), ()> = co!(move |_, ()| {
+                struct DropGuard(Arc<AtomicUsize>);
+                impl Drop for DropGuard {
+                    fn drop(&mut self) {
+                        _ = self.0.fetch_add(1, Ordering::Release);
+                    }
+                }
+                let _guard = DropGuard(dropped2);
                 // Set only after `resume_with` has installed the cancel
                 // handler and entered the coroutine, so the signal cannot race
                 // registration.
                 running2.store(true, Ordering::Release);
-                loop {}
+                spin_forever()
             })?;
             // The cancel handler suspends the coroutine with this value, which
             // needs a Yield value ready before the asynchronous interruption.
             coroutine.set_cancel_yield(());
             assert_eq!(CoroutineState::Canceled, coroutine.resume()?);
             assert_eq!(CoroutineState::Canceled, coroutine.state());
+            assert_eq!(
+                1,
+                dropped.load(Ordering::Acquire),
+                "cancellation must unwind the coroutine stack and drop locals"
+            );
             // Signal completion to the waiting main thread.
             let (lock, cvar) = &*pair2;
             let mut pending = lock.lock().expect("lock pending");
