@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// 做C兼容时会用到
-pub type UserTaskFunc = extern "C-unwind" fn(usize) -> usize;
+pub type UserTaskFunc = extern "system-unwind" fn(usize) -> usize;
 
 /// Shared per-pool completion state referenced by both the owning pool and
 /// every task it submits, so a stolen task still delivers its result and

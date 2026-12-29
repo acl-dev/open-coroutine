@@ -72,6 +72,7 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
                 .push_front(true);
         });
         _ = self.suspend_with(value);
+        // todo use std::panic::resume_unwind(Box::new("coroutine cancelled"))
         unreachable!()
     }
 
