@@ -40,6 +40,12 @@ the unmerged `iocp20261128` branch — check there before re-deriving them.
 
 ## Triage notes
 
+- **Numbering gap B24–B26 is intentional**: those numbers are reserved by
+  the `syscall-20261225` draft branch (its BUGS.md is contiguous B1–B27).
+  That branch is a scratch draft — useful fixes get cherry-picked to master
+  piecemeal and the rest is abandoned — so B24–B26 may never land here.
+  The gap is kept anyway so a late cherry-pick cannot collide; if the
+  branch is formally dropped, renumber B27+ down and delete this note.
 - **B1 is the only entry currently blocking Windows CI** (`ci-preemptive.sh`
   fails on master). B2–B5 are fixed on `bugfix20261201`; B6 (real syscall
   pointers) is fixed on the same branch — the IOCP data-plane

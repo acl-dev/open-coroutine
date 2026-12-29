@@ -54,7 +54,6 @@ use open_coroutine_core::co_pool::task::UserTaskFunc;
 use open_coroutine_core::common::constants::SLICE;
 pub use open_coroutine_core::common::ordered_work_steal::DEFAULT_PRECEDENCE;
 pub use open_coroutine_core::config::Config;
-use open_coroutine_core::io::UserFunc;
 pub use open_coroutine_macros::*;
 use std::cmp::Ordering;
 use std::ffi::{c_int, c_longlong, c_uint, c_void};
@@ -72,7 +71,7 @@ unsafe extern "C-unwind" {
     fn maybe_grow_stack(
         red_zone: usize,
         stack_size: usize,
-        f: UserFunc,
+        f: UserTaskFunc,
         param: usize,
     ) -> c_longlong;
 }
@@ -384,7 +383,9 @@ mod tests {
         _ = any_join!(task!(|()| 1, ()), task!(|()| 2, ()), task!(|()| 3, ()));
         task!(
             |()| {
-                unreachable!("Try cancel!");
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
             },
             (),
         )

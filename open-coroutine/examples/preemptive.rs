@@ -1,11 +1,8 @@
 /// outputs:
 /// ```
 /// coroutine1 launched
-/// loop1
 /// coroutine2 launched
-/// loop2
 /// coroutine3 launched
-/// loop1
 /// loop2 end
 /// loop1 end
 /// ```
@@ -14,14 +11,15 @@ pub fn main() -> std::io::Result<()> {
     cfg_if::cfg_if! {
         if #[cfg(feature = "preemptive")] {
             use open_coroutine::task;
+            use std::sync::atomic::{AtomicBool, Ordering};
             use std::sync::{Arc, Condvar, Mutex};
             use std::time::Duration;
 
             #[cfg(feature = "ci")]
             let _guard = open_coroutine_core::common::ci::Guard::init();
 
-            static mut TEST_FLAG1: bool = true;
-            static mut TEST_FLAG2: bool = true;
+            static TEST_FLAG1: AtomicBool = AtomicBool::new(true);
+            static TEST_FLAG2: AtomicBool = AtomicBool::new(true);
             let pair = Arc::new((Mutex::new(true), Condvar::new()));
             let pair2 = Arc::clone(&pair);
             let handler = std::thread::Builder::new()
@@ -30,10 +28,7 @@ pub fn main() -> std::io::Result<()> {
                     let join = task!(
                         |_| {
                             println!("coroutine1 launched");
-                            while unsafe { TEST_FLAG1 } {
-                                println!("loop1");
-                                std::thread::sleep(Duration::from_millis(10));
-                            }
+                            while TEST_FLAG1.load(Ordering::Relaxed) {}
                             println!("loop1 end");
                         },
                         (),
@@ -41,19 +36,16 @@ pub fn main() -> std::io::Result<()> {
                     _ = task!(
                         |_| {
                             println!("coroutine2 launched");
-                            while unsafe { TEST_FLAG2 } {
-                                println!("loop2");
-                                std::thread::sleep(Duration::from_millis(10));
-                            }
+                            while TEST_FLAG2.load(Ordering::Relaxed) {}
                             println!("loop2 end");
-                            unsafe { TEST_FLAG1 = false };
+                            TEST_FLAG1.store(false, Ordering::Relaxed);
                         },
                         (),
                     );
                     _ = task!(
                         |_| {
                             println!("coroutine3 launched");
-                            unsafe { TEST_FLAG2 = false };
+                            TEST_FLAG2.store(false, Ordering::Relaxed);
                         },
                         (),
                     );
@@ -81,10 +73,8 @@ pub fn main() -> std::io::Result<()> {
                     "preemptive schedule failed",
                 ))
             } else {
-                unsafe {
-                    handler.join().unwrap();
-                    assert!(!TEST_FLAG1);
-                }
+                handler.join().unwrap();
+                assert!(!TEST_FLAG1.load(Ordering::Relaxed));
                 Ok(())
             }
         } else {
