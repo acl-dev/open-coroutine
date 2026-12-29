@@ -81,9 +81,14 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-取消同理需要让出值，但取消的值恢复方看不到（协程会被标记为`Canceled`）：
-`Suspender::cancel_with(value)`由协程自己提供；外部取消（Unix 为SIGVTALRM，Windows 为线程劫持）则在协程首次恢复前用
-`Coroutine::set_cancel_yield(value)`写入。
+取消按层拆分：`Suspender::cancel_with(value)`是底层跳转，设置`CANCEL`标记后用`value`切回调度栈，由`raw_resume`转为
+`CoroutineState::Canceled`。`coroutine` + `monitor`也可脱离`co_pool`独立取消协程：外部取消（Unix 为SIGVTALRM，
+Windows 为线程劫持）把中断处的 PC 重定向到 Rust 展开 trampoline，由`coroutine::cancel_current`以类型化
+`CoroutineCancelled` payload 展开协程栈、drop 局部变量并报告`CoroutineState::Canceled`；需在协程首次恢复前用
+`Coroutine::set_cancel_yield(value)`启用（`value`仅为兼容 API 保留）。`co_pool`负责 task 级部分（task_id 状态与重试）。
+
+monitor 线程在协程开始运行后常驻，每 1ms 重试尚未确认的取消信号，直到目标协程离开`Running`；
+抢占信号（`Signal::Preempt`）只在`preemptive`特性下发送。
 
 ## 为什么需要抢占？
 
@@ -91,7 +96,7 @@ fn main() -> std::io::Result<()> {
 
 ## 什么是monitor？
 
-`monitor`是open-coroutine-core的一个模块，它实现了`preemptive`特性，这允许协程在长时间运行后被抢占。
+`monitor`是open-coroutine-core的一个模块，它负责取消重试，并在启用`preemptive`特性时抢占长时间运行的协程。
 
 ## 工作原理
 

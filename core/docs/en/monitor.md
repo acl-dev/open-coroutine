@@ -86,9 +86,17 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-A cancellation needs a value as well, but the resumer never sees it (the coroutine is reported as `Canceled`):
-`Suspender::cancel_with(value)` provides it from the coroutine itself; an external cancellation (SIGVTALRM on Unix,
-thread hijack on Windows) uses `Coroutine::set_cancel_yield(value)`, written before the coroutine first runs.
+Cancellation is split across layers. `Suspender::cancel_with(value)` is the low-level jump: it sets the `CANCEL` flag
+and jumps back to the scheduler with `value`, which `raw_resume` turns into `CoroutineState::Canceled`.
+`coroutine` + `monitor` can also cancel a coroutine without `co_pool`: an external cancellation (SIGVTALRM on Unix,
+thread hijack on Windows) redirects the interrupted PC to a Rust unwind trampoline, where `coroutine::cancel_current`
+unwinds the coroutine stack with a typed `CoroutineCancelled` payload, dropping locals and reporting
+`CoroutineState::Canceled`. It is enabled by `Coroutine::set_cancel_yield(value)` before the coroutine first runs
+(`value` is kept only for API compatibility). `co_pool` owns the task-level half (`task_id` bookkeeping and retry).
+
+The monitor thread is always resident once a coroutine has run; it retries pending cancellation signals every 1 ms
+until the coroutine leaves `Running`. Preemption signals (`Signal::Preempt`) are sent only with the `preemptive`
+feature.
 
 ## Why preempt?
 
@@ -100,8 +108,8 @@ allows other coroutines to execute.
 
 ## What is monitor?
 
-The `monitor` is a module of open-routine-core that implements the `preemptive` feature, which allows the coroutine to
-be preempted when it has been running for a long time.
+The `monitor` is a module of open-coroutine-core that drives cancellation retries and (with the `preemptive` feature)
+preempts coroutines that have been running for a long time.
 
 ## How it works
 

@@ -483,24 +483,30 @@ impl<'p> CoroutinePool<'p> {
         })
     }
 
+    /// Remove a stale `RUNNING_TASKS` mapping left behind when a running task's
+    /// coroutine is cancelled before `try_run` reaches its cleanup.
+    pub(crate) fn clean_running_task(task_id: u64, co_id: u64) {
+        let matches = RUNNING_TASKS
+            .get(&task_id)
+            .is_some_and(|info| *info == co_id);
+        if matches {
+            _ = RUNNING_TASKS.remove(&task_id);
+        }
+    }
+
     /// Try to cancel a task.
     pub fn try_cancel_task(task_id: u64) {
         // 检查正在运行的任务是否是要取消的任务
         if let Some(info) = RUNNING_TASKS.get(&task_id) {
             let co_name = *info;
             if let Some(thread) = Scheduler::get_scheduling_thread(co_name) {
-                // 发送取消信号，在运行时取消任务
-                if crate::signal::send_to_thread(thread, crate::signal::Signal::Cancel) {
-                    warn!(
-                        "Attempt to cancel task:{} running on coroutine:{} by thread:{}, cancelling...",
-                        task_id, co_name, thread
-                    );
-                } else {
-                    error!(
-                        "Attempt to cancel task:{} running on coroutine:{} by thread:{} failed !",
-                        task_id, co_name, thread
-                    );
-                }
+                // Register with the resident monitor, which retries until the
+                // coroutine actually unwinds (a single signal can be lost).
+                crate::monitor::request_cancel(co_name, Some(task_id), thread);
+                warn!(
+                    "Attempt to cancel task:{} running on coroutine:{} by thread:{}, cancelling...",
+                    task_id, co_name, thread
+                );
             } else {
                 // 添加到待取消队列
                 Scheduler::try_cancel_coroutine(co_name);

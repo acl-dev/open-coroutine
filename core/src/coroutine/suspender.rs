@@ -54,11 +54,12 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
             .unwrap_or(0)
     }
 
-    /// Cancel the execution of the coroutine.
+    /// Jump back to the scheduler with `value` to cancel the coroutine.
     ///
-    /// `value` is yielded while the coroutine is cancelled. The resumer never
-    /// sees it — `raw_resume` reports `CoroutineState::Canceled` instead — so
-    /// it only has to be a valid value of the coroutine's `Yield` type.
+    /// `Suspender` implements the low-level jump; the `coroutine` layer turns
+    /// the `CANCEL` flag into `CoroutineState::Canceled`. External cancellation
+    /// driven by `monitor` unwinds the coroutine stack instead
+    /// (`coroutine::cancel_current`).
     pub fn cancel_with(&self, value: Yield) -> ! {
         CANCEL.with(|s| unsafe {
             s.as_ptr()
@@ -72,7 +73,7 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
                 .push_front(true);
         });
         _ = self.suspend_with(value);
-        unreachable!()
+        unreachable!("cancelled coroutine must not be resumed")
     }
 
     pub(crate) fn is_cancel() -> bool {
@@ -121,23 +122,33 @@ impl<Param> Suspender<'_, Param, ()> {
 pub(crate) extern "C" fn on_cancel(
     _signum: libc::c_int,
     _siginfo: *mut libc::siginfo_t,
-    _context: *mut std::ffi::c_void,
+    context: *mut std::ffi::c_void,
 ) {
-    use crate::signal::{Signal, unblock_signal};
-    //删除对SIGVTALRM信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
-    unblock_signal(Signal::Cancel).expect("Failed to remove SIGVTALRM signal mask!");
-    // The running coroutine cancels itself through its type-erased cancel
-    // function, which knows its own `Yield` type and yields the cancellation
-    // value it was given.
-    crate::coroutine::cancel_current();
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Unwinding a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
+    // Resume the coroutine at `cancel_unwind_impl` instead of unwinding out of
+    // the signal frame: sigreturn restores the interrupted register state, so
+    // the panic unwinds through ordinary Rust frames with valid unwind info.
+    // SIGVTALRM stays masked for this handler; the monitor retries on its next
+    // tick if cancellation did not take effect.
+    crate::coroutine::redirect_to_cancel_trampoline(context);
 }
 
 #[cfg(windows)]
 pub(crate) extern "C" fn on_cancel(_signum: std::ffi::c_int) {
-    // The running coroutine cancels itself through its type-erased cancel
-    // function, which knows its own `Yield` type and yields the cancellation
-    // value it was given.
-    crate::coroutine::cancel_current();
+    // Same thread-global panic bookkeeping constraint as on unix.
+    if std::thread::panicking() {
+        return;
+    }
+    // `hijack` arranged for `preempt_asm` to return into
+    // `cancel_unwind_trampoline`; the unwind happens there, outside the
+    // assembly frame (which has no unwind info).
 }
 
 #[cfg(feature = "korosensei")]

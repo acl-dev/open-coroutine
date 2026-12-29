@@ -104,36 +104,52 @@ fn hijack(thread_id: u32, handler: Handler, signum: u32) -> bool {
             return false;
         }
 
+        let is_cancel = signal == Signal::Cancel;
         cfg_if::cfg_if! {
             if #[cfg(target_arch = "x86_64")] {
                 // Push the handler function pointer, its signum argument, and
-                // the original instruction pointer onto the thread's stack.
-                // preempt_asm loads the function pointer and argument from the
-                // stack, calls it indirectly, then RETs to the original RIP.
+                // the return address consumed by `preempt_asm`'s RET onto the
+                // thread's stack. For cancellation, add one slot for the
+                // original RIP and redirect the RET to
+                // `cancel_unwind_trampoline`, so the panic unwinds from a Rust
+                // frame with valid unwind info instead of through `preempt_asm`
+                // (which has none).
                 // Safety: the target thread's stack has ample space below the
                 // current RSP for the trampoline slots and handler frame.
-                context.Rsp -= 24;
-                // [RSP+16] = return address (original RIP)
-                *((context.Rsp + 16) as *mut u64) = context.Rip;
+                let slots = if is_cancel { 32 } else { 24 };
+                context.Rsp -= slots;
                 // [RSP+8] = signal number passed to the handler
                 *((context.Rsp + 8) as *mut u64) = u64::from(signum);
                 // [RSP] = function pointer for preempt_asm to call
                 *(context.Rsp as *mut u64) = handler as *const () as u64;
+                if is_cancel {
+                    // [RSP+24] = original RIP, read by cancel_unwind_trampoline
+                    *((context.Rsp + 24) as *mut u64) = context.Rip;
+                    // [RSP+16] = return address for preempt_asm's RET
+                    *((context.Rsp + 16) as *mut u64) =
+                        cancel_unwind_trampoline as *const () as u64;
+                } else {
+                    // [RSP+16] = return address (original RIP)
+                    *((context.Rsp + 16) as *mut u64) = context.Rip;
+                }
                 context.Rip = preempt_asm as *const () as u64;
             } else if #[cfg(target_arch = "x86")] {
-                // Push the handler function pointer, its signum argument, and
-                // the original instruction pointer onto the thread's stack.
-                // preempt_asm loads the function pointer and argument from the
-                // stack, calls it indirectly, then RETs to the original EIP.
-                // Safety: the target thread's stack has ample space below the
-                // current ESP for the trampoline slots and handler frame.
-                context.Esp -= 12;
-                // [ESP+8] = return address (original EIP)
-                *((context.Esp + 8) as *mut u32) = context.Eip;
+                let slots = if is_cancel { 16 } else { 12 };
+                context.Esp -= slots;
                 // [ESP+4] = signal number passed to the handler
                 *((context.Esp + 4) as *mut u32) = signum;
                 // [ESP] = function pointer for preempt_asm to call
                 *(context.Esp as *mut u32) = handler as *const () as u32;
+                if is_cancel {
+                    // [ESP+12] = original EIP
+                    *((context.Esp + 12) as *mut u32) = context.Eip;
+                    // [ESP+8] = return address for preempt_asm's RET
+                    *((context.Esp + 8) as *mut u32) =
+                        cancel_unwind_trampoline as *const () as u32;
+                } else {
+                    // [ESP+8] = return address (original EIP)
+                    *((context.Esp + 8) as *mut u32) = context.Eip;
+                }
                 context.Eip = preempt_asm as *const () as u32;
             }
         }
@@ -312,4 +328,51 @@ std::arch::global_asm!(
     // Skip the fn_ptr and signum slots, then RET pops original EIP
     "add esp, 8",
     "ret",
+);
+
+// Cancellation trampoline: `preempt_asm`'s RET lands here with the interrupted
+// stack pointer and instruction pointer still on the stack. It tail-jumps
+// (`jmp`, not `call`) to `cancel_unwind_impl`, so no assembly frame sits on the
+// stack while the panic unwinds back to the coroutine root.
+#[cfg(target_arch = "x86_64")]
+unsafe extern "C-unwind" {
+    fn cancel_unwind_trampoline();
+}
+#[cfg(target_arch = "x86")]
+unsafe extern "C-unwind" {
+    #[link_name = "_cancel_unwind_trampoline"]
+    fn cancel_unwind_trampoline();
+}
+
+#[cfg(target_arch = "x86_64")]
+std::arch::global_asm!(
+    ".globl cancel_unwind_trampoline",
+    ".def cancel_unwind_trampoline",
+    "  .scl 2",
+    "  .type 32",
+    ".endef",
+    "cancel_unwind_trampoline:",
+    // Entry: RSP = interrupted_rsp - 8, [RSP] = original RIP.
+    "mov rdx, [rsp]",
+    "lea rcx, [rsp + 8]",
+    "add rsp, 8",
+    "jmp {impl}",
+    impl = sym crate::coroutine::cancel_unwind_impl,
+);
+
+#[cfg(target_arch = "x86")]
+std::arch::global_asm!(
+    ".globl _cancel_unwind_trampoline",
+    ".def _cancel_unwind_trampoline",
+    "  .scl 2",
+    "  .type 32",
+    ".endef",
+    "_cancel_unwind_trampoline:",
+    // Entry: ESP = interrupted_esp - 4, [ESP] = original EIP.
+    "mov eax, [esp]",
+    "push eax",
+    "lea eax, [esp + 8]",
+    "push eax",
+    "jmp {impl}",
+    impl = sym crate::coroutine::cancel_unwind_impl,
 );
