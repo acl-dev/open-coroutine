@@ -1,4 +1,4 @@
-use crate::common::constants::CoroutineState;
+use crate::common::constants::{CANCELLED_MESSAGE, CoroutineState};
 use crate::coroutine::StackInfo;
 use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
@@ -500,12 +500,26 @@ where
         arg: Param,
     ) -> std::io::Result<CoroutineState<Yield, Return>> {
         Self::setup_trap_handler();
-        match self.inner.resume(arg) {
-            CoroutineResult::Yield(y) => {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.inner.resume(arg))) {
+            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(CoroutineResult::Yield(y)) => {
                 let current = self.state();
                 match current {
                     CoroutineState::Running => {
-                        if Suspender::<Yield, Param>::is_cancel() {
+                        if let Some(from_handler) = Suspender::<Yield, Param>::take_cancel() {
+                            // A cancel from inside the coroutine body
+                            // suspended at a real call site, so unwind now
+                            // while the resume-side context (`enter_co`,
+                            // `enter_current`) is still set up: destructors
+                            // run and held resources (locks) are released.
+                            // A handler-delivered cancel suspended through
+                            // the trampoline's synthetic frame link —
+                            // unwinding it can hit a call-site gap and
+                            // abort, so it stays frozen until dropped
+                            // (BUGS.md B30).
+                            if !from_handler {
+                                self.inner.force_unwind();
+                            }
                             self.cancel()?;
                             return Ok(CoroutineState::Canceled);
                         }
@@ -522,12 +536,19 @@ where
                     ))),
                 }
             }
-            CoroutineResult::Return(result) => {
+            Ok(CoroutineResult::Return(result)) => {
                 if let Ok(returns) = result {
                     self.complete(returns)?;
                     Ok(CoroutineState::Complete(returns))
                 } else {
                     let message = result.unwrap_err();
+                    // `Suspender::cancel` unwinds with this payload; the
+                    // coroutine is done, so report it as cancelled rather
+                    // than failed.
+                    if message == CANCELLED_MESSAGE {
+                        self.cancel()?;
+                        return Ok(CoroutineState::Canceled);
+                    }
                     self.error(message)?;
                     Ok(CoroutineState::Error(message))
                 }

@@ -330,6 +330,9 @@ fn coroutine_cancel() -> std::io::Result<()> {
     let tid2 = Arc::clone(&tid);
     let running = Arc::new(AtomicBool::new(false));
     let running2 = Arc::clone(&running);
+    // BUGS.md B30: an externally cancelled coroutine is parked, not
+    // unwound — destructors do not run and held resources leak with the
+    // frozen stack. `coroutine_self_cancel` covers the unwind path.
     let handle = std::thread::Builder::new()
         .name("cancel_running".to_string())
         .spawn(move || -> std::io::Result<()> {
@@ -379,5 +382,57 @@ fn coroutine_cancel() -> std::io::Result<()> {
         ));
     }
     handle.join().expect("join cancel thread")?;
+    Ok(())
+}
+
+#[test]
+fn coroutine_self_cancel() -> std::io::Result<()> {
+    #[cfg(feature = "ci")]
+    let _guard = Guard::init();
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    // `cancel()` needs no yield value when `Yield = ()`; `cancel_with` covers
+    // every other `Yield` type. Reporting `Canceled` also unwinds the
+    // coroutine, so a guard held across the cancel point is dropped — a
+    // suspended-forever cancel would deadlock every other acquirer.
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped2 = Arc::clone(&dropped);
+    let lock = Arc::new(Mutex::new(()));
+    let lock2 = Arc::clone(&lock);
+    #[allow(unreachable_code)]
+    let mut coroutine = co!(move |s: &Suspender<'_, (), ()>, ()| {
+        let _flag = DropFlag(dropped2);
+        let _guard = lock2.lock().expect("lock poisoned");
+        s.cancel();
+        panic!("cancel but still running!");
+    })?;
+    assert_eq!(CoroutineState::Canceled, coroutine.resume()?);
+    assert_eq!(CoroutineState::Canceled, coroutine.state());
+    // Destructors already ran before `Canceled` was reported.
+    assert!(dropped.load(Ordering::SeqCst));
+    // The unwind poisons the mutex like any panic does; what matters is that
+    // it was released rather than still held by the frozen coroutine.
+    match lock.try_lock() {
+        Ok(_) | Err(std::sync::TryLockError::Poisoned(_)) => {}
+        Err(std::sync::TryLockError::WouldBlock) => {
+            panic!("cancel did not release the lock");
+        }
+    }
+    // A cancelled coroutine is never resumed again.
+    assert!(coroutine.resume().is_err());
+
+    let mut coroutine = co!(|s: &Suspender<'_, (), u32>, ()| {
+        s.cancel_with(0);
+    })?;
+    assert_eq!(CoroutineState::Canceled, coroutine.resume()?);
+    assert_eq!(CoroutineState::Canceled, coroutine.state());
     Ok(())
 }
