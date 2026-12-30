@@ -6,8 +6,22 @@ use windows_sys::Win32::Networking::WinSock::{
 impl_unpreemptive_syscall!(
     WSASocketWSyscall,
     WSASocketWSyscallFacade,
+    RecordWSASocketWSyscall,
     NioWSASocketWSyscall,
     RawWSASocketWSyscall,
+    WSASocketW(
+        domain: c_int,
+        ty: WINSOCK_SOCKET_TYPE,
+        protocol: IPPROTO,
+        lpprotocolinfo: *const WSAPROTOCOL_INFOW,
+        g: c_uint,
+        dw_flags: c_uint
+    ) -> SOCKET
+);
+
+impl_record_socket!(
+    RecordWSASocketWSyscall,
+    WSASocketWSyscall,
     WSASocketW(
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,

@@ -5,9 +5,16 @@ use windows_sys::Win32::Networking::WinSock::{SOCKADDR, SOCKET};
 impl_unpreemptive_syscall!(
     AcceptSyscall,
     AcceptSyscallFacade,
+    RecordAcceptSyscall,
     IocpAcceptSyscall,
     impl_nio_read!(NioAcceptSyscall),
     RawAcceptSyscall,
+    accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
+);
+
+impl_record_socket!(
+    RecordAcceptSyscall,
+    AcceptSyscall,
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );
 

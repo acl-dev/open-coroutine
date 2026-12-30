@@ -20,24 +20,6 @@ pub(super) fn set_non_blocking_flag(fd: SystemFd, on: bool) -> bool {
     }
 }
 
-pub(super) fn is_non_blocking(fd: SystemFd) -> bool {
-    let flags = unsafe { libc::fcntl(fd.raw(), libc::F_GETFL) };
-    if flags < 0 {
-        return false;
-    }
-    (flags & libc::O_NONBLOCK) != 0
-}
-
-/// Check if the file descriptor refers to a socket.
-/// Non-socket fds (regular files, pipes, etc.) don't support epoll-based
-/// event notification and should bypass the NIO (non-blocking I/O + event loop) path.
-pub(super) fn is_socket(fd: SystemFd) -> bool {
-    unsafe {
-        let mut stat: libc::stat = std::mem::zeroed();
-        libc::fstat(fd.raw(), &raw mut stat) == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
-    }
-}
-
 fn query_time_limit(fd: SystemFd, option: c_int) -> Option<u64> {
     unsafe {
         let mut tv: libc::timeval = std::mem::zeroed();

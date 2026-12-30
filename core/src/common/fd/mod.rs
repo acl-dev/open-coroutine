@@ -21,16 +21,16 @@ use windows as platform;
 pub(crate) use unix::get_time_limit;
 
 /// Cached sockets.
-pub static SOCKETS: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+static SOCKETS: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
 
 /// Cached non-blocking state of sockets.
-pub static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
 
 /// Cached send timeout in nanoseconds (`u64::MAX` when unset).
-pub static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
+static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
 
 /// Cached receive timeout in nanoseconds (`u64::MAX` when unset).
-pub static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
+static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
 
 /// Native handle describing an OS file descriptor or socket.
 #[repr(transparent)]
@@ -121,12 +121,12 @@ unsafe impl Send for SystemFd {}
 #[cfg(windows)]
 unsafe impl Sync for SystemFd {}
 
-// Intermediate-state fd metadata caches, keyed by `SystemFd`. Queries are
-// cache-first with a real-syscall fallback on a miss; `set_non_blocking` checks
-// the cached state before issuing the platform syscall and records the result.
-// Until the hooks cover every fd creation/mutation/close site, syscall detours
-// update these tables (via `set_*_time_limit` or directly); once coverage is
-// complete, hook-side recording becomes the sole writer.
+// Socket/non-blocking state is cached only: readers never issue a probing
+// syscall on a miss. The syscall layer records creation/mutation through
+// `set_is_socket`, `set_non_blocking`/`set_blocking`, `set_*_time_limit`, and
+// invalidates every table on close via `remove_fd`. Timeout queries fall back
+// to `getsockopt` on a cache miss. `dup*`/`fcntl(F_DUPFD)` are not hooked yet,
+// so duplicated descriptors must be recorded explicitly if they reach dispatch.
 
 fn cached_time_limit(
     cache: &'static LazyLock<DashMap<SystemFd, u64>>,
@@ -158,10 +158,7 @@ pub fn set_non_blocking(fd: impl Into<SystemFd>) {
         platform::set_non_blocking_flag(system_fd, true),
         "set_non_blocking failed !"
     );
-    assert!(
-        NON_BLOCKING.insert(system_fd),
-        "set_non_blocking cache failed !"
-    );
+    _ = NON_BLOCKING.insert(system_fd);
 }
 
 /// Disable non-blocking mode on `fd`.
@@ -177,10 +174,7 @@ pub fn set_blocking(fd: impl Into<SystemFd>) {
         platform::set_non_blocking_flag(system_fd, false),
         "set_blocking failed !"
     );
-    assert!(
-        NON_BLOCKING.remove(&system_fd).is_some(),
-        "set_blocking cache failed !"
-    );
+    _ = NON_BLOCKING.remove(&system_fd);
 }
 
 /// Whether `fd` is in blocking mode.
@@ -220,17 +214,107 @@ pub fn get_recv_time_limit(fd: impl Into<SystemFd>) -> u64 {
 }
 
 /// Record an updated send timeout after a successful `setsockopt`.
-///
-/// # Panics
-/// if the cache already holds a send timeout for `fd`.
 pub fn set_send_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
-    assert!(SEND_TIME_LIMIT.insert(fd.into(), time_limit).is_none());
+    _ = SEND_TIME_LIMIT.insert(fd.into(), time_limit);
 }
 
 /// Record an updated receive timeout after a successful `setsockopt`.
-///
-/// # Panics
-/// if the cache already holds a receive timeout for `fd`.
 pub fn set_recv_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
-    assert!(RECV_TIME_LIMIT.insert(fd.into(), time_limit).is_none());
+    _ = RECV_TIME_LIMIT.insert(fd.into(), time_limit);
+}
+
+/// Drop all cached metadata for a closed descriptor/handle before its value
+/// can be recycled by the OS.
+pub fn remove_fd(fd: impl Into<SystemFd>) {
+    let fd = fd.into();
+    _ = SOCKETS.remove(&fd);
+    _ = NON_BLOCKING.remove(&fd);
+    _ = SEND_TIME_LIMIT.remove(&fd);
+    _ = RECV_TIME_LIMIT.remove(&fd);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    use std::ffi::c_int;
+
+    #[cfg(unix)]
+    #[test]
+    fn system_fd_conversions() {
+        let fd = SystemFd::new(42);
+        assert_eq!(fd.raw(), 42);
+        assert_eq!(c_int::from(fd), 42);
+        assert_eq!(SystemFd::from(42), fd);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn system_fd_conversions() {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Networking::WinSock::SOCKET;
+
+        let handle = 0x1234_usize as HANDLE;
+        let fd = SystemFd::new(handle);
+        assert_eq!(fd.raw(), handle);
+        assert_eq!(HANDLE::from(fd), handle);
+        assert_eq!(SystemFd::from(handle), fd);
+        assert_eq!(fd.as_socket(), 0x1234 as SOCKET);
+        assert_eq!(SystemFd::from(0x1234 as SOCKET), fd);
+    }
+
+    #[test]
+    fn socket_and_timeout_cache() {
+        #[cfg(unix)]
+        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+        #[cfg(windows)]
+        let raw = 0x1234_usize as windows_sys::Win32::Foundation::HANDLE;
+        #[cfg(unix)]
+        assert!(raw >= 0);
+        let fd = SystemFd::from(raw);
+
+        assert!(!is_socket(fd));
+        assert!(set_is_socket(fd));
+        assert!(!set_is_socket(fd));
+        assert!(is_socket(fd));
+
+        // Repeated setsockopt must overwrite, not panic on an existing entry.
+        set_send_time_limit(fd, 1_000);
+        set_send_time_limit(fd, 2_000);
+        set_recv_time_limit(fd, 3_000);
+        set_recv_time_limit(fd, 4_000);
+        assert_eq!(get_send_time_limit(fd), 2_000);
+        assert_eq!(get_recv_time_limit(fd), 4_000);
+
+        remove_fd(fd);
+        assert!(!is_socket(fd));
+        assert_eq!(get_send_time_limit(fd), u64::MAX);
+        assert_eq!(get_recv_time_limit(fd), u64::MAX);
+        #[cfg(unix)]
+        assert_eq!(unsafe { libc::close(raw) }, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_blocking_cache_first() {
+        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+        assert!(raw >= 0);
+        let fd = SystemFd::new(raw);
+
+        assert!(!is_non_blocking(fd));
+        set_non_blocking(fd);
+        assert!(is_non_blocking(fd));
+        // Cache hit short-circuits the platform syscall; still idempotent.
+        set_non_blocking(fd);
+        assert!(is_non_blocking(fd));
+
+        set_blocking(fd);
+        assert!(!is_non_blocking(fd));
+        assert!(is_blocking(fd));
+
+        _ = NON_BLOCKING.insert(fd);
+        remove_fd(fd);
+        assert!(!is_non_blocking(fd));
+        assert_eq!(unsafe { libc::close(raw) }, 0);
+    }
 }

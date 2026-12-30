@@ -22,6 +22,10 @@ impl<I: CloseSyscall> CloseSyscall for NioCloseSyscall<I> {
             return self.inner.close(fd);
         }
         _ = EventLoops::del_event(fd);
-        self.inner.close(fd)
+        let r = self.inner.close(fd);
+        if 0 == r {
+            crate::common::fd::remove_fd(fd);
+        }
+        r
     }
 }

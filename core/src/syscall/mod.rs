@@ -183,6 +183,33 @@ macro_rules! impl_trait {
 /// enabled, `Facade -> Nio -> Raw` otherwise.
 macro_rules! impl_syscall {
     (
+        $facade_struct_name:ident, $record_struct_name: ident, $iocp_struct_name: ident,
+        $nio_struct_name: ident, $raw_struct_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[allow(clippy::too_many_arguments)]
+        #[must_use]
+        pub fn $syscall(
+            $($arg: $arg_type),*
+        ) -> $result {
+            cfg_if::cfg_if! {
+                if #[cfg(any(
+                    all(target_os = "linux", feature = "completion_io"),
+                    all(windows, feature = "completion_io")
+                ))] {
+                    static CHAIN: std::sync::LazyLock<
+                        $facade_struct_name<$record_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>>
+                    > = std::sync::LazyLock::new(Default::default);
+                } else {
+                    static CHAIN: std::sync::LazyLock<
+                        $facade_struct_name<$record_struct_name<$nio_struct_name<$raw_struct_name>>>
+                    > = std::sync::LazyLock::new(Default::default);
+                }
+            }
+            CHAIN.$syscall($($arg, )*)
+        }
+    };
+    (
         $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
@@ -361,6 +388,36 @@ macro_rules! syscall_mod {
             mod $mod_name;
         )*
     }
+}
+
+/// Wraps a syscall chain layer that creates a descriptor/handle and records
+/// successful results in `common::fd::SOCKETS` before returning them.
+#[allow(unused_macros)]
+macro_rules! impl_record_socket {
+    (
+        $struct_name:ident, $trait_name:ident,
+        $syscall:ident($($arg:ident : $arg_type:ty),*$(,)?) -> $result:ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(&self, $($arg: $arg_type),*) -> $result {
+                let r = self.inner.$syscall($($arg),*);
+                #[cfg(unix)]
+                let created = r >= 0;
+                #[cfg(windows)]
+                let created = r != windows_sys::Win32::Networking::WinSock::INVALID_SOCKET;
+                if created {
+                    _ = $crate::common::fd::set_is_socket(r);
+                }
+                r
+            }
+        }
+    };
 }
 
 #[cfg(unix)]

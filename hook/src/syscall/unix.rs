@@ -143,6 +143,7 @@ impl_hook!(
         option_len: socklen_t,
     ) -> c_int
 );
+impl_hook!(CLOSE, close(fd: c_int) -> c_int);
 impl_hook!(
     CONNECT,
     connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
