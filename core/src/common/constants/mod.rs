@@ -1,7 +1,9 @@
 use crate::impl_display_by_debug;
 use atomic_enum::atomic_enum;
+use std::sync::LazyLock;
+#[cfg(unix)]
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 /// Recommended stack size for coroutines.
@@ -461,7 +463,9 @@ impl_display_by_debug!(CoroutineState<Y, R>);
 static REAL_SYSCALLS: [AtomicUsize; SyscallName::MAX as usize] =
     [const { AtomicUsize::new(0) }; SyscallName::MAX as usize];
 
+#[cfg(unix)]
 type HookRealSyscallQuery = unsafe extern "C" fn(SyscallName) -> usize;
+#[cfg(unix)]
 static HOOK_QUERY: OnceLock<Option<HookRealSyscallQuery>> = OnceLock::new();
 
 /// Looks up an original entry point registered in this core instance.
@@ -477,40 +481,35 @@ pub fn local_real_syscall_ptr(name: SyscallName) -> Option<usize> {
 
 /// Looks up the original entry point registered by the hook for `name`.
 ///
-/// The hook DLL statically links its own copy of `open-coroutine-core`, so its
-/// `REAL_SYSCALLS` lives in a separate instance; query the hook's exported
-/// accessor when the local table has no entry.
+/// On Unix the hook DLL statically links its own copy of `open-coroutine-core`,
+/// so its `REAL_SYSCALLS` lives in a separate instance; query the hook's
+/// exported accessor when the local table has no entry. On Windows the hook
+/// installs detours eagerly at DLL load, and `constants::windows` falls back
+/// to the direct `windows_sys` import when the local table is empty.
 pub(crate) fn real_syscall_ptr(name: SyscallName) -> Option<usize> {
-    if let Some(ptr) = local_real_syscall_ptr(name) {
-        return Some(ptr);
+    #[cfg(unix)]
+    {
+        if let Some(ptr) = local_real_syscall_ptr(name) {
+            return Some(ptr);
+        }
+        HOOK_QUERY
+            .get_or_init(|| unsafe {
+                let ptr = libc::dlsym(
+                    libc::RTLD_DEFAULT,
+                    c"open_coroutine_real_syscall_ptr".as_ptr(),
+                );
+                (!ptr.is_null())
+                    .then(|| std::mem::transmute::<usize, HookRealSyscallQuery>(ptr as usize))
+            })
+            .and_then(|f| {
+                let ptr = unsafe { f(name) };
+                (ptr != 0).then_some(ptr)
+            })
     }
-    HOOK_QUERY
-        .get_or_init(|| unsafe {
-            #[cfg(unix)]
-            let ptr = libc::dlsym(
-                libc::RTLD_DEFAULT,
-                c"open_coroutine_real_syscall_ptr".as_ptr(),
-            );
-            #[cfg(windows)]
-            let ptr: *mut std::ffi::c_void = {
-                use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-                let module = GetModuleHandleW(windows_sys::core::w!("open_coroutine_hook.dll"));
-                if module.is_null() {
-                    std::ptr::null_mut()
-                } else {
-                    GetProcAddress(module, c"open_coroutine_real_syscall_ptr".as_ptr().cast())
-                        .map_or(std::ptr::null_mut(), |f| {
-                            (f as usize) as *mut std::ffi::c_void
-                        })
-                }
-            };
-            (!ptr.is_null())
-                .then(|| std::mem::transmute::<usize, HookRealSyscallQuery>(ptr as usize))
-        })
-        .and_then(|f| {
-            let ptr = unsafe { f(name) };
-            (ptr != 0).then_some(ptr)
-        })
+    #[cfg(windows)]
+    {
+        local_real_syscall_ptr(name)
+    }
 }
 
 /// Registers the original entry point for `name`.
