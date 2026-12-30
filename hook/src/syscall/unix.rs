@@ -144,6 +144,18 @@ impl_hook!(
     ) -> c_int
 );
 impl_hook!(CLOSE, close(fd: c_int) -> c_int);
+impl_hook!(FCNTL, fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+impl_hook!(DUP, dup(fd: c_int) -> c_int);
+impl_hook!(DUP2, dup2(oldfd: c_int, newfd: c_int) -> c_int);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(
+    DUP3,
+    dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int
+);
+impl_hook!(
+    SOCKETPAIR,
+    socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int
+);
 impl_hook!(
     CONNECT,
     connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int

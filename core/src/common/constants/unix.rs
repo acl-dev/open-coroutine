@@ -187,6 +187,11 @@ impl_real_syscall!(
         reltime: *const timespec,
     ) -> c_int
 );
+impl_real_syscall!(dup(fd: c_int) -> c_int);
+impl_real_syscall!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int);
+impl_real_syscall!(socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int);
 impl_real_syscall!(close(fd: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
 #[cfg(target_os = "linux")]

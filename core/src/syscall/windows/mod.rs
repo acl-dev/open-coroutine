@@ -883,6 +883,9 @@ syscall_mod!(
     setsockopt;
     accept;
     ioctlsocket;
+    WSAIoctl;
+    WSAEventSelect;
+    WSADuplicateSocketW;
     listen;
     recv;
     send;

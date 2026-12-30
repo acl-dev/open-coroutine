@@ -354,31 +354,6 @@ macro_rules! impl_nio_accept {
     };
 }
 
-/// NIO layer for socket-creating syscalls: records the created descriptor.
-#[allow(unused_macros)]
-macro_rules! impl_nio_socket {
-    (
-        $struct_name:ident, $trait_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[repr(C)]
-        #[derive(Debug, Default)]
-        struct $struct_name<I: $trait_name> {
-            inner: I,
-        }
-
-        impl<I: $trait_name> $trait_name for $struct_name<I> {
-            fn $syscall(&self, $($arg: $arg_type),*) -> $result {
-                let r = self.inner.$syscall($($arg),*);
-                if r >= 0 {
-                    _ = $crate::common::fd::set_is_socket(r);
-                }
-                r
-            }
-        }
-    };
-}
-
 #[allow(unused_macros)]
 macro_rules! impl_nio_read {
     (
@@ -857,6 +832,7 @@ syscall_mod!(
 syscall_mod!(
     futex;
     syscall;
+    dup3;
     pread64;
     pwrite64;
     gettid;
@@ -890,6 +866,10 @@ syscall_mod!(
     abort;
     accept;
     close;
+    dup;
+    dup2;
+    fcntl;
+    socketpair;
     connect;
     listen;
     nanosleep;

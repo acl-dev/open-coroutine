@@ -3,8 +3,8 @@ use std::io::Error;
 use windows_sys::Win32::Foundation::{HANDLE, TRUE};
 use windows_sys::Win32::Networking::WinSock::{
     FD_SET, IPPROTO, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
-    SOCKADDR, SOCKET, TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAPOLLFD,
-    WSAPROTOCOL_INFOW,
+    SOCKADDR, SOCKET, TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAEVENT,
+    WSAPOLLFD, WSAPROTOCOL_INFOW,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -120,6 +120,32 @@ unsafe fn attach() -> std::io::Result<()> {
         "ws2_32.dll",
         IOCTLSOCKET,
         ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
+    );
+    impl_hook!(
+        "ws2_32.dll",
+        WSAIoctl(
+            s: SOCKET,
+            dwiocontrolcode: u32,
+            lpvinbuffer: *const c_void,
+            cbinbuffer: u32,
+            lpvoutbuffer: *mut c_void,
+            cboutbuffer: u32,
+            lpcbbytesreturned: *mut u32,
+            lpoverlapped: *mut OVERLAPPED,
+            lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
+        ) -> c_int
+    );
+    impl_hook!(
+        "ws2_32.dll",
+        WSAEventSelect(s: SOCKET, heventobject: WSAEVENT, lnetworkevents: c_int) -> c_int
+    );
+    impl_hook!(
+        "ws2_32.dll",
+        WSADuplicateSocketW(
+            s: SOCKET,
+            dwprocessid: u32,
+            lpprotocolinfo: *mut WSAPROTOCOL_INFOW,
+        ) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",

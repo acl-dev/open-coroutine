@@ -233,6 +233,30 @@ pub fn set_recv_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
     _ = RECV_TIME_LIMIT.insert(fd.into(), time_limit);
 }
 
+/// Copy cached metadata from `old` to a newly duplicated descriptor/handle.
+pub fn duplicate_fd(old: impl Into<SystemFd>, new: impl Into<SystemFd>) {
+    let old = old.into();
+    let new = new.into();
+    let is_socket = SOCKETS.contains(&old);
+    let non_blocking = NON_BLOCKING.contains(&old);
+    // Read via a temporary so the DashMap shard guard is released before
+    // inserting (old and new may hash to the same shard).
+    let send_limit = SEND_TIME_LIMIT.get(&old).map(|v| *v.value());
+    let recv_limit = RECV_TIME_LIMIT.get(&old).map(|v| *v.value());
+    if is_socket {
+        _ = SOCKETS.insert(new);
+    }
+    if non_blocking {
+        _ = NON_BLOCKING.insert(new);
+    }
+    if let Some(limit) = send_limit {
+        _ = SEND_TIME_LIMIT.insert(new, limit);
+    }
+    if let Some(limit) = recv_limit {
+        _ = RECV_TIME_LIMIT.insert(new, limit);
+    }
+}
+
 /// Drop all cached metadata for a closed descriptor/handle before its value
 /// can be recycled by the OS.
 pub fn remove_fd(fd: impl Into<SystemFd>) {
@@ -326,5 +350,43 @@ mod tests {
         remove_fd(fd);
         assert!(!is_non_blocking(fd));
         assert_eq!(unsafe { libc::close(raw) }, 0);
+    }
+
+    #[test]
+    fn duplicate_fd_copies_metadata() {
+        #[cfg(unix)]
+        let (old_raw, new_raw) = {
+            let old = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+            let new = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+            assert!(old >= 0 && new >= 0);
+            (old, new)
+        };
+        #[cfg(windows)]
+        let (old_raw, new_raw) = (
+            0x1235_usize as windows_sys::Win32::Foundation::HANDLE,
+            0x1236_usize as windows_sys::Win32::Foundation::HANDLE,
+        );
+        let old = SystemFd::from(old_raw);
+        let new = SystemFd::from(new_raw);
+
+        _ = set_is_socket(old);
+        set_is_non_blocking(old, true);
+        set_send_time_limit(old, 1_000);
+        duplicate_fd(old, new);
+        assert!(is_socket(new));
+        assert!(is_non_blocking(new));
+        assert_eq!(get_send_time_limit(new), 1_000);
+
+        remove_fd(new);
+        assert!(!is_socket(new));
+        assert!(!is_non_blocking(new));
+        assert_eq!(get_send_time_limit(new), u64::MAX);
+        assert!(is_socket(old));
+        remove_fd(old);
+        #[cfg(unix)]
+        {
+            assert_eq!(unsafe { libc::close(old_raw) }, 0);
+            assert_eq!(unsafe { libc::close(new_raw) }, 0);
+        }
     }
 }

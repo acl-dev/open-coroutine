@@ -4,7 +4,23 @@ impl_unpreemptive_syscall!(
     SocketSyscall,
     SocketSyscallFacade,
     impl_io_uring!(IoUringSocketSyscall),
-    impl_nio_socket!(NioSocketSyscall),
+    NioSocketSyscall,
     RawSocketSyscall,
     socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int
 );
+
+#[repr(C)]
+#[derive(Debug, Default)]
+struct NioSocketSyscall<I: SocketSyscall> {
+    inner: I,
+}
+
+impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
+    fn socket(&self, domain: c_int, ty: c_int, protocol: c_int) -> c_int {
+        let r = self.inner.socket(domain, ty, protocol);
+        if r >= 0 {
+            _ = crate::common::fd::set_is_socket(r);
+        }
+        r
+    }
+}
