@@ -60,7 +60,7 @@ fn main() -> std::io::Result<()> {
 `Coroutine::resume_with_preempt_after(arg, threshold, value)`按次恢复并指定抢占阈值，`value`就是被抢占时让出的值。
 通过`Coroutine::resume_with`恢复的协程会保留已有的让出值，因此只有在让出值未被消费时才可被抢占；新协程没有让出值，不会被抢占。
 
-协程的`Param`/`Yield`/`Return`可以是任意类型——抢占与取消都通过协程自身单态化出来的类型擦除入口完成，不会把协程指针强转成某个具体类型。
+协程的`Param`/`Yield`/`Return`可以是任意类型——`coroutine::erasure`发布类型擦除句柄，其挂起/取消入口在协程自身单态化时生成，信号处理函数不会把协程指针强转成某个具体类型。
 
 ```rust,no_run
 use open_coroutine_core::co;
@@ -100,17 +100,17 @@ sequenceDiagram
     actor 用户线程
     participant 协程
     participant Monitor线程
-    用户线程 ->>+ 协程: Coroutine::resume_with(阈值)
+    用户线程 ->>+ 协程: Coroutine::resume_with_preempt_after(arg, threshold, value)
     协程 ->> Monitor线程: 发布当前协程的阈值与是否可抢占
     协程 ->> 协程: 状态变为Running
     协程 ->> Monitor线程: 发布running(协程id, 进入Running的时刻)
     loop 每1ms扫描一次
         alt 协程处于Running且已超过阈值
-            Monitor线程 ->>+ 用户线程: libc::pthread_kill
-            用户线程 ->>+ 用户线程: libc::pthread_sigmask
-            用户线程 ->>+ 协程: 挂起协程，具体实现可查看on_preempt
+            Monitor线程 ->>+ 用户线程: 发送抢占信号（Unix为pthread_kill，Windows为线程劫持）
+            用户线程 ->>+ 用户线程: 解除信号屏蔽，检查should_preempt_now
+            用户线程 ->>+ 协程: 通过erasure::suspend_current_for_preempt挂起协程（on_preempt）
             协程 ->> 用户线程: 协程已被抢占
-        else 协程进入Syscall/Suspend/Complete/Error
+        else 协程进入Syscall/Suspend/Canceled/Complete/Error
             协程 ->> Monitor线程: 发布not_running
             Monitor线程 ->> Monitor线程: 不再对该线程发信号
         end

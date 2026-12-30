@@ -15,16 +15,16 @@
 ## 🚀 当前特性
 
 - [x] 抢占调度:
-  即使协程进入死循环，它仍能被抢占，查看[例子](https://github.com/loongs-zhang/open-coroutine/blob/master/open-coroutine/examples/preemptive.rs);
+  即使协程进入死循环，它仍能被抢占，查看[例子](https://github.com/acl-dev/open-coroutine/blob/master/open-coroutine/examples/preemptive.rs);
 - [x] Hook:
   您可以在协程中自由使用大多数慢系统调用，查看支持的系统调用[unix](https://github.com/acl-dev/open-coroutine/blob/master/hook/src/syscall/unix.rs)/[windows](https://github.com/acl-dev/open-coroutine/blob/master/hook/src/syscall/windows.rs);
 - [x] 可伸缩栈:
-  协程栈的大小支持无限制扩容而没有复制堆栈的开销，查看[例子](https://github.com/loongs-zhang/open-coroutine/blob/master/open-coroutine/examples/scalable_stack.rs);
-- [x] io_uring(`只支持linux`): 在本地文件IO和网络IO方面支持并兼容io_uring。如果您的系统不支持，它将回退到NIO;
-- [x] IOCP(`只支持windows`): 在Windows上通过IOCP进行重叠Socket IO——目前覆盖`accept`/`WSAAccept`，其余socket IO回退到NIO;
+  协程栈的大小支持无限制扩容而没有复制堆栈的开销，查看[例子](https://github.com/acl-dev/open-coroutine/blob/master/open-coroutine/examples/scalable_stack.rs);
+- [x] `completion_io`（`Linux`）: 本地文件IO与网络IO的io_uring后端；系统不支持时回退到NIO;
+- [x] `completion_io`（`Windows`）: 通过IOCP进行重叠Socket IO——覆盖`accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`；`connect`、文件IO与`select`/`WSAPoll`回退到NIO;
 - [x] 优先级: 支持自定义任务优先级，注意协程优先级未对用户开放;
 - [x] 任务窃取: 内部使用无锁任务窃取队列;
-- [x] 兼容性: open-coroutine的实现是No async的，但它与async兼容，这意味着您可以在`tokio/sync-std/smol/...`中使用这个crate;
+- [x] 兼容性: open-coroutine的实现是No async的，但它与async兼容，这意味着您可以在`tokio/async-std/smol/...`中使用这个crate;
 - [x] 跨平台: 支持Linux、macOS和Windows;
 
 ## 🕊 未来计划
@@ -133,7 +133,7 @@ fn main() {
 
 ## 🛠 构建与测试
 
-open-coroutine可在**stable**版本的Rust工具链上构建（edition 2024，MSRV 1.89）——未使用任何nightly特性。以下命令固定使用`+nightly`以与CI的lint/format工具链保持一致，直接使用`cargo`同样可行。
+open-coroutine可在**stable**版本的Rust工具链上构建（edition 2024，MSRV 1.99）——未使用任何nightly特性。以下命令固定使用`+nightly`以与CI的lint/format工具链保持一致，直接使用`cargo`同样可行。
 
 ```sh
 # 格式检查
@@ -150,12 +150,10 @@ cargo +nightly test --all --all-features
 
 可选feature（完整列表见`open-coroutine/Cargo.toml`）：
 
-| feature         | 平台          | 说明                          |
-| --------------- | ------------- | ----------------------------- |
-| `io_uring`      | Linux         | 文件与Socket IO的io_uring后端 |
-| `iocp`          | Windows       | 重叠Socket IO的IOCP后端       |
-| `completion_io` | Linux/Windows | 同时启用`io_uring`和`iocp`    |
-| `ci`            | 全部          | 内部CI测试模式，下游勿用      |
+| feature         | 平台          | 说明                                               |
+| --------------- | ------------- | -------------------------------------------------- |
+| `completion_io` | Linux/Windows | Linux为`io_uring`后端，Windows为IOCP后端           |
+| `ci`            | 全部          | 内部CI测试模式，下游勿用                           |
 
 ## 🪶 进阶使用
 
@@ -230,6 +228,7 @@ fn main() {
 - [工作窃取总览](core/docs/cn/work-steal.md)
 - [有序工作窃取总览](core/docs/cn/ordered-work-steal.md)
 - [协程池总览](core/docs/cn/coroutine-pool.md)
+- [系统调用分发总览](core/docs/cn/syscall.md)
 - [Hook总览](hook/docs/cn/hook.md)
 
 [旧版文档在这](https://github.com/acl-dev/open-coroutine-docs)

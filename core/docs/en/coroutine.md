@@ -72,11 +72,11 @@ stackfull coroutine.
 ## State in open-coroutine
 
 ```text
-           Ready
-        ↗    ↓
-Suspend ← Running ⇄ Syscall
-           ↙   ↘
-      Complete Error
+                Ready
+             ↗    ↓
+    Suspend ← Running ⇄ Syscall
+              ↙   ↓   ↘
+       Complete Error Canceled
 ```
 
 In open-coroutine, a coroutine created is in `Ready` state, once you call the `Coroutine::resume_with` method, the state
@@ -95,6 +95,11 @@ When the coroutine is successfully completed, the state will change from `Runnin
 during the coroutine execution, and the user doesn't handle the panic, the state will change from `Running` to `Error`,
 the panic message will be recorded at the same time.
 
+When the coroutine is cancelled, the state will change from `Running` to `Canceled`. `Suspender::cancel_with(value)`
+cancels from inside the coroutine; external cancellation (SIGVTALRM on Unix, thread hijack on Windows) uses
+`Coroutine::set_cancel_yield(value)` to store a valid `Yield` value before the coroutine first runs. The cancellation
+value is dropped by `raw_resume`, so the resumer only sees `CoroutineState::Canceled`.
+
 ## `Listener` Design
 
 To enhance extension, we provide the `Listener` API, which notifies `Listener` whenever Coroutine state changes.
@@ -109,7 +114,7 @@ concurrency scenarios. `ThreadLocal` provides a new solution by providing indepe
 thread, thereby avoiding shared variable conflicts between multiple threads, ensuring thread safety, and improving
 program concurrency performance.
 
-In the coroutine environment, although the scheduled thread is single, due to the existence of the work steel mechanism,
+In the coroutine environment, although the scheduled thread is single, due to the existence of the work steal mechanism,
 coroutines may flow between multiple threads which makes `ThreadLocal` invalid. To solve this problem, we have to
 introduce `CoroutineLocal`. It's similar to `ThreadLocal`'s approach of providing replicas, but `CoroutineLocal` has
 upgraded the replicas to the coroutine level, which means each coroutine has its own local variables. These local

@@ -57,7 +57,7 @@ triggers:
 - Lint/doc：`cargo fmt --all -- --check`、`cargo clippy --all -- -D warnings`、`cargo clippy --all --all-features -- -D warnings`、`cargo doc --all`
 - 测试矩阵（`RUST_TEST_THREADS=1`，debug + `--release`）：
   - `core`/`open-coroutine`：`--features ci`
-  - `core`/`open-coroutine` no-default：`--no-default-features --features iocp,ci`
+  - `core`/`open-coroutine` no-default：`--no-default-features --features completion_io,ci`
   - preemptive 版：上述加 `preemptive`
 - 传 `-- --test-threads=1` 或导出 `RUST_TEST_THREADS=1`；**不要并行跑测试套件**（全局队列共享会互相干扰 flake）。
 - facade 的 `build.rs` 会内嵌 `cargo build` hook DLL 并拷贝；两个 facade build 并行会撞 DLL 文件锁（os error 32）—— 串行跑。

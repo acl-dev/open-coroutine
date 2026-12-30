@@ -353,7 +353,7 @@ pub(crate) fn publish_running(id: u64, since: u64) {
     let Some(slot) = Monitor::current_slot() else {
         return;
     };
-    if crate::coroutine::current_co().id != id {
+    if crate::coroutine::erasure::current_co().id != id {
         return;
     }
     slot.running_id.store(id, Ordering::Release);
@@ -365,7 +365,7 @@ pub(crate) fn publish_not_running(id: u64) {
     let Some(slot) = Monitor::current_slot() else {
         return;
     };
-    if crate::coroutine::current_co().id != id {
+    if crate::coroutine::erasure::current_co().id != id {
         return;
     }
     slot.running_id.store(0, Ordering::Release);
@@ -382,6 +382,6 @@ pub(crate) fn should_preempt_now() -> bool {
     let Some(slot) = Monitor::current_slot() else {
         return false;
     };
-    let running_id = crate::coroutine::current_co().id;
+    let running_id = crate::coroutine::erasure::current_co().id;
     running_id != 0 && slot.due_running_id(now()) == running_id
 }
