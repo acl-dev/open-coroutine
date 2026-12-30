@@ -135,7 +135,7 @@ macro_rules! impl_io_uring_read {
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
-                                    .saturating_add($crate::common::fd::recv_time_limit($fd))
+                                    .saturating_add($crate::common::fd::get_recv_time_limit($fd))
                             );
                             if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
@@ -226,7 +226,7 @@ macro_rules! impl_io_uring_write {
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
-                                    .saturating_add($crate::common::fd::send_time_limit($fd))
+                                    .saturating_add($crate::common::fd::get_send_time_limit($fd))
                             );
                             if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
@@ -310,7 +310,7 @@ macro_rules! impl_nio_read {
                     $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::common::fd::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
                 let mut r = -1;
                 while left_time > 0 {
                     r = self.inner.$syscall($fd, $($arg, )*);
@@ -322,7 +322,7 @@ macro_rules! impl_nio_read {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait read event
                         left_time = start_time
-                            .saturating_add($crate::common::fd::recv_time_limit($fd))
+                            .saturating_add($crate::common::fd::get_recv_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -377,7 +377,7 @@ macro_rules! impl_nio_read_buf {
                     $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::common::fd::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
                 let mut received = 0;
                 let mut r = -1;
                 while received < $len && left_time > 0 {
@@ -399,7 +399,7 @@ macro_rules! impl_nio_read_buf {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait read event
                         left_time = start_time
-                            .saturating_add($crate::common::fd::recv_time_limit($fd))
+                            .saturating_add($crate::common::fd::get_recv_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -455,7 +455,7 @@ macro_rules! impl_nio_read_iovec {
                     $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::common::fd::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
                 let vec = unsafe {
                     Vec::from_raw_parts(
                         $iov.cast_mut(),
@@ -515,7 +515,7 @@ macro_rules! impl_nio_read_iovec {
                         if error_kind == std::io::ErrorKind::WouldBlock {
                             //wait read event
                             left_time = start_time
-                                .saturating_add($crate::common::fd::recv_time_limit($fd))
+                                .saturating_add($crate::common::fd::get_recv_time_limit($fd))
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
@@ -584,7 +584,7 @@ macro_rules! impl_nio_write_buf {
                     $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::common::fd::send_time_limit($fd);
+                let mut left_time = $crate::common::fd::get_send_time_limit($fd);
                 let mut sent = 0;
                 let mut r = -1;
                 while sent < $len && left_time > 0 {
@@ -606,7 +606,7 @@ macro_rules! impl_nio_write_buf {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait write event
                         left_time = start_time
-                            .saturating_add($crate::common::fd::send_time_limit($fd))
+                            .saturating_add($crate::common::fd::get_send_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -662,7 +662,7 @@ macro_rules! impl_nio_write_iovec {
                     $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::common::fd::send_time_limit($fd);
+                let mut left_time = $crate::common::fd::get_send_time_limit($fd);
                 let vec = unsafe {
                     Vec::from_raw_parts(
                         $iov.cast_mut(),
@@ -714,7 +714,7 @@ macro_rules! impl_nio_write_iovec {
                         if error_kind == std::io::ErrorKind::WouldBlock {
                             //wait write event
                             left_time = start_time
-                                .saturating_add($crate::common::fd::send_time_limit($fd))
+                                .saturating_add($crate::common::fd::get_send_time_limit($fd))
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);

@@ -185,12 +185,12 @@ pub fn is_socket(fd: impl Into<SystemFd>) -> bool {
 
 /// Send timeout for `fd` in nanoseconds (`u64::MAX` when unset or not a socket).
 #[must_use]
-pub fn send_time_limit(fd: impl Into<SystemFd>) -> u64 {
+pub fn get_send_time_limit(fd: impl Into<SystemFd>) -> u64 {
     cached_time_limit(&SEND_TIME_LIMIT, fd.into(), platform::query_send_time_limit)
 }
 
 /// Receive timeout for `fd` in nanoseconds (`u64::MAX` when unset or not a socket).
 #[must_use]
-pub fn recv_time_limit(fd: impl Into<SystemFd>) -> u64 {
+pub fn get_recv_time_limit(fd: impl Into<SystemFd>) -> u64 {
     cached_time_limit(&RECV_TIME_LIMIT, fd.into(), platform::query_recv_time_limit)
 }
