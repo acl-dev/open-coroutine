@@ -282,6 +282,7 @@ mod tests {
         assert_eq!(SystemFd::from(42), fd);
     }
 
+    #[allow(trivial_numeric_casts)]
     #[cfg(windows)]
     #[test]
     fn system_fd_conversions() {
