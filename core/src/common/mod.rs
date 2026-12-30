@@ -10,6 +10,9 @@ pub mod ci;
 /// Constants.
 pub mod constants;
 
+/// Cross-platform file descriptor / handle description.
+pub mod fd;
+
 /// Check <https://www.rustwiki.org.cn/en/reference/introduction.html> for help information.
 pub(crate) mod macros;
 

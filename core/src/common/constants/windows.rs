@@ -15,7 +15,8 @@ use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Networking::WinSock::{
     FD_SET, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS, SOCKADDR, SOCKET,
-    TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAPOLLFD, WSAPROTOCOL_INFOW,
+    TIMEVAL, WINSOCK_SHUTDOWN_HOW, WINSOCK_SOCKET_TYPE, WSABUF, WSAEVENT, WSAPOLLFD,
+    WSAPROTOCOL_INFOW,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -126,6 +127,28 @@ impl_real_syscall!(
 impl_real_syscall!(
     windows_sys::Win32::Networking::WinSock,
     ioctlsocket(fd: SOCKET, cmd: i32, argp: *mut u32) -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    WSAIoctl(
+        s: SOCKET,
+        dwiocontrolcode: u32,
+        lpvinbuffer: *const c_void,
+        cbinbuffer: u32,
+        lpvoutbuffer: *mut c_void,
+        cboutbuffer: u32,
+        lpcbbytesreturned: *mut u32,
+        lpoverlapped: *mut OVERLAPPED,
+        lpcompletionroutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE,
+    ) -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    WSAEventSelect(s: SOCKET, heventobject: WSAEVENT, lnetworkevents: i32) -> i32
+);
+impl_real_syscall!(
+    windows_sys::Win32::Networking::WinSock,
+    WSADuplicateSocketW(s: SOCKET, dwprocessid: u32, lpprotocolinfo: *mut WSAPROTOCOL_INFOW) -> i32
 );
 impl_real_syscall!(
     windows_sys::Win32::Networking::WinSock,
