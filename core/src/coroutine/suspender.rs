@@ -56,7 +56,7 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
 
     /// Cancel the execution of the coroutine.
     ///
-    /// `value` is yielded while the coroutine is cancelled. The resumer never
+    /// `value` is yielded while the coroutine is canceled. The resumer never
     /// sees it — `raw_resume` reports `CoroutineState::Canceled` instead — so
     /// it only has to be a valid value of the coroutine's `Yield` type.
     pub fn cancel_with(&self, value: Yield) -> ! {
