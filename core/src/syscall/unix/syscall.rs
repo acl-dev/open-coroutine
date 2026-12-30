@@ -55,7 +55,7 @@ struct SigsetArgpack {
     clippy::unnecessary_cast
 )]
 #[must_use]
-pub extern "C-unwind" fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
+pub fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
     // SAFETY: every `next_arg` below reads exactly the argument slots
     // the kernel ABI declares for its `SYS_*` number — the same slots
     // `libc::syscall` would read — and the type is the one the routed
@@ -163,6 +163,28 @@ pub extern "C-unwind" fn syscall(number: c_long, mut args: VaList<'_>) -> c_long
             libc::SYS_socket => {
                 super::socket(args.next_arg(), args.next_arg(), args.next_arg()) as c_long
             }
+            libc::SYS_socketpair => super::socketpair(
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+            ) as c_long,
+            libc::SYS_dup => super::dup(args.next_arg()) as c_long,
+            // `dup2` has no syscall number on the unified-table arches —
+            // libc implements it on top of `dup3` there.
+            #[cfg(not(any(
+                target_arch = "aarch64",
+                target_arch = "csky",
+                target_arch = "riscv32",
+                target_arch = "riscv64",
+                target_arch = "loongarch64"
+            )))]
+            libc::SYS_dup2 => super::dup2(args.next_arg(), args.next_arg()) as c_long,
+            libc::SYS_dup3 => super::dup3(
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+            ) as c_long,
             libc::SYS_close => super::close(args.next_arg()) as c_long,
             libc::SYS_fsync => super::fsync(args.next_arg()) as c_long,
             #[cfg(not(any(

@@ -29,7 +29,7 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
         buf: *const c_void,
         len: size_t,
     ) -> ssize_t {
-        if !crate::syscall::is_socket(fd) {
+        if !crate::common::fd::is_socket(fd) {
             return RawWriteSyscall::default().write(fd, buf, len);
         }
         if crate::syscall::is_bypass() || crate::syscall::is_reentrant() {

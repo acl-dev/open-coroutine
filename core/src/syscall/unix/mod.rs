@@ -97,6 +97,9 @@ macro_rules! impl_io_uring {
                     } else {
                         $crate::syscall::reset_errno();
                     }
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.socket_result(syscall_result, $($arg, )*);
                     return syscall_result;
                 }
                 self.inner.$syscall($($arg, )*)
@@ -188,6 +191,9 @@ macro_rules! impl_io_uring_read {
                     } else {
                         $crate::syscall::reset_errno();
                     }
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.socket_result(syscall_result, $fd, $($arg, )*);
                     return syscall_result;
                 }
                 self.inner.$syscall($fd, $($arg, )*)
@@ -279,6 +285,9 @@ macro_rules! impl_io_uring_write {
                     } else {
                         $crate::syscall::reset_errno();
                     }
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.socket_result(syscall_result, $fd, $($arg, )*);
                     return syscall_result;
                 }
                 self.inner.$syscall($fd,  $($arg, )*)
@@ -287,6 +296,82 @@ macro_rules! impl_io_uring_write {
     }
 }
 
+/// NIO layer for accept-style syscalls: waits on the listening fd like
+/// `impl_nio_read!`, then records the newly created socket in `common::fd`.
+#[allow(unused_macros)]
+macro_rules! impl_nio_accept {
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident($fd: ident : $fd_type: ty, $($arg: ident : $arg_type: ty),*) -> $result: ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(
+                &self,
+                $fd: $fd_type,
+                $($arg: $arg_type),*
+            ) -> $result {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
+                    let r = self.inner.$syscall($fd, $($arg, )*);
+                    if r >= 0 {
+                        _ = $crate::common::fd::set_is_socket(r);
+                    }
+                    return r;
+                }
+                let blocking = $crate::syscall::is_blocking($fd);
+                if blocking {
+                    $crate::syscall::set_non_blocking($fd);
+                }
+                let start_time = $crate::common::now();
+                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut r = -1;
+                while left_time > 0 {
+                    r = self.inner.$syscall($fd, $($arg, )*);
+                    if r != -1 {
+                        $crate::syscall::reset_errno();
+                        break;
+                    }
+                    let error_kind = std::io::Error::last_os_error().kind();
+                    if error_kind == std::io::ErrorKind::WouldBlock {
+                        left_time = start_time
+                            .saturating_add($crate::syscall::recv_time_limit($fd))
+                            .saturating_sub($crate::common::now());
+                        let wait_time = std::time::Duration::from_nanos(left_time)
+                            .min($crate::common::constants::SLICE);
+                        if $crate::io::EventLoops::wait_read_event(
+                            $fd,
+                            Some(wait_time)
+                        ).is_err() {
+                            break;
+                        }
+                    } else if error_kind != std::io::ErrorKind::Interrupted {
+                        break;
+                    }
+                }
+                if blocking {
+                    $crate::syscall::set_blocking($fd);
+                }
+                if r >= 0 {
+                    _ = $crate::common::fd::set_is_socket(r);
+                }
+                r
+            }
+
+            fn socket_result(&self, result: $result, _: $fd_type $(, _: $arg_type)*) {
+                if result >= 0 {
+                    _ = $crate::common::fd::set_is_socket(result);
+                }
+            }
+        }
+    };
+}
+
+#[allow(unused_macros)]
 macro_rules! impl_nio_read {
     (
         $struct_name:ident, $trait_name: ident,
@@ -304,7 +389,7 @@ macro_rules! impl_nio_read {
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -371,7 +456,7 @@ macro_rules! impl_nio_read_buf {
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -449,7 +534,7 @@ macro_rules! impl_nio_read_iovec {
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -578,7 +663,7 @@ macro_rules! impl_nio_write_buf {
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -656,7 +741,7 @@ macro_rules! impl_nio_write_iovec {
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
                 let blocking = $crate::syscall::is_blocking($fd);
@@ -764,6 +849,7 @@ syscall_mod!(
 syscall_mod!(
     futex;
     syscall;
+    dup3;
     pread64;
     pwrite64;
     gettid;
@@ -797,6 +883,9 @@ syscall_mod!(
     abort;
     accept;
     close;
+    dup;
+    dup2;
+    socketpair;
     connect;
     listen;
     nanosleep;
@@ -948,17 +1037,7 @@ pub fn is_non_blocking(fd: c_int) -> bool {
     (flags & libc::O_NONBLOCK) != 0
 }
 
-/// Check if the file descriptor refers to a socket.
-/// Non-socket fds (regular files, pipes, etc.) don't support epoll-based
-/// event notification and should bypass the NIO (non-blocking I/O + event loop) path.
-#[must_use]
-pub fn is_socket(fd: c_int) -> bool {
-    unsafe {
-        let mut stat: libc::stat = std::mem::zeroed();
-        libc::fstat(fd, &raw mut stat) == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
-    }
-}
-
+/// Send timeout for `fd` in nanoseconds (`u64::MAX` when unset or not a socket).
 #[must_use]
 pub fn send_time_limit(fd: c_int) -> u64 {
     SEND_TIME_LIMIT.get(&fd).map_or_else(

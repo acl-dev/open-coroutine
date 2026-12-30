@@ -166,6 +166,18 @@ macro_rules! impl_unpreemptive_syscall {
 /// Declares a syscall trait: `trait XSyscall { fn name(&self, ..) -> ..; }`.
 #[allow(unused_macro_rules)]
 macro_rules! impl_trait {
+    // Diverging syscalls (`-> !`, e.g. `abort`): `!` is not allowed in
+    // parameter position on MSRV, and these never return, so they carry no
+    // `socket_result` hook.
+    (
+        $trait_name:ident,
+        $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> !
+    ) => {
+        trait $trait_name {
+            #[allow(clippy::too_many_arguments)]
+            fn $syscall(&self, $($arg: $arg_type),*) -> !;
+        }
+    };
     (
         $trait_name:ident,
         $syscall:ident($($arg:ident : $arg_type:ty),* $(,)?) -> $ret:ty
@@ -173,6 +185,14 @@ macro_rules! impl_trait {
         trait $trait_name {
             #[allow(clippy::too_many_arguments)]
             fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
+
+            /// Completion-IO layers (`io_uring`/`IOCP`) invoke this with the
+            /// async result before returning early, because that path bypasses
+            /// the NIO layer where fd metadata bookkeeping normally runs.
+            /// Arguments mirror the syscall's own parameters. Default no-op.
+            #[doc(hidden)]
+            #[allow(dead_code, clippy::too_many_arguments, unused_variables)]
+            fn socket_result(&self, _result: $ret, $($arg: $arg_type),*) {}
         }
     };
 }
