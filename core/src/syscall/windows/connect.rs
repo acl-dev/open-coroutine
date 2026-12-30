@@ -1,6 +1,6 @@
 use crate::common::now;
 use crate::io::EventLoops;
-use crate::common::fd::{is_blocking, set_blocking, set_non_blocking, send_time_limit};
+use crate::common::fd::{is_blocking, set_blocking, set_non_blocking, get_send_time_limit};
 use crate::syscall::{reset_errno, set_errno};
 use std::ffi::c_int;
 use std::io::Error;
@@ -35,7 +35,7 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
             set_non_blocking(fd);
         }
         let start_time = now();
-        let mut left_time = send_time_limit(fd);
+        let mut left_time = get_send_time_limit(fd);
         let mut r = self.inner.connect(fd, address, len);
         while left_time > 0 {
             if r == 0 {
@@ -46,7 +46,7 @@ impl<I: ConnectSyscall> ConnectSyscall for NioConnectSyscall<I> {
             if errno == Some(WSAEINPROGRESS) || errno == Some(WSAEALREADY) || errno == Some(WSAEWOULDBLOCK) {
                 //阻塞，直到写事件发生
                 left_time = start_time
-                    .saturating_add(send_time_limit(fd))
+                    .saturating_add(get_send_time_limit(fd))
                     .saturating_sub(now());
                 let wait_time = std::time::Duration::from_nanos(left_time)
                     .min(crate::common::constants::SLICE);

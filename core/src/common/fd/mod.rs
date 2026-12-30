@@ -4,9 +4,9 @@
 //! instance owns its own tables; hooked dispatch and its metadata helpers run
 //! in the same DLL instance.
 
-use dashmap::DashMap;
 #[cfg(windows)]
 use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use std::sync::LazyLock;
 
 #[cfg(unix)]
@@ -115,16 +115,20 @@ unsafe impl Sync for SystemFd {}
 // cache-first with a real-syscall fallback on a miss; `set_non_blocking` checks
 // the cached state before issuing the platform syscall and records the result.
 // Until the hooks cover every fd creation/mutation/close site, syscall detours
-// update these tables directly; once coverage is complete, hook-side recording
-// becomes the sole writer.
-#[cfg(windows)]
+// update these tables (via `set_*_time_limit` or directly); once coverage is
+// complete, hook-side recording becomes the sole writer.
+
+/// Cached sockets.
+pub static SOCKETS: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+
+/// Cached non-blocking state of sockets.
 pub static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
 
-pub static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
-    LazyLock::new(Default::default);
+/// Cached send timeout in nanoseconds (`u64::MAX` when unset).
+pub static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
 
-pub static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
-    LazyLock::new(Default::default);
+/// Cached receive timeout in nanoseconds (`u64::MAX` when unset).
+pub static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
 
 fn cached_time_limit(
     cache: &'static LazyLock<DashMap<SystemFd, u64>>,
@@ -148,9 +152,17 @@ fn cached_time_limit(
 /// # Panics
 /// if set fails.
 pub fn set_non_blocking(fd: impl Into<SystemFd>) {
+    let system_fd = fd.into();
+    if NON_BLOCKING.contains(&system_fd) {
+        return;
+    }
     assert!(
-        platform::set_non_blocking_flag(fd.into(), true),
+        platform::set_non_blocking_flag(system_fd, true),
         "set_non_blocking failed !"
+    );
+    assert!(
+        NON_BLOCKING.insert(system_fd),
+        "set_non_blocking cache failed !"
     );
 }
 
@@ -159,9 +171,17 @@ pub fn set_non_blocking(fd: impl Into<SystemFd>) {
 /// # Panics
 /// if set fails.
 pub fn set_blocking(fd: impl Into<SystemFd>) {
+    let system_fd = fd.into();
+    if !NON_BLOCKING.contains(&system_fd) {
+        return;
+    }
     assert!(
-        platform::set_non_blocking_flag(fd.into(), false),
+        platform::set_non_blocking_flag(system_fd, false),
         "set_blocking failed !"
+    );
+    assert!(
+        NON_BLOCKING.remove(&system_fd).is_some(),
+        "set_blocking cache failed !"
     );
 }
 
@@ -174,13 +194,19 @@ pub fn is_blocking(fd: impl Into<SystemFd>) -> bool {
 /// Whether `fd` is in non-blocking mode.
 #[must_use]
 pub fn is_non_blocking(fd: impl Into<SystemFd>) -> bool {
-    platform::is_non_blocking(fd.into())
+    NON_BLOCKING.contains(&fd.into())
 }
 
 /// Whether `fd` refers to a socket.
 #[must_use]
 pub fn is_socket(fd: impl Into<SystemFd>) -> bool {
-    platform::is_socket(fd.into())
+    SOCKETS.contains(&fd.into())
+}
+
+/// Mark the `fd` refers to a socket.
+#[must_use]
+pub fn set_is_socket(fd: impl Into<SystemFd>) -> bool {
+    SOCKETS.insert(fd.into())
 }
 
 /// Send timeout for `fd` in nanoseconds (`u64::MAX` when unset or not a socket).
@@ -193,4 +219,20 @@ pub fn get_send_time_limit(fd: impl Into<SystemFd>) -> u64 {
 #[must_use]
 pub fn get_recv_time_limit(fd: impl Into<SystemFd>) -> u64 {
     cached_time_limit(&RECV_TIME_LIMIT, fd.into(), platform::query_recv_time_limit)
+}
+
+/// Record an updated send timeout after a successful `setsockopt`.
+///
+/// # Panics
+/// if the cache already holds a send timeout for `fd`.
+pub fn set_send_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
+    assert!(SEND_TIME_LIMIT.insert(fd.into(), time_limit).is_none());
+}
+
+/// Record an updated receive timeout after a successful `setsockopt`.
+///
+/// # Panics
+/// if the cache already holds a receive timeout for `fd`.
+pub fn set_recv_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
+    assert!(RECV_TIME_LIMIT.insert(fd.into(), time_limit).is_none());
 }
