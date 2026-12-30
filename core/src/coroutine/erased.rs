@@ -115,6 +115,28 @@ pub(super) unsafe fn suspend_erased<Param, Yield, Return>(co: *const std::ffi::c
     let _ = suspender.suspend_with(value);
 }
 
+#[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+thread_local! {
+    /// Whether the cancel trampoline rewrote its saved link register
+    /// to an LSDA-covered call site, making `force_unwind` safe.
+    static CANCEL_UNWINDABLE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+pub(crate) fn mark_handler_cancel_unwindable() {
+    CANCEL_UNWINDABLE.set(true);
+}
+
+#[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+fn take_handler_cancel_unwindable() -> bool {
+    CANCEL_UNWINDABLE.replace(false)
+}
+
+#[cfg(not(all(unix, any(target_arch = "aarch64", target_arch = "x86_64"))))]
+fn take_handler_cancel_unwindable() -> bool {
+    false
+}
+
 /// Cancels the coroutine, yielding its cancellation value.
 ///
 /// The value is dropped by `raw_resume`, which reports
@@ -129,5 +151,6 @@ pub(super) unsafe fn cancel_erased<Param, Yield, Return>(co: *const std::ffi::c_
     let Some(suspender) = Suspender::<Param, Yield>::current() else {
         return;
     };
-    suspender.cancel_with_from_handler(value);
+    let unwindable = take_handler_cancel_unwindable();
+    suspender.cancel_with_origin(value, unwindable);
 }

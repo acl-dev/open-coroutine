@@ -79,12 +79,12 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
                                 any(target_os = "linux", target_os = "android"),
                                 target_arch = "aarch64",
                             ))] {
-                            let sp = u64::try_from(context.uc_mcontext.sp).expect("overflow");
+                            let sp = context.uc_mcontext.sp;
                         } else if #[cfg(all(
                             any(target_os = "linux", target_os = "android"),
                             target_arch = "arm",
                         ))] {
-                            let sp = u64::try_from(context.uc_mcontext.arm_sp).expect("overflow");
+                            let sp = u64::from(context.uc_mcontext.arm_sp);
                         } else if #[cfg(all(
                             any(target_os = "linux", target_os = "android"),
                             any(target_arch = "riscv64", target_arch = "riscv32"),
@@ -506,18 +506,15 @@ where
                 let current = self.state();
                 match current {
                     CoroutineState::Running => {
-                        if let Some(from_handler) = Suspender::<Yield, Param>::take_cancel() {
-                            // A cancel from inside the coroutine body
-                            // suspended at a real call site, so unwind now
-                            // while the resume-side context (`enter_co`,
+                        if let Some(should_unwind) = Suspender::<Yield, Param>::take_cancel() {
+                            // Unwind while the resume-side context (`enter_co`,
                             // `enter_current`) is still set up: destructors
                             // run and held resources (locks) are released.
-                            // A handler-delivered cancel suspended through
-                            // the trampoline's synthetic frame link —
-                            // unwinding it can hit a call-site gap and
-                            // abort, so it stays frozen until dropped
-                            // (BUGS.md B30).
-                            if !from_handler {
+                            // When the suspension link has no valid unwind
+                            // info (handler delivery without an LSDA-covered
+                            // call site), the coroutine stays frozen until
+                            // dropped (BUGS.md B30).
+                            if should_unwind {
                                 self.inner.force_unwind();
                             }
                             self.cancel()?;

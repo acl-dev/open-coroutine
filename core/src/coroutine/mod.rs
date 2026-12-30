@@ -23,11 +23,14 @@ pub mod listener;
 mod erased;
 #[cfg(feature = "preemptive")]
 pub(crate) use erased::suspend_current_for_preempt;
-// `current_co` is read by the monitor (preemptive) and the aarch64 unix
-// cancel trampoline; on other targets nothing references it.
+// `current_co` is read by the monitor (preemptive) and the aarch64/x86_64
+// unix cancel trampoline; on other targets nothing references it.
 pub(crate) use erased::cancel_current;
 use erased::cancel_erased;
-#[cfg(any(all(unix, target_arch = "aarch64"), feature = "preemptive"))]
+#[cfg(any(
+    all(unix, any(target_arch = "aarch64", target_arch = "x86_64")),
+    feature = "preemptive"
+))]
 pub(crate) use erased::current_co;
 use erased::{RunningCo, enter_co, exit_co, suspend_erased};
 
