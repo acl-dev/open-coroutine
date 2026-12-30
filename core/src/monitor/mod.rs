@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::io::{Error, ErrorKind};
 use std::mem::MaybeUninit;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -42,6 +42,12 @@ struct NotifySlot {
     /// it cannot be preempted, and the monitor must not signal the thread —
     /// otherwise the coroutine would be interrupted for nothing.
     has_value: AtomicBool,
+    /// Nesting depth of runtime critical sections (TLS `VecDeque` mutations)
+    /// that must not be interrupted into `suspend_with`.
+    critical_depth: AtomicU32,
+    /// Set while `on_preempt` is executing on this thread to block re-entrant
+    /// signals or nested Windows thread hijacks.
+    in_preempt: AtomicBool,
 }
 
 impl NotifySlot {
@@ -52,16 +58,20 @@ impl NotifySlot {
             running_since: AtomicU64::new(0),
             threshold_ns: AtomicU64::new(0),
             has_value: AtomicBool::new(false),
+            critical_depth: AtomicU32::new(0),
+            in_preempt: AtomicBool::new(false),
         }
     }
 
-    /// The id of the coroutine that may be preempted at `now`, or 0.
+    /// The id of the coroutine whose running span is due at `now` and not
+    /// inside a critical section, or 0.
     ///
-    /// A coroutine is due when it is `Running`, has a preemption value left,
-    /// and its continuous running span exceeded the published threshold —
-    /// the same predicate the monitor scans with and the preempt handler
-    /// re-verifies, so a stale signal can never preempt a fresh span.
-    fn due_running_id(&self, now: u64) -> u64 {
+    /// Does not check `in_preempt`, so `on_preempt` can call this while
+    /// holding its own [`PreemptGuard`].
+    fn is_due(&self, now: u64) -> u64 {
+        if self.critical_depth.load(Ordering::Acquire) != 0 {
+            return 0;
+        }
         let running_id = self.running_id.load(Ordering::Acquire);
         if running_id == 0 || !self.has_value.load(Ordering::Acquire) {
             return 0;
@@ -73,6 +83,17 @@ impl NotifySlot {
             return 0;
         }
         running_id
+    }
+
+    /// The id of the coroutine that the monitor may signal at `now`, or 0.
+    ///
+    /// Skips slots already executing `on_preempt` to avoid nested hijacks or
+    /// re-entrant signals.
+    fn due_running_id(&self, now: u64) -> u64 {
+        if self.in_preempt.load(Ordering::Acquire) {
+            return 0;
+        }
+        self.is_due(now)
     }
 }
 
@@ -90,8 +111,11 @@ impl NotifyChunk {
 }
 
 thread_local! {
-    /// The notify slot claimed by this thread; `usize::MAX` = not claimed yet.
-    static NOTIFY_SLOT: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// Cached pointer to this thread's claimed notify slot (immortal because
+    /// chunks are never freed). Caching the pointer directly keeps
+    /// `current_slot()` lock-free and async-signal-safe — it never touches
+    /// `BeanFactory` from `on_preempt`.
+    static NOTIFY_SLOT: Cell<*const NotifySlot> = const { Cell::new(std::ptr::null()) };
 }
 
 /// Enums used to describe monitor state
@@ -243,34 +267,29 @@ impl Monitor {
         })
     }
 
-    fn slot_at(&self, index: usize) -> Option<&NotifySlot> {
-        let ptr = self.notify_chunks[index / NOTIFY_CHUNK_SIZE].load(Ordering::Acquire);
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: same publication invariant as `notify_chunks`.
-        unsafe { &*ptr }.slots.get(index % NOTIFY_CHUNK_SIZE)
-    }
-
     /// The calling thread's notify slot, if it claimed one.
+    ///
+    /// Lock-free and async-signal-safe: only reads the cached TLS pointer.
     fn current_slot() -> Option<&'static NotifySlot> {
-        let index = NOTIFY_SLOT.with(Cell::get);
-        if index == usize::MAX {
-            return None;
+        let ptr = NOTIFY_SLOT.try_with(Cell::get).ok()?;
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: chunks are published via CAS and never freed, so a
+            // claimed slot pointer remains valid for the process lifetime.
+            Some(unsafe { &*ptr })
         }
-        Self::get_instance().slot_at(index)
     }
 
-    /// Returns this thread's notify slot index, claiming a free slot on first
-    /// use. A thread runs at most one coroutine at a time, so one slot per
-    /// thread is sufficient; the TLS index is cached for subsequent submits.
-    fn claim_slot(instance: &Self) -> std::io::Result<usize> {
-        let cached = NOTIFY_SLOT.with(Cell::get);
-        if cached != usize::MAX {
-            return Ok(cached);
+    /// Claims a free slot for this thread on first use and caches its pointer
+    /// in TLS. A thread runs at most one coroutine at a time, so one slot per
+    /// thread is sufficient.
+    fn claim_slot(instance: &Self) -> std::io::Result<&'static NotifySlot> {
+        if let Some(slot) = Self::current_slot() {
+            return Ok(slot);
         }
         let thread = crate::signal::current_thread_id();
-        for (c, chunk_ptr) in instance.notify_chunks.iter().enumerate() {
+        for chunk_ptr in &instance.notify_chunks {
             let mut ptr = chunk_ptr.load(Ordering::Acquire);
             if ptr.is_null() {
                 let raw = Box::into_raw(Box::new(NotifyChunk::new()));
@@ -291,15 +310,14 @@ impl Monitor {
             // SAFETY: `ptr` is either freshly published by this CAS or was
             // already published; chunks are never freed.
             let chunk = unsafe { &*ptr };
-            for (i, slot) in chunk.slots.iter().enumerate() {
+            for slot in &chunk.slots {
                 if slot
                     .thread
                     .compare_exchange(0, thread, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok()
                 {
-                    let index = c * NOTIFY_CHUNK_SIZE + i;
-                    NOTIFY_SLOT.with(|cached| cached.set(index));
-                    return Ok(index);
+                    NOTIFY_SLOT.with(|cached| cached.set(std::ptr::from_ref(slot)));
+                    return Ok(slot);
                 }
             }
         }
@@ -372,16 +390,162 @@ pub(crate) fn publish_not_running(id: u64) {
     slot.running_since.store(0, Ordering::Release);
 }
 
+/// RAII guard marking a runtime critical section on the calling thread.
+///
+/// While at least one guard is live, the monitor skips signalling this thread
+/// and `should_preempt_now()` returns `false`, preventing `on_preempt` from
+/// observing or mutating a half-updated TLS `VecDeque`.
+pub(crate) struct CriticalGuard(Option<&'static NotifySlot>);
+
+impl Drop for CriticalGuard {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0 {
+            let _ = slot.critical_depth.fetch_sub(1, Ordering::Release);
+        }
+    }
+}
+
+/// Enter a preemption-unsafe runtime critical section on the calling thread.
+#[must_use]
+pub(crate) fn enter_critical() -> CriticalGuard {
+    let slot = Monitor::current_slot();
+    if let Some(slot) = slot {
+        let _ = slot.critical_depth.fetch_add(1, Ordering::AcqRel);
+    }
+    CriticalGuard(slot)
+}
+
+/// RAII guard held for the active portion of `on_preempt`.
+///
+/// Blocks re-entrant `SIGURG` delivery (after `unblock_signal`) and nested
+/// Windows thread hijacks until `on_preempt` either returns or publishes
+/// `has_value = false` and calls [`Self::release`] right before switching out.
+pub(crate) struct PreemptGuard(&'static NotifySlot);
+
+impl PreemptGuard {
+    /// Release the in-preempt marker before transferring control away via
+    /// `suspend_with`. Call only after [`publish_no_value`] has cleared
+    /// `has_value` so a subsequent signal cannot preempt the outgoing switch.
+    pub(crate) fn release(self) {
+        drop(self);
+    }
+}
+
+impl Drop for PreemptGuard {
+    fn drop(&mut self) {
+        self.0.in_preempt.store(false, Ordering::Release);
+    }
+}
+
+/// Attempt to claim the calling thread's `in_preempt` guard.
+///
+/// Returns `None` if this thread has no notify slot or is already executing
+/// `on_preempt`.
+pub(crate) fn try_enter_preempt() -> Option<PreemptGuard> {
+    let slot = Monitor::current_slot()?;
+    slot.in_preempt
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .ok()
+        .map(|_| PreemptGuard(slot))
+}
+
+/// Defer preemption of the currently running coroutine by one fresh threshold.
+///
+/// Used when `on_preempt` must skip (e.g. `std::thread::panicking()`): without
+/// advancing `running_since`, the monitor would re-interrupt every 1 ms and
+/// immediately force-switch on the first instruction after `catch_unwind`.
+pub(crate) fn defer_preempt() {
+    let Some(slot) = Monitor::current_slot() else {
+        return;
+    };
+    if slot.running_id.load(Ordering::Acquire) != 0 {
+        slot.running_since.store(now(), Ordering::Release);
+    }
+}
+
 /// Whether the coroutine running on this thread may be preempted now.
 ///
 /// True when the running coroutine takes part in preemption, it is `Running`,
-/// and the monitor already waited for its threshold. The check is
-/// type-agnostic: the slot only holds plain counters, never a coroutine
-/// pointer.
+/// the thread is not in a critical section, and the monitor already waited for
+/// its threshold. Called from `on_preempt` while holding [`PreemptGuard`].
 pub(crate) fn should_preempt_now() -> bool {
     let Some(slot) = Monitor::current_slot() else {
         return false;
     };
     let running_id = crate::coroutine::erasure::current_co().id;
-    running_id != 0 && slot.due_running_id(now()) == running_id
+    running_id != 0 && slot.is_due(now()) == running_id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn critical_guard_blocks_preempt() -> std::io::Result<()> {
+        let slot = Monitor::claim_slot(Monitor::get_instance())?;
+        let co_id = 42;
+        slot.threshold_ns.store(0, Ordering::Release);
+        slot.has_value.store(true, Ordering::Release);
+        slot.running_id.store(co_id, Ordering::Release);
+        slot.running_since.store(1, Ordering::Release);
+        assert_eq!(slot.due_running_id(now()), co_id);
+        {
+            let _guard = enter_critical();
+            assert_eq!(slot.due_running_id(now()), 0);
+            assert_eq!(slot.is_due(now()), 0);
+            {
+                let _nested = enter_critical();
+                assert_eq!(slot.is_due(now()), 0);
+            }
+            assert_eq!(slot.is_due(now()), 0);
+        }
+        assert_eq!(slot.due_running_id(now()), co_id);
+        slot.running_id.store(0, Ordering::Release);
+        slot.running_since.store(0, Ordering::Release);
+        slot.has_value.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    #[test]
+    fn try_enter_preempt_prevents_reentry() -> std::io::Result<()> {
+        let slot = Monitor::claim_slot(Monitor::get_instance())?;
+        let co_id = 43;
+        slot.threshold_ns.store(0, Ordering::Release);
+        slot.has_value.store(true, Ordering::Release);
+        slot.running_id.store(co_id, Ordering::Release);
+        slot.running_since.store(1, Ordering::Release);
+        {
+            let guard = try_enter_preempt().expect("first preempt entry should succeed");
+            assert_eq!(slot.due_running_id(now()), 0);
+            assert_eq!(slot.is_due(now()), co_id);
+            assert!(try_enter_preempt().is_none());
+            guard.release();
+        }
+        assert_eq!(slot.due_running_id(now()), co_id);
+        assert!(try_enter_preempt().is_some());
+        slot.running_id.store(0, Ordering::Release);
+        slot.running_since.store(0, Ordering::Release);
+        slot.has_value.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    #[test]
+    fn defer_preempt_resets_running_since() -> std::io::Result<()> {
+        let slot = Monitor::claim_slot(Monitor::get_instance())?;
+        let co_id = 44;
+        slot.threshold_ns.store(
+            u64::try_from(Duration::from_secs(60).as_nanos()).unwrap(),
+            Ordering::Release,
+        );
+        slot.has_value.store(true, Ordering::Release);
+        slot.running_id.store(co_id, Ordering::Release);
+        slot.running_since.store(1, Ordering::Release);
+        assert_eq!(slot.due_running_id(now()), co_id);
+        defer_preempt();
+        assert_eq!(slot.due_running_id(now()), 0);
+        slot.running_id.store(0, Ordering::Release);
+        slot.running_since.store(0, Ordering::Release);
+        slot.has_value.store(false, Ordering::Release);
+        Ok(())
+    }
 }

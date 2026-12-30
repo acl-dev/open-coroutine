@@ -24,6 +24,8 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
 
     /// Delay the execution of the coroutine with an arg until `timestamp`.
     pub fn until_with(&self, arg: Yield, timestamp: u64) -> Param {
+        #[cfg(feature = "preemptive")]
+        let guard = crate::monitor::enter_critical();
         TIMESTAMP.with(|s| unsafe {
             s.as_ptr()
                 .as_mut()
@@ -35,10 +37,14 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
                 })
                 .push_front(timestamp);
         });
+        #[cfg(feature = "preemptive")]
+        drop(guard);
         self.suspend_with(arg)
     }
 
     pub(crate) fn timestamp() -> u64 {
+        #[cfg(feature = "preemptive")]
+        let _guard = crate::monitor::enter_critical();
         TIMESTAMP
             .with(|s| unsafe {
                 s.as_ptr()
@@ -60,6 +66,8 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
     /// sees it — `raw_resume` reports `CoroutineState::Canceled` instead — so
     /// it only has to be a valid value of the coroutine's `Yield` type.
     pub fn cancel_with(&self, value: Yield) -> ! {
+        #[cfg(feature = "preemptive")]
+        let guard = crate::monitor::enter_critical();
         CANCEL.with(|s| unsafe {
             s.as_ptr()
                 .as_mut()
@@ -71,11 +79,15 @@ impl<Param, Yield> Suspender<'_, Param, Yield> {
                 })
                 .push_front(true);
         });
+        #[cfg(feature = "preemptive")]
+        drop(guard);
         _ = self.suspend_with(value);
         unreachable!()
     }
 
     pub(crate) fn is_cancel() -> bool {
+        #[cfg(feature = "preemptive")]
+        let _guard = crate::monitor::enter_critical();
         CANCEL
             .with(|s| unsafe {
                 s.as_ptr()
@@ -190,6 +202,8 @@ mod korosensei {
         /// preempt/cancel handler, invisible to the compiler, so `&self` could be
         /// stored pointing at an uninitialized slot.
         pub(crate) fn init_current(current: &Self) {
+            #[cfg(feature = "preemptive")]
+            let _guard = crate::monitor::enter_critical();
             SUSPENDER.with(|s| unsafe {
                 s.as_ptr()
                     .as_mut()
@@ -210,6 +224,8 @@ mod korosensei {
         #[must_use]
         #[allow(unreachable_pub)]
         pub fn current<'current>() -> Option<Suspender<'current, Param, Yield>> {
+            #[cfg(feature = "preemptive")]
+            let _guard = crate::monitor::enter_critical();
             SUSPENDER
                 .try_with(|s| unsafe {
                     s.as_ptr()
@@ -231,6 +247,8 @@ mod korosensei {
 
         /// Clean the current.
         pub(crate) fn clean_current() {
+            #[cfg(feature = "preemptive")]
+            let _guard = crate::monitor::enter_critical();
             _ = SUSPENDER.try_with(|s| unsafe {
                 _ = s
                     .as_ptr()
