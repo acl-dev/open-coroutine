@@ -5,6 +5,14 @@ pub(super) extern "C" fn on_preempt(
     _siginfo: *mut libc::siginfo_t,
     _context: *mut std::ffi::c_void,
 ) {
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Suspending a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
     //只抢占处于Running状态的协程。
     // The monitor only signals a coroutine that is `Running` and has been so
     // for longer than the span's threshold; this check closes the remaining
@@ -14,15 +22,7 @@ pub(super) extern "C" fn on_preempt(
     if !crate::monitor::should_preempt_now() {
         return;
     }
-    // Panic bookkeeping is thread-global, while coroutines share a thread.
-    // Suspending a coroutine from inside its panic hook or unwind switches
-    // back to the scheduler, which then runs other coroutines while this
-    // thread is still marked panicking — a second panic there aborts the
-    // process ("panicked while processing panic").
-    if std::thread::panicking() {
-        return;
-    }
     //删除对SIGURG信号的屏蔽，使信号处理函数即使在处理中，也可以再次进入信号处理函数
     unblock_signal(Signal::Preempt).expect("Failed to remove SIGURG signal mask!");
-    crate::coroutine::suspend_current_for_preempt();
+    crate::coroutine::erasure::suspend_current_for_preempt();
 }

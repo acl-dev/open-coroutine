@@ -16,7 +16,7 @@ problem of getting stuck in syscall, we introduce hook, which automatically susp
 allow other coroutines to execute.
 
 This brings a new problem, the `preemptive` feature will send a large number of signals `which can interrupt the running
-syscall`. In addition, most user code does not handle signals, if they directly use `open-routine-core` and enabling the
+syscall`. In addition, most user code does not handle signals, if they directly use `open-coroutine-core` and enabling the
 preemptive feature will lead to `catastrophic consequences`.
 
 ## What is hook?

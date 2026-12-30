@@ -21,8 +21,8 @@ Guidance for AI agents working in this repository.
   - `cargo +nightly clippy --all --all-features -- -D warnings` (CI gates on
     this — plain clippy without `-D warnings` misses what CI rejects)
   - `cargo +nightly test --all --all-features`
-  - `cargo +nightly test -p open-coroutine-core --features iocp` (core unit tests)
-- Feature flags: `io_uring` (Linux), `iocp` (Windows), `completion_io` (both), `ci` (CI test mode), `io`, `preemptive`, `log`, `syscall`, `korosensei` (internal).
+  - `cargo +nightly test -p open-coroutine-core --features completion_io` (core unit tests)
+- Feature flags: `completion_io` (`io_uring` on Linux, IOCP on Windows), `ci` (CI test mode), `io`, `preemptive`, `log`, `syscall`, `korosensei` (internal).
 
 ### CI test matrix (`.github/workflows/ci.sh`, `ci-preemptive.sh`)
 
@@ -30,15 +30,15 @@ CI does **not** use `--all-features`. Per target it runs, in both debug and
 `--release`, with `RUST_TEST_THREADS=1` and `RUST_BACKTRACE=1`:
 
 - `core` and `open-coroutine`: `--features ci`
-- Linux `x86_64-unknown-linux-gnu` additionally: `--no-default-features --features io_uring,ci`
-- Windows additionally: `--no-default-features --features iocp,ci`
+- Linux `x86_64-unknown-linux-gnu` additionally: `--no-default-features --features completion_io,ci`
+- Windows additionally: `--no-default-features --features completion_io,ci`
 
 `ci-preemptive.sh` repeats the same matrix with `preemptive` added to the
-feature set (e.g. `--no-default-features --features iocp,preemptive,ci` on
+feature set (e.g. `--no-default-features --features completion_io,preemptive,ci` on
 Windows). This is the step that currently fails on master — see BUGS.md B1.
 
 When touching platform backends, replicate the matching row locally — e.g. on
-Windows run `cargo +nightly test --no-default-features --features iocp,ci`
+Windows run `cargo +nightly test --no-default-features --features completion_io,ci`
 for both `core` and `open-coroutine` packages, debug and release.
 
 Locally, either export `RUST_TEST_THREADS=1` or pass `-- --test-threads=1`.

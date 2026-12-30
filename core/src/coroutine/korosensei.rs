@@ -463,17 +463,18 @@ where
         // so those borrows outlive the coroutine.
         let inner = unsafe {
             corosensei::Coroutine::with_stack_unchecked(stack, move |y, p| {
-                catch!(
+                let result = catch!(
                     move || {
                         let suspender = Suspender::new(y);
                         Suspender::<Param, Yield>::init_current(&suspender);
-                        let r = f(&suspender, p);
-                        Suspender::<Param, Yield>::clean_current();
-                        r
+                        f(&suspender, p)
                     },
                     format!("coroutine {co_name} failed without message"),
                     co_name
-                )
+                );
+                // make sure clean
+                Suspender::<Param, Yield>::clean_current();
+                result
             })
         };
         let mut hasher = DefaultHasher::new();

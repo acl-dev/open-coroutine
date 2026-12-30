@@ -64,8 +64,9 @@ value)` resumes with a preemption threshold and the value the coroutine yields w
 resumed through `Coroutine::resume_with` keeps the preemption value it already has and is therefore only preemptible
 while that value is not consumed; a fresh coroutine has none and is not preempted.
 
-A coroutine's `Param`, `Yield` and `Return` may be any type — preemption and cancellation go through type-erased
-entries generated in the coroutine's own monomorphization, so no coroutine pointer is ever cast to a concrete type.
+A coroutine's `Param`, `Yield` and `Return` may be any type — `coroutine::erasure` publishes a type-erased handle
+whose suspend/cancel shims are generated in the coroutine's own monomorphization, so no coroutine pointer is ever cast
+to a concrete type from the signal handler.
 
 ```rust,no_run
 use open_coroutine_core::co;
@@ -100,7 +101,7 @@ allows other coroutines to execute.
 
 ## What is monitor?
 
-The `monitor` is a module of open-routine-core that implements the `preemptive` feature, which allows the coroutine to
+The `monitor` is a module of open-coroutine-core that implements the `preemptive` feature, which allows the coroutine to
 be preempted when it has been running for a long time.
 
 ## How it works
@@ -110,17 +111,17 @@ sequenceDiagram
     actor User Thread
     participant Coroutine
     participant Monitor Thread
-    User Thread ->>+ Coroutine: Coroutine::resume_with(threshold)
+    User Thread ->>+ Coroutine: Coroutine::resume_with_preempt_after(arg, threshold, value)
     Coroutine ->> Monitor Thread: publish the threshold and whether it can be preempted
     Coroutine ->> Coroutine: The coroutine state changes to Running
     Coroutine ->> Monitor Thread: publish running(coroutine id, the moment it entered Running)
     loop scan every 1ms
         alt The coroutine is Running and exceeded the threshold
-            Monitor Thread ->>+ User Thread: libc::pthread_kill
-            User Thread ->>+ User Thread: libc::pthread_sigmask
-            User Thread ->>+ Coroutine: suspend the coroutine, see on_preempt
+            Monitor Thread ->>+ User Thread: send preempt signal (Unix: pthread_kill; Windows: thread hijack)
+            User Thread ->>+ User Thread: unblock signal, check should_preempt_now
+            User Thread ->>+ Coroutine: suspend via erasure::suspend_current_for_preempt (on_preempt)
             Coroutine ->> User Thread: coroutine has been preempted
-        else The coroutine state changes to Syscall/Suspend/Complete/Error
+        else The coroutine state changes to Syscall/Suspend/Canceled/Complete/Error
             Coroutine ->> Monitor Thread: publish not_running
             Monitor Thread ->> Monitor Thread: no more signals for this thread
         end

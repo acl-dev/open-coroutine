@@ -16,16 +16,16 @@ English | [中文](README_ZH.md)
 ## 🚀 Features
 
 - [x] Preemptive: even if the coroutine enters a dead loop, it can still be seized,
-  see [example](https://github.com/loongs-zhang/open-coroutine/blob/master/open-coroutine/examples/preemptive.rs);
+  see [example](https://github.com/acl-dev/open-coroutine/blob/master/open-coroutine/examples/preemptive.rs);
 - [x] Hook: you are free to use most of the slow syscall in coroutine, see supported syscall
   on [unix](https://github.com/acl-dev/open-coroutine/blob/master/hook/src/syscall/unix.rs)/[windows](https://github.com/acl-dev/open-coroutine/blob/master/hook/src/syscall/windows.rs);
 - [x] Scalable: the size of the coroutine stack supports unlimited expansion without the cost of copying stack, and
   immediately shrinks to the original size after use,
-  see [example](https://github.com/loongs-zhang/open-coroutine/blob/master/open-coroutine/examples/scalable_stack.rs);
-- [x] io_uring(`only in linux`): supports and is compatible with io_uring in terms of local file IO and network IO. If
-  it's not supported on your system, it will fall back to non-blocking IO;
-- [x] IOCP(`only in windows`): overlapped socket IO on Windows via IOCP — currently `accept`/`WSAAccept`;
-  other socket IO falls back to non-blocking IO;
+  see [example](https://github.com/acl-dev/open-coroutine/blob/master/open-coroutine/examples/scalable_stack.rs);
+- [x] `completion_io` (`Linux`): io_uring backend for local file and network IO; falls back to non-blocking IO when
+  io_uring is unavailable;
+- [x] `completion_io` (`Windows`): overlapped socket IO via IOCP — `accept`/`WSAAccept`/`recv`/`send`/`WSARecv`/`WSASend`;
+  `connect`, file IO and `select`/`WSAPoll` fall back to non-blocking IO;
 - [x] Priority: support custom task priority, note that coroutine priority is not open to users;
 - [x] Work Steal: internally using a lock free work steal queue;
 - [x] Compatibility: the implementation of open-coroutine is no async, but it is compatible with async, which means you
@@ -138,7 +138,7 @@ fn main() {
 
 ## 🛠 Build & Test
 
-open-coroutine builds on **stable** Rust (edition 2024, MSRV 1.89) — no
+open-coroutine builds on **stable** Rust (edition 2024, MSRV 1.99) — no
 nightly features are used. The commands below pin `+nightly` to match the CI
 lint/format toolchain; plain `cargo` works as well.
 
@@ -158,12 +158,10 @@ The `open-coroutine-hook` cdylib is compiled and staged automatically by the
 
 Optional features (see `open-coroutine/Cargo.toml` for the full list):
 
-| feature         | platform      | description                                  |
-| --------------- | ------------- | -------------------------------------------- |
-| `io_uring`      | Linux         | io_uring backend for file & socket IO        |
-| `iocp`          | Windows       | IOCP backend for overlapped socket IO        |
-| `completion_io` | Linux/Windows | enables both `io_uring` and `iocp`           |
-| `ci`            | all           | internal CI test mode, not for downstream use |
+| feature         | platform      | description                                            |
+| --------------- | ------------- | ------------------------------------------------------ |
+| `completion_io` | Linux/Windows | `io_uring` (Linux) / IOCP (Windows) completion backend |
+| `ci`            | all           | internal CI test mode, not for downstream use           |
 
 ## 🪶 Advanced Usage
 
@@ -238,6 +236,7 @@ fn main() {
 - [Work Steal Overview](core/docs/en/work-steal.md)
 - [Ordered Work Steal Overview](core/docs/en/ordered-work-steal.md)
 - [Coroutine Pool Overview](core/docs/en/coroutine-pool.md)
+- [Syscall Dispatch Overview](core/docs/en/syscall.md)
 - [Hook Overview](hook/docs/en/hook.md)
 
 [Old Docs Here](https://github.com/acl-dev/open-coroutine-docs)

@@ -68,11 +68,11 @@ fn main() -> std::io::Result<()> {
 ## open-coroutine中的状态
 
 ```text
-           Ready
-        ↗    ↓
-Suspend ← Running ⇄ Syscall
-           ↙   ↘
-      Complete Error
+                Ready
+             ↗    ↓
+    Suspend ← Running ⇄ Syscall
+              ↙   ↓   ↘
+       Complete Error Canceled
 ```
 
 在open-coroutine中，创建的协程处于`Ready`状态，一旦调用`Coroutine::resume_with`方法，状态将从`Ready`变为`Running`。之后，协程可能会通过`Suspender::suspend_with`挂起，状态将从`Running`变为`Suspend`，`Suspend`状态还会记录可以被唤醒的时间戳，单位为纳秒。
@@ -81,9 +81,9 @@ Suspend ← Running ⇄ Syscall
 
 当协程成功完成时，状态将从`Running`变为`Complete`。如果在协程执行过程中发生panic且用户未处理该panic，状态将从`Running`变为`Error`同时记录panic信息。
 
-## `Listener` 设计
+当协程被取消时，状态将从`Running`变为`Canceled`。协程内部可通过`Suspender::cancel_with(value)`取消；外部取消（Unix为SIGVTALRM，Windows为线程劫持）需在协程首次恢复前用`Coroutine::set_cancel_yield(value)`写入合法的`Yield`值。取消让出值由`raw_resume`丢弃，因此恢复方只会看到`CoroutineState::Canceled`。
 
-To enhance extension, we provide the `Listener` API, which notifies `Listener` whenever Coroutine state changes.
+## `Listener` 设计
 
 为了增强扩展性，我们提供了`Listener`API，每当协程状态发生变化时，都会通知`Listener`。
 
