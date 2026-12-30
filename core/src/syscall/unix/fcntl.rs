@@ -76,9 +76,9 @@ impl FcntlSyscall for RawFcntlSyscall {
                     (*crate::common::constants::unix::fcntl)(fd, cmd, arg)
                 }
                 #[cfg(any(target_os = "linux", target_os = "android"))]
-                libc::F_OFD_GETLK
-                | libc::F_OFD_SETLK
-                | libc::F_OFD_SETLKW
+                libc::F_OFD_GETLK_EX
+                | libc::F_OFD_SETLK_EX
+                | libc::F_OFD_SETLKW_EX
                 | _EX => {
                     let arg: *mut std::ffi::c_void = args.next_arg();
                     (*crate::common::constants::unix::fcntl)(fd, cmd, arg)
