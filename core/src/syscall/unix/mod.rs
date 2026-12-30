@@ -1,6 +1,8 @@
-use dashmap::DashMap;
+pub use crate::common::fd::{
+    is_blocking, is_non_blocking, is_socket, recv_time_limit, send_time_limit, set_blocking,
+    set_non_blocking,
+};
 use std::ffi::c_int;
-use std::sync::LazyLock;
 
 macro_rules! impl_syscall2 {
     (
@@ -854,10 +856,6 @@ syscall_mod!(
     getpid;
 );
 
-static SEND_TIME_LIMIT: LazyLock<DashMap<c_int, u64>> = LazyLock::new(Default::default);
-
-static RECV_TIME_LIMIT: LazyLock<DashMap<c_int, u64>> = LazyLock::new(Default::default);
-
 unsafe extern "C" {
     #[cfg(not(any(target_os = "dragonfly", target_os = "vxworks")))]
     #[cfg_attr(
@@ -902,133 +900,4 @@ pub fn reset_errno() {
 
 pub fn set_errno(errno: c_int) {
     unsafe { errno_location().write(errno) }
-}
-
-/// # Panics
-/// if set fails.
-pub fn set_non_blocking(fd: c_int) {
-    assert!(set_non_blocking_flag(fd, true), "set_non_blocking failed !");
-}
-
-/// # Panics
-/// if set fails.
-pub fn set_blocking(fd: c_int) {
-    assert!(set_non_blocking_flag(fd, false), "set_blocking failed !");
-}
-
-fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return false;
-    }
-    unsafe {
-        libc::fcntl(
-            fd,
-            libc::F_SETFL,
-            if on {
-                flags | libc::O_NONBLOCK
-            } else {
-                flags & !libc::O_NONBLOCK
-            },
-        ) == 0
-    }
-}
-
-#[must_use]
-pub fn is_blocking(fd: c_int) -> bool {
-    !is_non_blocking(fd)
-}
-
-#[must_use]
-pub fn is_non_blocking(fd: c_int) -> bool {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return false;
-    }
-    (flags & libc::O_NONBLOCK) != 0
-}
-
-/// Check if the file descriptor refers to a socket.
-/// Non-socket fds (regular files, pipes, etc.) don't support epoll-based
-/// event notification and should bypass the NIO (non-blocking I/O + event loop) path.
-#[must_use]
-pub fn is_socket(fd: c_int) -> bool {
-    unsafe {
-        let mut stat: libc::stat = std::mem::zeroed();
-        libc::fstat(fd, &raw mut stat) == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFSOCK
-    }
-}
-
-#[must_use]
-pub fn send_time_limit(fd: c_int) -> u64 {
-    SEND_TIME_LIMIT.get(&fd).map_or_else(
-        || unsafe {
-            let mut tv: libc::timeval = std::mem::zeroed();
-            let mut len = libc::socklen_t::try_from(size_of::<libc::timeval>()).expect("overflow");
-            if libc::getsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_SNDTIMEO,
-                std::ptr::from_mut(&mut tv).cast(),
-                &raw mut len,
-            ) == -1
-            {
-                let error = std::io::Error::last_os_error();
-                if Some(libc::ENOTSOCK) == error.raw_os_error() {
-                    // not a socket
-                    return u64::MAX;
-                }
-                panic!("getsockopt failed: {error}");
-            }
-            let time_limit = get_time_limit(&tv);
-            assert!(SEND_TIME_LIMIT.insert(fd, time_limit).is_none());
-            time_limit
-        },
-        |v| *v.value(),
-    )
-}
-
-#[must_use]
-pub fn recv_time_limit(fd: c_int) -> u64 {
-    RECV_TIME_LIMIT.get(&fd).map_or_else(
-        || unsafe {
-            let mut tv: libc::timeval = std::mem::zeroed();
-            let mut len = libc::socklen_t::try_from(size_of::<libc::timeval>()).expect("overflow");
-            if libc::getsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_RCVTIMEO,
-                std::ptr::from_mut(&mut tv).cast(),
-                &raw mut len,
-            ) == -1
-            {
-                let error = std::io::Error::last_os_error();
-                if Some(libc::ENOTSOCK) == error.raw_os_error() {
-                    // not a socket
-                    return u64::MAX;
-                }
-                panic!("getsockopt failed: {error}");
-            }
-            let time_limit = get_time_limit(&tv);
-            assert!(RECV_TIME_LIMIT.insert(fd, time_limit).is_none());
-            time_limit
-        },
-        |v| *v.value(),
-    )
-}
-
-pub(crate) fn get_time_limit(tv: &libc::timeval) -> u64 {
-    let mut time_limit = u64::try_from(tv.tv_sec)
-        .expect("overflow")
-        .saturating_mul(1_000_000_000)
-        .saturating_add(
-            u64::try_from(tv.tv_usec)
-                .expect("overflow")
-                .saturating_mul(1_000),
-        );
-    if 0 == time_limit {
-        // 取消超时
-        time_limit = u64::MAX;
-    }
-    time_limit
 }

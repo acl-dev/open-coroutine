@@ -1,4 +1,4 @@
-use crate::syscall::windows::NON_BLOCKING;
+use crate::common::fd::set_non_blocking_cache;
 use std::ffi::{c_int, c_uint};
 use windows_sys::Win32::Networking::WinSock::SOCKET;
 
@@ -25,11 +25,7 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
     ) -> c_int {
         let r = self.inner.ioctlsocket(fd, cmd, argp);
         if 0 == r {
-            if 0 == unsafe { *argp } {
-                _ = NON_BLOCKING.remove(&fd);
-            } else {
-                _ = NON_BLOCKING.insert(fd);
-            }
+            set_non_blocking_cache(fd, 0 != unsafe { *argp });
         }
         r
     }

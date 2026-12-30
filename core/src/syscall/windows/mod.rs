@@ -1,8 +1,6 @@
-use dashmap::{DashMap, DashSet};
-use std::ffi::c_int;
-use std::sync::LazyLock;
-use windows_sys::Win32::Networking::WinSock::{
-    SO_RCVTIMEO, SO_SNDTIMEO, SO_TYPE, SOCKET, SOL_SOCKET, WSAENOTSOCK, getsockopt,
+pub use crate::common::fd::{
+    is_blocking, is_non_blocking, is_socket, recv_time_limit, send_time_limit, set_blocking,
+    set_non_blocking,
 };
 
 #[allow(unused_macros)]
@@ -836,149 +834,10 @@ syscall_mod!(
     RtlVirtualUnwind;
 );
 
-static NON_BLOCKING: LazyLock<DashSet<SOCKET>> = LazyLock::new(Default::default);
-
-static SEND_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::default);
-
-static RECV_TIME_LIMIT: LazyLock<DashMap<SOCKET, u64>> = LazyLock::new(Default::default);
-
 pub fn reset_errno() {
     set_errno(0);
 }
 
 pub fn set_errno(errno: windows_sys::Win32::Foundation::WIN32_ERROR) {
     unsafe { windows_sys::Win32::Foundation::SetLastError(errno) }
-}
-
-/// # Panics
-/// if set fails.
-pub fn set_non_blocking(fd: SOCKET) {
-    assert!(set_non_blocking_flag(fd, true), "set_non_blocking failed !");
-}
-
-/// # Panics
-/// if set fails.
-pub fn set_blocking(fd: SOCKET) {
-    assert!(set_non_blocking_flag(fd, false), "set_blocking failed !");
-}
-
-fn set_non_blocking_flag(fd: SOCKET, on: bool) -> bool {
-    let non_blocking = is_non_blocking(fd);
-    if non_blocking == on {
-        return true;
-    }
-    let mut argp = on.into();
-    // `ioctlsocket` is hooked: go through the registered original entry point
-    // so we do not re-enter the detour while already inside the syscall layer.
-    let result = unsafe {
-        (*crate::common::constants::windows::ioctlsocket)(
-            fd,
-            windows_sys::Win32::Networking::WinSock::FIONBIO,
-            &raw mut argp,
-        ) == 0
-    };
-    if result {
-        if on {
-            _ = NON_BLOCKING.insert(fd);
-        } else {
-            _ = NON_BLOCKING.remove(&fd);
-        }
-    }
-    result
-}
-
-#[must_use]
-pub fn is_blocking(fd: SOCKET) -> bool {
-    !is_non_blocking(fd)
-}
-
-#[must_use]
-pub fn is_non_blocking(fd: SOCKET) -> bool {
-    NON_BLOCKING.contains(&fd)
-}
-
-#[allow(dead_code)]
-#[must_use]
-pub fn is_socket(fd: SOCKET) -> bool {
-    let mut ty = 0;
-    let mut len = c_int::try_from(size_of_val(&ty)).expect("overflow");
-    unsafe {
-        getsockopt(
-            fd,
-            SOL_SOCKET,
-            SO_TYPE,
-            std::ptr::from_mut(&mut ty).cast(),
-            &raw mut len,
-        ) == 0
-    }
-}
-
-#[must_use]
-pub fn send_time_limit(fd: SOCKET) -> u64 {
-    *SEND_TIME_LIMIT.entry(fd).or_insert_with(|| {
-        let mut ms = 0;
-        let mut len = c_int::try_from(size_of_val(&ms)).expect("overflow");
-        if unsafe {
-            getsockopt(
-                fd,
-                SOL_SOCKET,
-                SO_SNDTIMEO,
-                std::ptr::from_mut(&mut ms).cast(),
-                &raw mut len,
-            )
-        } == -1
-        {
-            let error = std::io::Error::last_os_error();
-            if Some(WSAENOTSOCK) == error.raw_os_error() {
-                // not a socket
-                return u64::MAX;
-            }
-            panic!("getsockopt failed: {error}");
-        }
-        let mut time_limit = u64::try_from(ms)
-            .expect("overflow")
-            .saturating_mul(1_000_000);
-        if 0 == time_limit {
-            // 取消超时
-            time_limit = u64::MAX;
-        }
-        time_limit
-    })
-}
-
-#[must_use]
-pub fn recv_time_limit(fd: SOCKET) -> u64 {
-    RECV_TIME_LIMIT.get(&fd).map_or_else(
-        || {
-            let mut ms = 0;
-            let mut len = c_int::try_from(size_of_val(&ms)).expect("overflow");
-            if unsafe {
-                getsockopt(
-                    fd,
-                    SOL_SOCKET,
-                    SO_RCVTIMEO,
-                    std::ptr::from_mut(&mut ms).cast(),
-                    &raw mut len,
-                )
-            } == -1
-            {
-                let error = std::io::Error::last_os_error();
-                if Some(WSAENOTSOCK) == error.raw_os_error() {
-                    // not a socket
-                    return u64::MAX;
-                }
-                panic!("getsockopt failed: {error}");
-            }
-            let mut time_limit = u64::try_from(ms)
-                .expect("overflow")
-                .saturating_mul(1_000_000);
-            if 0 == time_limit {
-                // 取消超时
-                time_limit = u64::MAX;
-            }
-            assert!(RECV_TIME_LIMIT.insert(fd, time_limit).is_none());
-            time_limit
-        },
-        |v| *v.value(),
-    )
 }
