@@ -222,7 +222,7 @@ macro_rules! impl_syscall {
         }
     };
     (
-        $facade_struct_name:ident, $struct_name: ident,
+        $facade_struct_name:ident, $raw_struct_name: ident,
         $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
     ) => {
         #[allow(clippy::too_many_arguments)]
@@ -230,7 +230,7 @@ macro_rules! impl_syscall {
         pub fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
+            static CHAIN: std::sync::LazyLock<$facade_struct_name<$raw_struct_name >> =
                 std::sync::LazyLock::new(Default::default);
             CHAIN.$syscall($($arg, )*)
         }
