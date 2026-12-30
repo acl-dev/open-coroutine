@@ -35,6 +35,10 @@ pub const CURRENT_EVENT_LOOP_KEY: &str = "currentEventLoopKey";
 /// Key of the pool that submitted (owns) a coroutine, stored in its local.
 pub const OWNER_CTX_KEY: &str = "ownerCtxKey";
 
+/// The panic payload `Suspender::cancel` unwinds with; `raw_resume` recognizes
+/// it and reports `CoroutineState::Canceled` instead of `Error`.
+pub const CANCELLED_MESSAGE: &str = "coroutine cancelled";
+
 /// Default time slice.
 pub const SLICE: Duration = Duration::from_millis(10);
 

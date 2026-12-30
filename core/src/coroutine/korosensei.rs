@@ -1,4 +1,4 @@
-use crate::common::constants::CoroutineState;
+use crate::common::constants::{CANCELLED_MESSAGE, CoroutineState};
 use crate::coroutine::StackInfo;
 use crate::coroutine::listener::Listener;
 use crate::coroutine::local::CoroutineLocal;
@@ -79,12 +79,12 @@ impl<'c, Param, Yield, Return> Coroutine<'c, Param, Yield, Return> {
                                 any(target_os = "linux", target_os = "android"),
                                 target_arch = "aarch64",
                             ))] {
-                            let sp = u64::try_from(context.uc_mcontext.sp).expect("overflow");
+                            let sp = context.uc_mcontext.sp;
                         } else if #[cfg(all(
                             any(target_os = "linux", target_os = "android"),
                             target_arch = "arm",
                         ))] {
-                            let sp = u64::try_from(context.uc_mcontext.arm_sp).expect("overflow");
+                            let sp = u64::from(context.uc_mcontext.arm_sp);
                         } else if #[cfg(all(
                             any(target_os = "linux", target_os = "android"),
                             any(target_arch = "riscv64", target_arch = "riscv32"),
@@ -500,12 +500,23 @@ where
         arg: Param,
     ) -> std::io::Result<CoroutineState<Yield, Return>> {
         Self::setup_trap_handler();
-        match self.inner.resume(arg) {
-            CoroutineResult::Yield(y) => {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.inner.resume(arg))) {
+            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(CoroutineResult::Yield(y)) => {
                 let current = self.state();
                 match current {
                     CoroutineState::Running => {
-                        if Suspender::<Yield, Param>::is_cancel() {
+                        if let Some(should_unwind) = Suspender::<Yield, Param>::take_cancel() {
+                            // Unwind while the resume-side context (`enter_co`,
+                            // `enter_current`) is still set up: destructors
+                            // run and held resources (locks) are released.
+                            // When the suspension link has no valid unwind
+                            // info (handler delivery without an LSDA-covered
+                            // call site), the coroutine stays frozen until
+                            // dropped (BUGS.md B30).
+                            if should_unwind {
+                                self.inner.force_unwind();
+                            }
                             self.cancel()?;
                             return Ok(CoroutineState::Canceled);
                         }
@@ -522,12 +533,19 @@ where
                     ))),
                 }
             }
-            CoroutineResult::Return(result) => {
+            Ok(CoroutineResult::Return(result)) => {
                 if let Ok(returns) = result {
                     self.complete(returns)?;
                     Ok(CoroutineState::Complete(returns))
                 } else {
                     let message = result.unwrap_err();
+                    // `Suspender::cancel` unwinds with this payload; the
+                    // coroutine is done, so report it as cancelled rather
+                    // than failed.
+                    if message == CANCELLED_MESSAGE {
+                        self.cancel()?;
+                        return Ok(CoroutineState::Canceled);
+                    }
                     self.error(message)?;
                     Ok(CoroutineState::Error(message))
                 }

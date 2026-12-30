@@ -45,10 +45,12 @@ macro_rules! error {
 macro_rules! catch {
     ($f:expr, $msg:expr, $arg:expr) => {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe($f)).map_err(|e| {
-            let message = if let Some(msg) = e.downcast_ref::<&'static str>() {
-                *msg
+            let message = if e.is::<&'static str>() {
+                *e.downcast_ref::<&'static str>().expect("checked")
+            } else if e.is::<String>() {
+                e.downcast::<String>().expect("checked").leak()
             } else {
-                $msg.leak()
+                std::panic::resume_unwind(e)
             };
             $crate::error!("{} failed with error:{}", $arg, message);
             message

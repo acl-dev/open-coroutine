@@ -1,4 +1,12 @@
 pub(super) extern "C" fn on_preempt(_signum: std::ffi::c_int) {
+    // Panic bookkeeping is thread-global, while coroutines share a thread.
+    // Suspending a coroutine from inside its panic hook or unwind switches
+    // back to the scheduler, which then runs other coroutines while this
+    // thread is still marked panicking — a second panic there aborts the
+    // process ("panicked while processing panic").
+    if std::thread::panicking() {
+        return;
+    }
     //只抢占处于Running状态的协程。
     // The monitor only signals a coroutine that is `Running` and has been so
     // for longer than the span's threshold; this check closes the remaining
@@ -6,14 +14,6 @@ pub(super) extern "C" fn on_preempt(_signum: std::ffi::c_int) {
     // entered a syscall. The handle is type-agnostic, so it works for every
     // coroutine type.
     if !crate::monitor::should_preempt_now() {
-        return;
-    }
-    // Panic bookkeeping is thread-global, while coroutines share a thread.
-    // Suspending a coroutine from inside its panic hook or unwind switches
-    // back to the scheduler, which then runs other coroutines while this
-    // thread is still marked panicking — a second panic there aborts the
-    // process ("panicked while processing panic").
-    if std::thread::panicking() {
         return;
     }
     crate::coroutine::suspend_current_for_preempt();
