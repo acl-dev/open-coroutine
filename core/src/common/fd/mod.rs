@@ -17,8 +17,8 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
-#[allow(dead_code, unused_imports)]
 #[cfg(unix)]
+#[allow(unused_imports)] // consumed by the `syscall` feature's setsockopt handler
 pub(crate) use unix::get_time_limit;
 
 /// Cached sockets.
@@ -133,8 +133,9 @@ unsafe impl Sync for SystemFd {}
 // syscall on a miss. The syscall layer records creation/mutation through
 // `set_is_socket`, `set_non_blocking`/`set_blocking`, `set_*_time_limit`, and
 // invalidates every table on close via `remove_fd`. Timeout queries fall back
-// to `getsockopt` on a cache miss. `dup*`/`fcntl(F_DUPFD)` are not hooked yet,
-// so duplicated descriptors must be recorded explicitly if they reach dispatch.
+// to `getsockopt` on a cache miss, so `duplicate_fd` does not copy them — the
+// kernel value is shared by duplicated descriptors and re-read on the first
+// miss. `dup*` are hooked; `fcntl(F_DUPFD)` is not hooked yet.
 
 fn cached_time_limit(
     cache: &'static LazyLock<DashMap<SystemFd, u64>>,
@@ -247,21 +248,11 @@ pub fn duplicate_fd(old: impl Into<SystemFd>, new: impl Into<SystemFd>) {
     let new = new.into();
     let is_socket = SOCKETS.contains(&old);
     let non_blocking = NON_BLOCKING.contains(&old);
-    // Read via a temporary so the DashMap shard guard is released before
-    // inserting (old and new may hash to the same shard).
-    let send_limit = SEND_TIME_LIMIT.get(&old).map(|v| *v.value());
-    let recv_limit = RECV_TIME_LIMIT.get(&old).map(|v| *v.value());
     if is_socket {
         _ = SOCKETS.insert(new);
     }
     if non_blocking {
         _ = NON_BLOCKING.insert(new);
-    }
-    if let Some(limit) = send_limit {
-        _ = SEND_TIME_LIMIT.insert(new, limit);
-    }
-    if let Some(limit) = recv_limit {
-        _ = RECV_TIME_LIMIT.insert(new, limit);
     }
 }
 

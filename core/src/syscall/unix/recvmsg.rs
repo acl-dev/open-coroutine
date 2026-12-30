@@ -1,6 +1,7 @@
+use crate::common::fd::get_recv_time_limit;
 use crate::common::now;
 use crate::io::EventLoops;
-use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking, recv_time_limit};
+use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking};
 use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
 use std::io::{Error, ErrorKind};
@@ -36,7 +37,7 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
             set_non_blocking(fd);
         }
         let start_time = now();
-        let mut left_time = recv_time_limit(fd);
+        let mut left_time = get_recv_time_limit(fd);
         let msghdr = unsafe { *msg };
         let vec = unsafe {
             Vec::from_raw_parts(
@@ -110,7 +111,7 @@ impl<I: RecvmsgSyscall> RecvmsgSyscall for NioRecvmsgSyscall<I> {
                 if error_kind == ErrorKind::WouldBlock {
                     //wait read event
                     left_time = start_time
-                        .saturating_add(recv_time_limit(fd))
+                        .saturating_add(get_recv_time_limit(fd))
                         .saturating_sub(now());
                     let wait_time = std::time::Duration::from_nanos(left_time)
                         .min(crate::common::constants::SLICE);
