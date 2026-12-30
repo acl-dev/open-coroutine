@@ -79,7 +79,7 @@ impl FcntlSyscall for RawFcntlSyscall {
                 libc::F_OFD_GETLK
                 | libc::F_OFD_SETLK
                 | libc::F_OFD_SETLKW
-                | libc::F_GETOWN_EX => {
+                | _EX => {
                     let arg: *mut std::ffi::c_void = args.next_arg();
                     (*crate::common::constants::unix::fcntl)(fd, cmd, arg)
                 }
