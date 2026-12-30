@@ -6,7 +6,7 @@ impl_unpreemptive_syscall!(
     AcceptSyscall,
     AcceptSyscallFacade,
     IocpAcceptSyscall,
-    impl_nio_read!(NioAcceptSyscall),
+    impl_nio_accept!(NioAcceptSyscall),
     RawAcceptSyscall,
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );
@@ -39,7 +39,7 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
             {
                 let new_state = SyscallState::Suspend(
                     crate::common::now()
-                        .saturating_add(crate::syscall::recv_time_limit(fd))
+                        .saturating_add(crate::common::fd::get_recv_time_limit(fd))
                 );
                 if co.syscall((), syscall, new_state).is_err() {
                     crate::error!(
@@ -104,7 +104,9 @@ impl<I: AcceptSyscall> AcceptSyscall for IocpAcceptSyscall<I> {
                 }
                 (*address).sa_family = sock_info.iAddressFamily.try_into().expect("iAddressFamily overflow");
             }
-            return SOCKET::try_from(syscall_result).expect("overflow");
+            let r = SOCKET::try_from(syscall_result).expect("overflow");
+            _ = crate::common::fd::set_is_socket(r);
+            return r;
         }
         self.inner.accept(fd, address, address_len)
     }

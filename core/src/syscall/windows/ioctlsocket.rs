@@ -1,6 +1,6 @@
-use crate::syscall::windows::NON_BLOCKING;
+use crate::common::fd::set_is_non_blocking;
 use std::ffi::{c_int, c_uint};
-use windows_sys::Win32::Networking::WinSock::SOCKET;
+use windows_sys::Win32::Networking::WinSock::{FIONBIO, SOCKET};
 
 impl_unpreemptive_syscall!(
     IoctlsocketSyscall,
@@ -24,12 +24,8 @@ impl<I: IoctlsocketSyscall> IoctlsocketSyscall for NioIoctlsocketSyscall<I> {
         argp: *mut c_uint,
     ) -> c_int {
         let r = self.inner.ioctlsocket(fd, cmd, argp);
-        if 0 == r {
-            if 0 == unsafe { *argp } {
-                _ = NON_BLOCKING.remove(&fd);
-            } else {
-                _ = NON_BLOCKING.insert(fd);
-            }
+        if 0 == r && FIONBIO == cmd {
+            set_is_non_blocking(fd, 0 != unsafe { *argp });
         }
         r
     }

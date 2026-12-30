@@ -38,11 +38,16 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
                     )
                 };
                 if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
+                    _ = crate::common::fd::set_is_socket(r);
                     _ = crate::io::operator::OVERLAPPED_SOCKETS.insert(r);
                 }
                 r
             } else {
-                self.inner.socket(domain, ty, protocol)
+                let r = self.inner.socket(domain, ty, protocol);
+                if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
+                    _ = crate::common::fd::set_is_socket(r);
+                }
+                r
             }
         }
     }

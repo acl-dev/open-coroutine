@@ -5,7 +5,7 @@ impl_unpreemptive_syscall!(
     WSAAcceptSyscall,
     WSAAcceptSyscallFacade,
     impl_iocp_read!(IocpWSAAcceptSyscall),
-    impl_nio_read!(NioWSAAcceptSyscall),
+    impl_nio_accept!(NioWSAAcceptSyscall),
     RawWSAAcceptSyscall,
     WSAAccept(
         fd: SOCKET,
