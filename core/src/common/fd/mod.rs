@@ -201,6 +201,16 @@ pub fn set_is_socket(fd: impl Into<SystemFd>) -> bool {
     SOCKETS.insert(fd.into())
 }
 
+/// Record the non-blocking state observed after a successful `FIONBIO`.
+pub fn set_is_non_blocking(fd: impl Into<SystemFd>, non_blocking: bool) {
+    let fd = fd.into();
+    if non_blocking {
+        _ = NON_BLOCKING.insert(fd);
+    } else {
+        _ = NON_BLOCKING.remove(&fd);
+    }
+}
+
 /// Send timeout for `fd` in nanoseconds (`u64::MAX` when unset or not a socket).
 #[must_use]
 pub fn get_send_time_limit(fd: impl Into<SystemFd>) -> u64 {

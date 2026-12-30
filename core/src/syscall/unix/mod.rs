@@ -285,6 +285,101 @@ macro_rules! impl_io_uring_write {
     }
 }
 
+/// NIO layer for accept-style syscalls: waits on the listening fd like
+/// `impl_nio_read!`, then records the newly created socket in `common::fd`.
+#[allow(unused_macros)]
+macro_rules! impl_nio_accept {
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident($fd: ident : $fd_type: ty, $($arg: ident : $arg_type: ty),*) -> $result: ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(
+                &self,
+                $fd: $fd_type,
+                $($arg: $arg_type),*
+            ) -> $result {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
+                    let r = self.inner.$syscall($fd, $($arg, )*);
+                    if r >= 0 {
+                        _ = $crate::common::fd::set_is_socket(r);
+                    }
+                    return r;
+                }
+                let blocking = $crate::common::fd::is_blocking($fd);
+                if blocking {
+                    $crate::common::fd::set_non_blocking($fd);
+                }
+                let start_time = $crate::common::now();
+                let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
+                let mut r = -1;
+                while left_time > 0 {
+                    r = self.inner.$syscall($fd, $($arg, )*);
+                    if r != -1 {
+                        $crate::syscall::reset_errno();
+                        break;
+                    }
+                    let error_kind = std::io::Error::last_os_error().kind();
+                    if error_kind == std::io::ErrorKind::WouldBlock {
+                        left_time = start_time
+                            .saturating_add($crate::common::fd::get_recv_time_limit($fd))
+                            .saturating_sub($crate::common::now());
+                        let wait_time = std::time::Duration::from_nanos(left_time)
+                            .min($crate::common::constants::SLICE);
+                        if $crate::io::EventLoops::wait_read_event(
+                            $fd,
+                            Some(wait_time)
+                        ).is_err() {
+                            break;
+                        }
+                    } else if error_kind != std::io::ErrorKind::Interrupted {
+                        break;
+                    }
+                }
+                if blocking {
+                    $crate::common::fd::set_blocking($fd);
+                }
+                if r >= 0 {
+                    _ = $crate::common::fd::set_is_socket(r);
+                }
+                r
+            }
+        }
+    };
+}
+
+/// NIO layer for socket-creating syscalls: records the created descriptor.
+#[allow(unused_macros)]
+macro_rules! impl_nio_socket {
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(&self, $($arg: $arg_type),*) -> $result {
+                let r = self.inner.$syscall($($arg),*);
+                if r >= 0 {
+                    _ = $crate::common::fd::set_is_socket(r);
+                }
+                r
+            }
+        }
+    };
+}
+
+#[allow(unused_macros)]
 macro_rules! impl_nio_read {
     (
         $struct_name:ident, $trait_name: ident,
