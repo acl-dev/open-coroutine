@@ -121,6 +121,15 @@ impl_real_syscall!(
         option_len: socklen_t,
     ) -> c_int
 );
+impl_real_syscall!(
+    getsockopt(
+        fd: c_int,
+        level: c_int,
+        name: c_int,
+        value: *mut c_void,
+        option_len: *mut socklen_t,
+    ) -> c_int
+);
 impl_real_syscall!(connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int);
 impl_real_syscall!(listen(fd: c_int, backlog: c_int) -> c_int);
 impl_real_syscall!(accept(fd: c_int, address: *mut sockaddr, address_len: *mut socklen_t) -> c_int);
@@ -187,6 +196,11 @@ impl_real_syscall!(
         reltime: *const timespec,
     ) -> c_int
 );
+impl_real_syscall!(dup(fd: c_int) -> c_int);
+impl_real_syscall!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl_real_syscall!(dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int);
+impl_real_syscall!(socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int);
 impl_real_syscall!(close(fd: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
 #[cfg(target_os = "linux")]

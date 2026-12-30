@@ -65,7 +65,13 @@
       "Exec(prlctl start)",
       "Exec(touch)",
       "Exec(xargs grep)",
-      "Exec(cd)"
+      "Exec(cd)",
+      "Exec(file)",
+      "Exec(atos)",
+      "Exec(objdump)",
+      "Exec(awk)",
+      "Exec(vmmap)",
+      "Exec(wait)"
     ]
   }
 }

@@ -137,6 +137,8 @@ pub enum SyscallName {
     #[cfg(windows)]
     iocp,
     setsockopt,
+    #[cfg(unix)]
+    getsockopt,
     recv,
     #[cfg(windows)]
     WSARecv,
@@ -158,10 +160,26 @@ pub enum SyscallName {
     #[cfg(windows)]
     closesocket,
     socket,
+    #[cfg(unix)]
+    socketpair,
+    #[cfg(unix)]
+    fcntl,
+    #[cfg(unix)]
+    dup,
+    #[cfg(unix)]
+    dup2,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    dup3,
     #[cfg(windows)]
     WSASocketW,
     #[cfg(windows)]
     ioctlsocket,
+    #[cfg(windows)]
+    WSAIoctl,
+    #[cfg(windows)]
+    WSAEventSelect,
+    #[cfg(windows)]
+    WSADuplicateSocketW,
     send,
     #[cfg(windows)]
     WSASend,
@@ -249,8 +267,6 @@ pub enum SyscallName {
     WaitOnAddress,
     #[cfg(windows)]
     WSAPoll,
-    #[cfg(unix)]
-    fcntl,
     /// Raw `libc::syscall` entry point — registry key for the generic
     /// syscall interpose on Linux/Android, not a dispatchable syscall.
     #[cfg(any(target_os = "linux", target_os = "android"))]

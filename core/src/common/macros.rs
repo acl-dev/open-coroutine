@@ -89,37 +89,65 @@ macro_rules! impl_current_for {
         $(, $local_key:expr)?
     ) => {
         thread_local! {
-            // `Cell<*const c_void>` has no drop glue, so `current()` never
-            // registers a TLS destructor on first access — safe to probe
-            // from hooked-syscall paths, including inside std's own TLS
-            // destructor-registration window (`destructors::register` borrows
-            // a global RefCell while calling Fls/heap APIs that can re-enter
-            // hooked syscalls).
-            static $name: std::cell::Cell<*const std::ffi::c_void> =
-                const { std::cell::Cell::new(core::ptr::null()) };
+            // A VecDeque of currents, NOT a single pointer: nested
+            // `enter_current` scopes must stack, and a lone pointer loses the
+            // outer current whenever scopes do not unwind strictly LIFO
+            // (e.g. a guard dropped from a signal-handler path or an early
+            // return). Do NOT revert this to `Cell<*const c_void>`.
+            //
+            // `Cell<ManuallyDrop<VecDeque<..>>>` has no drop glue, so
+            // `current()` never registers a TLS destructor on first access —
+            // safe to probe from hooked-syscall paths, including inside std's
+            // own TLS destructor-registration window (`destructors::register`
+            // borrows a global RefCell while calling Fls/heap APIs that can
+            // re-enter hooked syscalls). The buffer leaks at thread exit;
+            // only threads that run scoped values ever allocate it.
+            static $name: std::cell::Cell<
+                std::mem::ManuallyDrop<
+                    std::collections::VecDeque<*const std::ffi::c_void>,
+                >,
+            > = const {
+                std::cell::Cell::new(std::mem::ManuallyDrop::new(
+                    std::collections::VecDeque::new(),
+                ))
+            };
         }
 
-        /// RAII guard returned by `enter_current`: marks a value as the
-        /// innermost current on this thread and restores the previous current
-        /// on drop. Nesting works because each guard saves the value it
-        /// replaced.
+        /// RAII guard returned by `enter_current`: pushes `current` as the
+        /// innermost current on this thread and removes its own entry on
+        /// drop. The entry is removed by pointer identity rather than blind
+        /// `pop_front`, so an out-of-order drop cannot evict a still-live
+        /// outer current.
         #[must_use]
         pub(crate) struct CurrentGuard {
-            prev: *const std::ffi::c_void,
+            ptr: *const std::ffi::c_void,
         }
 
         impl CurrentGuard {
             fn enter<T>(current: &T) -> Self {
                 let ptr = core::ptr::from_ref(current).cast::<std::ffi::c_void>();
-                Self {
-                    prev: $name.with(|c| c.replace(ptr)),
-                }
+                let guard = Self { ptr };
+                $name.with(|c| unsafe {
+                    c.as_ptr()
+                        .as_mut()
+                        .expect("current deque not initialized")
+                        .push_front(ptr);
+                });
+                guard
             }
         }
 
         impl Drop for CurrentGuard {
             fn drop(&mut self) {
-                _ = $name.try_with(|c| c.set(self.prev));
+                _ = $name.try_with(|c| unsafe {
+                    let deque = c
+                        .as_ptr()
+                        .as_mut()
+                        .expect("current deque not initialized");
+                    if let Some(pos) = deque.iter().position(|p| *p == self.ptr) {
+                        _ = deque.remove(pos);
+                    }
+                });
             }
         }
 
@@ -146,15 +174,19 @@ macro_rules! impl_current_for {
                     }
                 )?
                 $name
-                    .try_with(|c| {
-                        let ptr = c.get();
+                    .try_with(|c| unsafe {
+                        let ptr = c
+                            .as_ptr()
+                            .as_ref()
+                            .and_then(|deque| deque.front().copied())
+                            .unwrap_or(core::ptr::null());
                         if ptr.is_null() {
                             None
                         } else {
                             // SAFETY: the pointer was stored by `enter_current`
                             // from a live `&Self`, and the owning guard restores
                             // or clears it before that reference can expire.
-                            Some(unsafe { &*ptr.cast::<Self>() })
+                            Some(&*ptr.cast::<Self>())
                         }
                     })
                     .ok()
