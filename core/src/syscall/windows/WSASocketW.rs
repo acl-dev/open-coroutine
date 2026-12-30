@@ -44,9 +44,17 @@ impl<I: WSASocketWSyscall> WSASocketWSyscall for NioWSASocketWSyscall<I> {
             g,
             dw_flags,
         );
-        #[cfg(all(windows, feature = "completion_io"))]
-        if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
-            _ = crate::io::operator::OVERLAPPED_SOCKETS.insert(r);
+        cfg_if::cfg_if! {
+            if #[cfg(all(windows, feature = "completion_io"))] {
+                if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
+                    _ = crate::common::fd::set_is_socket(r);
+                    _ = crate::io::operator::OVERLAPPED_SOCKETS.insert(r);
+                }
+            } else {
+                if windows_sys::Win32::Networking::WinSock::INVALID_SOCKET != r {
+                    _ = crate::common::fd::set_is_socket(r);
+                }
+            }
         }
         r
     }
