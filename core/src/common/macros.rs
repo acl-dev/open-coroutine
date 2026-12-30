@@ -125,6 +125,8 @@ macro_rules! impl_current_for {
 
         impl CurrentGuard {
             fn enter<T>(current: &T) -> Self {
+                #[cfg(feature = "preemptive")]
+                let _guard = $crate::monitor::enter_critical();
                 let ptr = core::ptr::from_ref(current).cast::<std::ffi::c_void>();
                 let guard = Self { ptr };
                 $name.with(|c| unsafe {
@@ -139,6 +141,8 @@ macro_rules! impl_current_for {
 
         impl Drop for CurrentGuard {
             fn drop(&mut self) {
+                #[cfg(feature = "preemptive")]
+                let _guard = $crate::monitor::enter_critical();
                 _ = $name.try_with(|c| unsafe {
                     let deque = c
                         .as_ptr()

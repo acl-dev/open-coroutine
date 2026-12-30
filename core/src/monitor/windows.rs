@@ -1,10 +1,16 @@
 pub(super) extern "C" fn on_preempt(_signum: std::ffi::c_int) {
+    let Some(guard) = crate::monitor::try_enter_preempt() else {
+        return;
+    };
     // Panic bookkeeping is thread-global, while coroutines share a thread.
     // Suspending a coroutine from inside its panic hook or unwind switches
     // back to the scheduler, which then runs other coroutines while this
     // thread is still marked panicking — a second panic there aborts the
-    // process ("panicked while processing panic").
+    // process ("panicked while processing panic"). Defer the slice so the
+    // monitor backs off instead of hijacking every 1 ms and forcing an
+    // immediate switch right after `catch_unwind` returns.
     if std::thread::panicking() {
+        crate::monitor::defer_preempt();
         return;
     }
     //只抢占处于Running状态的协程。
@@ -16,7 +22,7 @@ pub(super) extern "C" fn on_preempt(_signum: std::ffi::c_int) {
     if !crate::monitor::should_preempt_now() {
         return;
     }
-    crate::coroutine::erasure::suspend_current_for_preempt();
+    crate::coroutine::erasure::suspend_current_for_preempt(guard);
 }
 
 #[cfg(test)]

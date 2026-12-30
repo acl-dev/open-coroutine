@@ -20,13 +20,15 @@ pub(crate) struct RunningCo {
     /// The coroutine object (`Coroutine<Param, Yield, Return>`).
     co: *const c_void,
     /// Suspends the coroutine, yielding its preemption value.
-    #[cfg_attr(not(feature = "preemptive"), allow(dead_code))]
-    suspend: unsafe fn(*const c_void),
+    #[cfg(feature = "preemptive")]
+    suspend: unsafe fn(*const c_void, crate::monitor::PreemptGuard),
     /// Cancels the coroutine, yielding its cancellation value.
     cancel: unsafe fn(*const c_void),
 }
 
-fn no_suspend(_co: *const c_void) {}
+fn no_cancel(_co: *const c_void) {}
+#[cfg(feature = "preemptive")]
+fn no_suspend(_co: *const c_void, _guard: crate::monitor::PreemptGuard) {}
 
 thread_local! {
     // `Cell<RunningCo>` has no drop glue, so first access on a thread never
@@ -36,8 +38,9 @@ thread_local! {
         Cell::new(RunningCo {
             id: 0,
             co: std::ptr::null(),
+            #[cfg(feature = "preemptive")]
             suspend: no_suspend,
-            cancel: no_suspend,
+            cancel: no_cancel,
         })
     };
 }
@@ -58,6 +61,7 @@ pub(crate) fn enter_co<Param, Yield, Return>(
     CURRENT_CO.replace(RunningCo {
         id: co.id(),
         co: std::ptr::from_ref(co).cast(),
+        #[cfg(feature = "preemptive")]
         suspend: suspend_erased::<Param, Yield, Return>,
         cancel: cancel_erased::<Param, Yield, Return>,
     })
@@ -73,20 +77,28 @@ pub(crate) fn exit_co(previous: RunningCo) {
 /// Generated in the coroutine's own monomorphization, so the cast back to
 /// `Coroutine<Param, Yield, Return>` — and the read of its suspender — happen
 /// where the types are known.
-unsafe fn suspend_erased<Param, Yield, Return>(co: *const c_void) {
+#[cfg(feature = "preemptive")]
+unsafe fn suspend_erased<Param, Yield, Return>(
+    co: *const c_void,
+    guard: crate::monitor::PreemptGuard,
+) {
     // SAFETY: `co` is the `Coroutine<Param, Yield, Return>` published by
     // `enter_co` for this very coroutine.
     let co = unsafe { &*co.cast::<Coroutine<'_, Param, Yield, Return>>() };
     let Some(value) = co.preempt_yield.take() else {
         return;
     };
-    // The value is consumed, so the monitor must not keep signalling this
-    // thread — otherwise the coroutine would be interrupted for nothing.
-    #[cfg(feature = "preemptive")]
-    crate::monitor::publish_no_value();
     let Some(suspender) = Suspender::<Param, Yield>::current() else {
+        co.preempt_yield.set(Some(value));
         return;
     };
+    // The value is consumed, so the monitor must not keep signalling this
+    // thread — otherwise the coroutine would be interrupted for nothing.
+    // Release `in_preempt` only after `has_value = false` is published so no
+    // new preempt signal can pass `due_running_id` while this coroutine
+    // switches out.
+    crate::monitor::publish_no_value();
+    guard.release();
     let _ = suspender.suspend_with(value);
 }
 
@@ -114,7 +126,7 @@ unsafe fn cancel_erased<Param, Yield, Return>(co: *const c_void) {
 /// `CoroutineState::Suspend(value, _)`. A coroutine without a value is not
 /// preemptible.
 #[cfg(feature = "preemptive")]
-pub(crate) fn suspend_current_for_preempt() {
+pub(crate) fn suspend_current_for_preempt(guard: crate::monitor::PreemptGuard) {
     let running = current_co();
     if running.id == 0 {
         return;
@@ -122,7 +134,7 @@ pub(crate) fn suspend_current_for_preempt() {
     // SAFETY: `running.co` points to the coroutine published by
     // `enter_co`, and `running.suspend` was generated in that coroutine's
     // own monomorphization.
-    unsafe { (running.suspend)(running.co) };
+    unsafe { (running.suspend)(running.co, guard) };
 }
 
 /// Cancel the running coroutine, yielding its cancellation value.
