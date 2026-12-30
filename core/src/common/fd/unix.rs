@@ -3,12 +3,12 @@ use std::ffi::c_int;
 
 pub(super) fn set_non_blocking_flag(fd: SystemFd, on: bool) -> bool {
     let fd = fd.raw();
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
     }
     unsafe {
-        libc::fcntl(
+        (*crate::common::constants::unix::fcntl)(
             fd,
             libc::F_SETFL,
             if on {
@@ -24,7 +24,7 @@ fn query_time_limit(fd: SystemFd, option: c_int) -> Option<u64> {
     unsafe {
         let mut tv: libc::timeval = std::mem::zeroed();
         let mut len = libc::socklen_t::try_from(size_of::<libc::timeval>()).expect("overflow");
-        if libc::getsockopt(
+        if (*crate::common::constants::unix::getsockopt)(
             fd.raw(),
             libc::SOL_SOCKET,
             option,

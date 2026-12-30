@@ -1,7 +1,7 @@
 //! Original (unhooked) entry points for syscalls interposed by
 //! `open-coroutine-hook` on unix. Each item resolves once per process: the
-//! hook-registered pointer first, then `dlsym(RTLD_NEXT)`, then the plain
-//! `libc::` symbol — correct whether or not a hook is installed.
+//! hook-registered pointer (queried from the hook DLL's exported accessor)
+//! first, then the plain `libc::` symbol when no hook is installed.
 //!
 //! Signatures mirror the real `libc` declarations so the fallback coerces.
 
@@ -22,18 +22,9 @@ macro_rules! impl_real_syscall {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
         pub static $name: LazyLock<unsafe extern "C" fn($($arg_type),*, ...) -> $result> =
             LazyLock::new(|| {
-                let ptr = $crate::common::constants::real_syscall_ptr(
+                match $crate::common::constants::real_syscall_ptr(
                     $crate::common::constants::SyscallName::$name,
-                )
-                .or_else(|| unsafe {
-                        let name: &str =
-                            $crate::common::constants::SyscallName::$name.into();
-                        let symbol = std::ffi::CString::new(name)
-                            .expect("syscall name contains NUL");
-                        let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
-                        (!ptr.is_null()).then_some(ptr as usize)
-                    });
-                match ptr {
+                ) {
                     Some(ptr) => unsafe {
                         std::mem::transmute::<
                             usize,
@@ -48,18 +39,9 @@ macro_rules! impl_real_syscall {
         #[doc = concat!("Original `libc::", stringify!($name), "` entry point.")]
         pub static $name: LazyLock<unsafe extern "C" fn($($arg_type),*) -> $result> =
             LazyLock::new(|| {
-                let ptr = $crate::common::constants::real_syscall_ptr(
+                match $crate::common::constants::real_syscall_ptr(
                     $crate::common::constants::SyscallName::$name,
-                )
-                .or_else(|| unsafe {
-                        let name: &str =
-                            $crate::common::constants::SyscallName::$name.into();
-                        let symbol = std::ffi::CString::new(name)
-                            .expect("syscall name contains NUL");
-                        let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
-                        (!ptr.is_null()).then_some(ptr as usize)
-                    });
-                match ptr {
+                ) {
                     Some(ptr) => unsafe {
                         std::mem::transmute::<
                             usize,
@@ -77,16 +59,9 @@ macro_rules! impl_real_unwind {
         #[doc = concat!("Original `", stringify!($name), "` entry point.")]
         pub static $name: LazyLock<unsafe extern "C-unwind" fn($($arg_type),*) -> $result> =
             LazyLock::new(|| {
-                let ptr = $crate::common::constants::real_syscall_ptr(
+                match $crate::common::constants::real_syscall_ptr(
                     $crate::common::constants::SyscallName::$name,
-                )
-                .or_else(|| unsafe {
-                    let name: &str = $crate::common::constants::SyscallName::$name.into();
-                    let symbol = std::ffi::CString::new(name).expect("syscall name contains NUL");
-                    let ptr = libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr());
-                    (!ptr.is_null()).then_some(ptr as usize)
-                });
-                match ptr {
+                ) {
                     Some(ptr) => unsafe {
                         std::mem::transmute::<
                             usize,
@@ -119,6 +94,15 @@ impl_real_syscall!(
         name: c_int,
         value: *const c_void,
         option_len: socklen_t,
+    ) -> c_int
+);
+impl_real_syscall!(
+    getsockopt(
+        fd: c_int,
+        level: c_int,
+        name: c_int,
+        value: *mut c_void,
+        option_len: *mut socklen_t,
     ) -> c_int
 );
 impl_real_syscall!(connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int);

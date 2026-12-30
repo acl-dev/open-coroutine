@@ -70,6 +70,41 @@ use std::time::Duration;
 )]
 pub mod syscall;
 
+/// Exposes the real syscall entries registered by the hook detours to the
+/// executable's separate `open-coroutine-core` instance.
+///
+/// Unix detours register their real entry lazily on first interposition, so
+/// resolve and register on demand here before the executable's core instance
+/// calls into libc (which would otherwise bind back to this detour).
+#[unsafe(no_mangle)]
+pub extern "C" fn open_coroutine_real_syscall_ptr(
+    name: open_coroutine_core::common::constants::SyscallName,
+) -> usize {
+    #[cfg(unix)]
+    {
+        use open_coroutine_core::common::constants::{
+            local_real_syscall_ptr, register_real_syscall,
+        };
+        if let Some(ptr) = local_real_syscall_ptr(name) {
+            return ptr;
+        }
+        let symbol: &str = name.into();
+        let Ok(symbol) = std::ffi::CString::new(symbol) else {
+            return 0;
+        };
+        let ptr = unsafe { libc::dlsym(libc::RTLD_NEXT, symbol.as_ptr()) };
+        if ptr.is_null() {
+            return 0;
+        }
+        register_real_syscall(name, ptr as usize);
+        ptr as usize
+    }
+    #[cfg(windows)]
+    {
+        open_coroutine_core::common::constants::local_real_syscall_ptr(name).unwrap_or(0)
+    }
+}
+
 /// Start the framework.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn open_coroutine_init(config: Config) -> c_int {
