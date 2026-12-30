@@ -55,7 +55,7 @@ struct SigsetArgpack {
     clippy::unnecessary_cast
 )]
 #[must_use]
-pub extern "C-unwind" fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
+pub fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
     // SAFETY: every `next_arg` below reads exactly the argument slots
     // the kernel ABI declares for its `SYS_*` number — the same slots
     // `libc::syscall` would read — and the type is the one the routed
