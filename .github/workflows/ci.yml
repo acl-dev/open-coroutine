@@ -103,7 +103,7 @@ jobs:
 #          s390x-unknown-linux-gnu,
 
           x86_64-apple-darwin,
-#          aarch64-apple-darwin,
+          aarch64-apple-darwin,
 
           x86_64-pc-windows-gnu,
 #          i686-pc-windows-gnu,
@@ -133,8 +133,8 @@ jobs:
 
           - target: x86_64-apple-darwin
             os: macos-latest
-#          - target: aarch64-apple-darwin
-#            os: macos-14
+          - target: aarch64-apple-darwin
+            os: macos-26
 
           - target: x86_64-pc-windows-gnu
             os: windows-latest
@@ -154,7 +154,9 @@ jobs:
         target: [
           x86_64-unknown-linux-gnu,
           x86_64-apple-darwin,
+          aarch64-apple-darwin,
           x86_64-pc-windows-msvc,
+          x86_64-pc-windows-gnu,
         ]
         toolchain: [ "1.99" ]
         include:
@@ -162,7 +164,11 @@ jobs:
             os: ubuntu-latest
           - target: x86_64-apple-darwin
             os: macos-latest
+          - target: aarch64-apple-darwin
+            os: macos-26
           - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: x86_64-pc-windows-gnu
             os: windows-latest
     steps:
       - uses: actions/checkout@v4
