@@ -123,6 +123,7 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
+        WSAIOCTL,
         WSAIoctl(
             s: SOCKET,
             dwiocontrolcode: u32,
@@ -137,10 +138,12 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
+        WSAEVENTSELECT,
         WSAEventSelect(s: SOCKET, heventobject: WSAEVENT, lnetworkevents: c_int) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",
+        WSADUPLICATESOCKETW,
         WSADuplicateSocketW(
             s: SOCKET,
             dwprocessid: u32,

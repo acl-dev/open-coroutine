@@ -189,6 +189,14 @@ macro_rules! impl_trait {
         trait $trait_name {
             #[allow(clippy::too_many_arguments)]
             fn $syscall(&self, $($arg: $arg_type),*) -> $ret;
+
+            /// Completion-IO layers (`io_uring`/`IOCP`) invoke this with the
+            /// async result before returning early, because that path bypasses
+            /// the NIO layer where fd metadata bookkeeping normally runs.
+            /// Arguments mirror the syscall's own parameters. Default no-op.
+            #[doc(hidden)]
+            #[allow(dead_code, clippy::too_many_arguments, unused_variables)]
+            fn note_result(&self, _result: $ret, $($arg: $arg_type),*) {}
         }
     };
 }

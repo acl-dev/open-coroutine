@@ -95,6 +95,9 @@ macro_rules! impl_io_uring {
                     } else {
                         $crate::syscall::reset_errno();
                     }
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.note_result(syscall_result, $($arg, )*);
                     return syscall_result;
                 }
                 self.inner.$syscall($($arg, )*)
@@ -186,6 +189,9 @@ macro_rules! impl_io_uring_read {
                     } else {
                         $crate::syscall::reset_errno();
                     }
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.note_result(syscall_result, $fd, $($arg, )*);
                     return syscall_result;
                 }
                 self.inner.$syscall($fd, $($arg, )*)
@@ -277,6 +283,9 @@ macro_rules! impl_io_uring_write {
                     } else {
                         $crate::syscall::reset_errno();
                     }
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.note_result(syscall_result, $fd, $($arg, )*);
                     return syscall_result;
                 }
                 self.inner.$syscall($fd,  $($arg, )*)
@@ -349,6 +358,12 @@ macro_rules! impl_nio_accept {
                     _ = $crate::common::fd::set_is_socket(r);
                 }
                 r
+            }
+
+            fn note_result(&self, result: $result, _: $fd_type $(, _: $arg_type)*) {
+                if result >= 0 {
+                    _ = $crate::common::fd::set_is_socket(result);
+                }
             }
         }
     };

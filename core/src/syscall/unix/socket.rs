@@ -23,4 +23,10 @@ impl<I: SocketSyscall> SocketSyscall for NioSocketSyscall<I> {
         }
         r
     }
+
+    fn note_result(&self, result: c_int, _: c_int, _: c_int, _: c_int) {
+        if result >= 0 {
+            _ = crate::common::fd::set_is_socket(result);
+        }
+    }
 }

@@ -65,7 +65,8 @@
       "Exec(prlctl start)",
       "Exec(touch)",
       "Exec(xargs grep)",
-      "Exec(cd)"
+      "Exec(cd)",
+      "Exec(gh pr)"
     ]
   }
 }

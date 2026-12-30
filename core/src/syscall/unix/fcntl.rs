@@ -75,15 +75,16 @@ impl FcntlSyscall for RawFcntlSyscall {
                     let arg: *mut libc::flock = args.next_arg();
                     (*crate::common::constants::unix::fcntl)(fd, cmd, arg)
                 }
-                #[cfg(any(target_os = "linux", target_os = "android"))]
-                libc::F_OFD_GETLK_EX
-                | libc::F_OFD_SETLK_EX
-                | libc::F_OFD_SETLKW_EX
-                | _EX => {
-                    let arg: *mut std::ffi::c_void = args.next_arg();
+                // `cmd` values not listed above still carry at most one
+                // variadic argument. Forwarding the raw `usize` slot
+                // preserves whatever the caller placed there — pointer or
+                // integer — bit-for-bit, which the callee then reads with
+                // its own declared type. Commands without an argument ignore
+                // the extra slot.
+                _ => {
+                    let arg: usize = args.next_arg();
                     (*crate::common::constants::unix::fcntl)(fd, cmd, arg)
                 }
-                _ => (*crate::common::constants::unix::fcntl)(fd, cmd, 0_usize),
             }
         }
     }

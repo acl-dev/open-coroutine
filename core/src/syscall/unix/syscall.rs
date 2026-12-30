@@ -163,6 +163,33 @@ pub fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
             libc::SYS_socket => {
                 super::socket(args.next_arg(), args.next_arg(), args.next_arg()) as c_long
             }
+            libc::SYS_socketpair => super::socketpair(
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+            ) as c_long,
+            libc::SYS_dup => super::dup(args.next_arg()) as c_long,
+            // `dup2` has no syscall number on the unified-table arches —
+            // libc implements it on top of `dup3` there.
+            #[cfg(not(any(
+                target_arch = "aarch64",
+                target_arch = "csky",
+                target_arch = "riscv32",
+                target_arch = "riscv64",
+                target_arch = "loongarch64"
+            )))]
+            libc::SYS_dup2 => super::dup2(args.next_arg(), args.next_arg()) as c_long,
+            libc::SYS_dup3 => super::dup3(
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+            ) as c_long,
+            // `fcntl` is variadic: the remaining `va_list` is forwarded
+            // untouched so the dispatch decodes the slot for `cmd`.
+            libc::SYS_fcntl => {
+                super::fcntl(args.next_arg(), args.next_arg(), args) as c_long
+            }
             libc::SYS_close => super::close(args.next_arg()) as c_long,
             libc::SYS_fsync => super::fsync(args.next_arg()) as c_long,
             #[cfg(not(any(

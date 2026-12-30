@@ -28,4 +28,10 @@ impl<I: CloseSyscall> CloseSyscall for NioCloseSyscall<I> {
         }
         r
     }
+
+    fn note_result(&self, result: c_int, fd: c_int) {
+        if 0 == result {
+            crate::common::fd::remove_fd(fd);
+        }
+    }
 }

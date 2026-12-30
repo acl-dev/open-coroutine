@@ -78,7 +78,11 @@ macro_rules! impl_iocp {
                         return <$result>::try_from(-1).unwrap_or_else(|_| <$result>::MAX);
                     }
                     $crate::syscall::reset_errno();
-                    return <$result>::try_from(syscall_result).expect("overflow");
+                    let result = <$result>::try_from(syscall_result).expect("overflow");
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.note_result(result, $($arg, )*);
+                    return result;
                 }
                 self.inner.$syscall($($arg, )*)
             }
@@ -170,7 +174,11 @@ macro_rules! impl_iocp_read {
                         return <$result>::try_from(-1).unwrap_or_else(|_| <$result>::MAX);
                     }
                     $crate::syscall::reset_errno();
-                    return <$result>::try_from(syscall_result).expect("overflow");
+                    let result = <$result>::try_from(syscall_result).expect("overflow");
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.note_result(result, $fd, $($arg, )*);
+                    return result;
                 }
                 self.inner.$syscall($fd, $($arg, )*)
             }
@@ -262,7 +270,11 @@ macro_rules! impl_iocp_write {
                         return <$result>::try_from(-1).unwrap_or_else(|_| <$result>::MAX);
                     }
                     $crate::syscall::reset_errno();
-                    return <$result>::try_from(syscall_result).expect("overflow");
+                    let result = <$result>::try_from(syscall_result).expect("overflow");
+                    // The NIO layer's fd bookkeeping is bypassed on this
+                    // path; let it observe the result instead.
+                    self.inner.note_result(result, $fd, $($arg, )*);
+                    return result;
                 }
                 self.inner.$syscall($fd, $($arg, )*)
             }
@@ -340,6 +352,12 @@ macro_rules! impl_nio_accept {
                     _ = $crate::common::fd::set_is_socket(r);
                 }
                 r
+            }
+
+            fn note_result(&self, result: $result, _: $fd_type $(, _: $arg_type)*) {
+                if result != windows_sys::Win32::Networking::WinSock::INVALID_SOCKET {
+                    _ = $crate::common::fd::set_is_socket(result);
+                }
             }
         }
     };
