@@ -118,12 +118,12 @@ unsafe impl Sync for SystemFd {}
 // update these tables directly; once coverage is complete, hook-side recording
 // becomes the sole writer.
 #[cfg(windows)]
-pub(crate) static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+pub static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
 
-pub(crate) static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
+pub static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
     LazyLock::new(Default::default);
 
-pub(crate) static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
+pub static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
     LazyLock::new(Default::default);
 
 fn cached_time_limit(
