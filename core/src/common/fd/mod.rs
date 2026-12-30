@@ -111,12 +111,20 @@ unsafe impl Send for SystemFd {}
 #[cfg(windows)]
 unsafe impl Sync for SystemFd {}
 
+// Intermediate-state fd metadata caches, keyed by `SystemFd`. Queries are
+// cache-first with a real-syscall fallback on a miss; `set_non_blocking` checks
+// the cached state before issuing the platform syscall and records the result.
+// Until the hooks cover every fd creation/mutation/close site, syscall detours
+// update these tables directly; once coverage is complete, hook-side recording
+// becomes the sole writer.
 #[cfg(windows)]
-static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+pub(crate) static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
 
-static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
+pub(crate) static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
+    LazyLock::new(Default::default);
 
-static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
+pub(crate) static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> =
+    LazyLock::new(Default::default);
 
 fn cached_time_limit(
     cache: &'static LazyLock<DashMap<SystemFd, u64>>,
@@ -185,34 +193,4 @@ pub fn send_time_limit(fd: impl Into<SystemFd>) -> u64 {
 #[must_use]
 pub fn recv_time_limit(fd: impl Into<SystemFd>) -> u64 {
     cached_time_limit(&RECV_TIME_LIMIT, fd.into(), platform::query_recv_time_limit)
-}
-
-/// Record an updated send timeout after a successful `setsockopt`.
-pub(crate) fn set_send_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
-    assert!(SEND_TIME_LIMIT.insert(fd.into(), time_limit).is_none());
-}
-
-/// Record an updated receive timeout after a successful `setsockopt`.
-pub(crate) fn set_recv_time_limit(fd: impl Into<SystemFd>, time_limit: u64) {
-    assert!(RECV_TIME_LIMIT.insert(fd.into(), time_limit).is_none());
-}
-
-/// Update the cached non-blocking state after a successful `ioctlsocket`.
-#[cfg(windows)]
-pub(crate) fn set_non_blocking_cache(fd: impl Into<SystemFd>, non_blocking: bool) {
-    let fd = fd.into();
-    if non_blocking {
-        _ = NON_BLOCKING.insert(fd);
-    } else {
-        _ = NON_BLOCKING.remove(&fd);
-    }
-}
-
-/// Drop all cached metadata for a closed socket handle.
-#[cfg(windows)]
-pub(crate) fn remove_fd(fd: impl Into<SystemFd>) {
-    let fd = fd.into();
-    _ = NON_BLOCKING.remove(&fd);
-    _ = SEND_TIME_LIMIT.remove(&fd);
-    _ = RECV_TIME_LIMIT.remove(&fd);
 }

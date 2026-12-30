@@ -26,7 +26,10 @@ impl<I: ClosesocketSyscall> ClosesocketSyscall for NioClosesocketSyscall<I>  {
         // open-coroutine-hook, or the direct import when unhooked.
         let r = self.inner.closesocket(s);
         if r == 0 {
-            crate::common::fd::remove_fd(s);
+            let fd = s.into();
+            _ = crate::common::fd::NON_BLOCKING.remove(&fd);
+            _ = crate::common::fd::SEND_TIME_LIMIT.remove(&fd);
+            _ = crate::common::fd::RECV_TIME_LIMIT.remove(&fd);
             #[cfg(feature = "completion_io")]
             {
                 _ = crate::io::operator::OVERLAPPED_SOCKETS.remove(&s);

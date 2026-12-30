@@ -1,7 +1,3 @@
-pub use crate::common::fd::{
-    is_blocking, is_non_blocking, is_socket, recv_time_limit, send_time_limit, set_blocking,
-    set_non_blocking,
-};
 use std::ffi::c_int;
 
 macro_rules! impl_syscall2 {
@@ -139,7 +135,7 @@ macro_rules! impl_io_uring_read {
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
-                                    .saturating_add($crate::syscall::recv_time_limit($fd))
+                                    .saturating_add($crate::common::fd::recv_time_limit($fd))
                             );
                             if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
@@ -230,7 +226,7 @@ macro_rules! impl_io_uring_write {
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
-                                    .saturating_add($crate::syscall::send_time_limit($fd))
+                                    .saturating_add($crate::common::fd::send_time_limit($fd))
                             );
                             if co.syscall((), syscall_name, new_state).is_err() {
                                 $crate::error!(
@@ -306,15 +302,15 @@ macro_rules! impl_nio_read {
                 $fd: $fd_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::recv_time_limit($fd);
                 let mut r = -1;
                 while left_time > 0 {
                     r = self.inner.$syscall($fd, $($arg, )*);
@@ -326,7 +322,7 @@ macro_rules! impl_nio_read {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait read event
                         left_time = start_time
-                            .saturating_add($crate::syscall::recv_time_limit($fd))
+                            .saturating_add($crate::common::fd::recv_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -341,7 +337,7 @@ macro_rules! impl_nio_read {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -373,15 +369,15 @@ macro_rules! impl_nio_read_buf {
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::recv_time_limit($fd);
                 let mut received = 0;
                 let mut r = -1;
                 while received < $len && left_time > 0 {
@@ -403,7 +399,7 @@ macro_rules! impl_nio_read_buf {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait read event
                         left_time = start_time
-                            .saturating_add($crate::syscall::recv_time_limit($fd))
+                            .saturating_add($crate::common::fd::recv_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -419,7 +415,7 @@ macro_rules! impl_nio_read_buf {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -451,15 +447,15 @@ macro_rules! impl_nio_read_iovec {
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::recv_time_limit($fd);
                 let vec = unsafe {
                     Vec::from_raw_parts(
                         $iov.cast_mut(),
@@ -503,7 +499,7 @@ macro_rules! impl_nio_read_iovec {
                             r = received.try_into().expect("received overflow");
                             std::mem::forget(vec);
                             if blocking {
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                             }
                             return r;
                         } else if r != -1 {
@@ -519,7 +515,7 @@ macro_rules! impl_nio_read_iovec {
                         if error_kind == std::io::ErrorKind::WouldBlock {
                             //wait read event
                             left_time = start_time
-                                .saturating_add($crate::syscall::recv_time_limit($fd))
+                                .saturating_add($crate::common::fd::recv_time_limit($fd))
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
@@ -530,14 +526,14 @@ macro_rules! impl_nio_read_iovec {
                                 r = received.try_into().expect("received overflow");
                                 std::mem::forget(vec);
                                 if blocking {
-                                    $crate::syscall::set_blocking($fd);
+                                    $crate::common::fd::set_blocking($fd);
                                 }
                                 return r;
                             }
                         } else if error_kind != std::io::ErrorKind::Interrupted {
                             std::mem::forget(vec);
                             if blocking {
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                             }
                             return r;
                         }
@@ -548,7 +544,7 @@ macro_rules! impl_nio_read_iovec {
                 }
                 std::mem::forget(vec);
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -580,15 +576,15 @@ macro_rules! impl_nio_write_buf {
                 $len: $len_type
                 $(, $($arg: $arg_type),*)?
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::send_time_limit($fd);
+                let mut left_time = $crate::common::fd::send_time_limit($fd);
                 let mut sent = 0;
                 let mut r = -1;
                 while sent < $len && left_time > 0 {
@@ -610,7 +606,7 @@ macro_rules! impl_nio_write_buf {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait write event
                         left_time = start_time
-                            .saturating_add($crate::syscall::send_time_limit($fd))
+                            .saturating_add($crate::common::fd::send_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -626,7 +622,7 @@ macro_rules! impl_nio_write_buf {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -658,15 +654,15 @@ macro_rules! impl_nio_write_iovec {
                 $iovcnt: $iovcnt_type,
                 $($arg: $arg_type),*
             ) -> $result {
-                if $crate::syscall::is_bypass() || !$crate::syscall::is_socket($fd) {
+                if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::send_time_limit($fd);
+                let mut left_time = $crate::common::fd::send_time_limit($fd);
                 let vec = unsafe {
                     Vec::from_raw_parts(
                         $iov.cast_mut(),
@@ -718,7 +714,7 @@ macro_rules! impl_nio_write_iovec {
                         if error_kind == std::io::ErrorKind::WouldBlock {
                             //wait write event
                             left_time = start_time
-                                .saturating_add($crate::syscall::send_time_limit($fd))
+                                .saturating_add($crate::common::fd::send_time_limit($fd))
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
@@ -729,14 +725,14 @@ macro_rules! impl_nio_write_iovec {
                                 r = sent.try_into().expect("sent overflow");
                                 std::mem::forget(vec);
                                 if blocking {
-                                    $crate::syscall::set_blocking($fd);
+                                    $crate::common::fd::set_blocking($fd);
                                 }
                                 return r;
                             }
                         } else if error_kind != std::io::ErrorKind::Interrupted {
                             std::mem::forget(vec);
                             if blocking {
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                             }
                             return r;
                         }
@@ -747,7 +743,7 @@ macro_rules! impl_nio_write_iovec {
                 }
                 std::mem::forget(vec);
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }

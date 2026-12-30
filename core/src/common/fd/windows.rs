@@ -17,7 +17,11 @@ pub(super) fn set_non_blocking_flag(fd: SystemFd, on: bool) -> bool {
             == 0
     };
     if result {
-        super::set_non_blocking_cache(fd, on);
+        if on {
+            _ = super::NON_BLOCKING.insert(fd);
+        } else {
+            _ = super::NON_BLOCKING.remove(&fd);
+        }
     }
     result
 }

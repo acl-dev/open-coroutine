@@ -1,8 +1,3 @@
-pub use crate::common::fd::{
-    is_blocking, is_non_blocking, is_socket, recv_time_limit, send_time_limit, set_blocking,
-    set_non_blocking,
-};
-
 #[allow(unused_macros)]
 macro_rules! impl_iocp {
     (
@@ -124,7 +119,7 @@ macro_rules! impl_iocp_read {
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
-                                    .saturating_add($crate::syscall::recv_time_limit($fd))
+                                    .saturating_add($crate::common::fd::recv_time_limit($fd))
                             );
                             if co.syscall((), syscall, new_state).is_err() {
                                 $crate::error!(
@@ -216,7 +211,7 @@ macro_rules! impl_iocp_write {
                         {
                             let new_state = SyscallState::Suspend(
                                 $crate::common::now()
-                                    .saturating_add($crate::syscall::send_time_limit($fd))
+                                    .saturating_add($crate::common::fd::send_time_limit($fd))
                             );
                             if co.syscall((), syscall, new_state).is_err() {
                                 $crate::error!(
@@ -295,12 +290,12 @@ macro_rules! impl_nio_read {
                 if $crate::syscall::is_bypass() {
                     return self.inner.$syscall($fd, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::recv_time_limit($fd);
                 let mut r = windows_sys::Win32::Networking::WinSock::INVALID_SOCKET;
                 while left_time > 0 {
                     r = self.inner.$syscall($fd, $($arg, )*);
@@ -312,7 +307,7 @@ macro_rules! impl_nio_read {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait read event
                         left_time = start_time
-                            .saturating_add($crate::syscall::recv_time_limit($fd))
+                            .saturating_add($crate::common::fd::recv_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -328,7 +323,7 @@ macro_rules! impl_nio_read {
                 }
                 if blocking {
                     let saved = std::io::Error::last_os_error();
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                     if r == windows_sys::Win32::Networking::WinSock::INVALID_SOCKET {
                         if let Some(e) = saved.raw_os_error() {
                             $crate::syscall::set_errno(
@@ -370,12 +365,12 @@ macro_rules! impl_nio_read_buf {
                 if $crate::syscall::is_bypass() {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::recv_time_limit($fd);
                 let mut received = 0;
                 let mut r = windows_sys::Win32::Networking::WinSock::SOCKET_ERROR;
                 while received < $len && left_time > 0 {
@@ -397,7 +392,7 @@ macro_rules! impl_nio_read_buf {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait read event
                         left_time = start_time
-                            .saturating_add($crate::syscall::recv_time_limit($fd))
+                            .saturating_add($crate::common::fd::recv_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -414,7 +409,7 @@ macro_rules! impl_nio_read_buf {
                 }
                 if blocking {
                     let saved = std::io::Error::last_os_error();
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                     if r == windows_sys::Win32::Networking::WinSock::SOCKET_ERROR {
                         if let Some(e) = saved.raw_os_error() {
                             $crate::syscall::set_errno(
@@ -459,12 +454,12 @@ macro_rules! impl_nio_read_iovec {
                 if $crate::syscall::is_bypass() {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $recvd, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::recv_time_limit($fd);
+                let mut left_time = $crate::common::fd::recv_time_limit($fd);
                 let vec = unsafe {
                     Vec::from_raw_parts(
                         $iov.cast_mut(),
@@ -519,7 +514,7 @@ macro_rules! impl_nio_read_iovec {
                         if error_kind == std::io::ErrorKind::WouldBlock {
                             //wait read event
                             left_time = start_time
-                                .saturating_add($crate::syscall::recv_time_limit($fd))
+                                .saturating_add($crate::common::fd::recv_time_limit($fd))
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
@@ -531,7 +526,7 @@ macro_rules! impl_nio_read_iovec {
                                 unsafe{ $recvd.write(received.try_into().expect("overflow")) };
                                 std::mem::forget(vec);
                                 if blocking {
-                                    $crate::syscall::set_blocking($fd);
+                                    $crate::common::fd::set_blocking($fd);
                                 }
                                 return r;
                             }
@@ -539,7 +534,7 @@ macro_rules! impl_nio_read_iovec {
                             std::mem::forget(vec);
                             if blocking {
                                 let saved = std::io::Error::last_os_error();
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                                 if r == windows_sys::Win32::Networking::WinSock::SOCKET_ERROR {
                                     if let Some(e) = saved.raw_os_error() {
                                         $crate::syscall::set_errno(
@@ -558,7 +553,7 @@ macro_rules! impl_nio_read_iovec {
                 std::mem::forget(vec);
                 if blocking {
                     let saved = std::io::Error::last_os_error();
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                     if r == windows_sys::Win32::Networking::WinSock::SOCKET_ERROR {
                         if let Some(e) = saved.raw_os_error() {
                             $crate::syscall::set_errno(
@@ -600,12 +595,12 @@ macro_rules! impl_nio_write_buf {
                 if $crate::syscall::is_bypass() {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::send_time_limit($fd);
+                let mut left_time = $crate::common::fd::send_time_limit($fd);
                 let mut sent = 0;
                 let mut r = windows_sys::Win32::Networking::WinSock::SOCKET_ERROR;
                 while sent < $len && left_time > 0 {
@@ -627,7 +622,7 @@ macro_rules! impl_nio_write_buf {
                     if error_kind == std::io::ErrorKind::WouldBlock {
                         //wait write event
                         left_time = start_time
-                            .saturating_add($crate::syscall::send_time_limit($fd))
+                            .saturating_add($crate::common::fd::send_time_limit($fd))
                             .saturating_sub($crate::common::now());
                         let wait_time = std::time::Duration::from_nanos(left_time)
                             .min($crate::common::constants::SLICE);
@@ -644,7 +639,7 @@ macro_rules! impl_nio_write_buf {
                 }
                 if blocking {
                     let saved = std::io::Error::last_os_error();
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                     if r == windows_sys::Win32::Networking::WinSock::SOCKET_ERROR {
                         if let Some(e) = saved.raw_os_error() {
                             $crate::syscall::set_errno(
@@ -688,12 +683,12 @@ macro_rules! impl_nio_write_iovec {
                 if $crate::syscall::is_bypass() {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $sent, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
-                let mut left_time = $crate::syscall::send_time_limit($fd);
+                let mut left_time = $crate::common::fd::send_time_limit($fd);
                 let vec = unsafe {
                     Vec::from_raw_parts(
                         $iov.cast_mut(),
@@ -747,7 +742,7 @@ macro_rules! impl_nio_write_iovec {
                         if error_kind == std::io::ErrorKind::WouldBlock {
                             //wait write event
                             left_time = start_time
-                                .saturating_add($crate::syscall::send_time_limit($fd))
+                                .saturating_add($crate::common::fd::send_time_limit($fd))
                                 .saturating_sub($crate::common::now());
                             let wait_time = std::time::Duration::from_nanos(left_time)
                                 .min($crate::common::constants::SLICE);
@@ -759,7 +754,7 @@ macro_rules! impl_nio_write_iovec {
                                 unsafe{ $sent.write(sent.try_into().expect("overflow")) };
                                 std::mem::forget(vec);
                                 if blocking {
-                                    $crate::syscall::set_blocking($fd);
+                                    $crate::common::fd::set_blocking($fd);
                                 }
                                 return r;
                             }
@@ -767,7 +762,7 @@ macro_rules! impl_nio_write_iovec {
                             std::mem::forget(vec);
                             if blocking {
                                 let saved = std::io::Error::last_os_error();
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                                 if r == windows_sys::Win32::Networking::WinSock::SOCKET_ERROR {
                                     if let Some(e) = saved.raw_os_error() {
                                         $crate::syscall::set_errno(
@@ -786,7 +781,7 @@ macro_rules! impl_nio_write_iovec {
                 std::mem::forget(vec);
                 if blocking {
                     let saved = std::io::Error::last_os_error();
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                     if r == windows_sys::Win32::Networking::WinSock::SOCKET_ERROR {
                         if let Some(e) = saved.raw_os_error() {
                             $crate::syscall::set_errno(
