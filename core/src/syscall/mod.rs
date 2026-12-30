@@ -123,6 +123,22 @@ macro_rules! impl_unpreemptive_syscall {
 
         impl_raw!($raw, $trait_name, $syscall $params -> !);
     };
+    // Tail with a hand-written Raw layer (`custom RawName , signature`): used
+    // by ABI-special entry points whose `VaList` must be decoded by `cmd`
+    // instead of being forwarded into a C `...` slot.
+    (
+        @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
+        $trait_name:ident $facade:ident
+        custom $raw:ident , $syscall:ident $params:tt -> $ret:ty
+    ) => {
+        impl_trait!($trait_name, $syscall $params -> $ret);
+
+        impl_syscall!($facade $(, $chain)* , $raw, $syscall $params -> $ret);
+
+        impl_facade!($facade, $trait_name, $syscall $params -> $ret);
+
+        $( $gen ! ( $name , $trait_name , $syscall $params -> $ret ) ; )*
+    };
     (
         @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
         $trait_name:ident $facade:ident
@@ -272,6 +288,53 @@ macro_rules! impl_facade {
                     }
                 }
                 self.inner.$syscall($($arg, )*)
+            }
+        }
+    };
+    // Variadic entry carrying C variadic arguments as a named `VaList`: it is
+    // `Clone` but not `Copy`, so each forward clones the cursor.
+    (
+        $struct_name:ident, $trait_name: ident,
+        $syscall: ident(
+            $fd: ident : $fd_type: ty,
+            $cmd: ident : $cmd_type: ty,
+            $va: ident : VaList<'_> $(,)?
+        ) -> $result: ty
+    ) => {
+        #[repr(C)]
+        #[derive(Debug, Default)]
+        struct $struct_name<I: $trait_name> {
+            inner: I,
+        }
+
+        impl<I: $trait_name> $trait_name for $struct_name<I> {
+            fn $syscall(&self, $fd: $fd_type, $cmd: $cmd_type, $va: VaList<'_>) -> $result {
+                if $crate::syscall::is_bypass() || $crate::syscall::is_reentrant() {
+                    return self.inner.$syscall($fd, $cmd, $va);
+                }
+                let _guard = $crate::syscall::ReentrantGuard::new();
+                let syscall_name = $crate::common::constants::SyscallName::$syscall;
+                $crate::info!("enter syscall {}", syscall_name);
+                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                    let new_state = $crate::common::constants::SyscallState::Executing;
+                    if co.syscall((), syscall_name, new_state).is_err() {
+                        $crate::error!("{} change to syscall {} {} failed !",
+                            co.name(), syscall_name, new_state
+                        );
+                    }
+                }
+                let r = self.inner.$syscall($fd, $cmd, $va.clone());
+                let saved_errno = std::io::Error::last_os_error();
+                if let Some(co) = $crate::scheduler::SchedulableCoroutine::current() {
+                    if co.running().is_err() {
+                        $crate::error!("{} change to running state failed !", co.name());
+                    }
+                }
+                $crate::info!("exit syscall {} {:?} {}", syscall_name, r, saved_errno);
+                if let Some(e) = saved_errno.raw_os_error() {
+                    $crate::syscall::set_errno(e.try_into().unwrap_or_default());
+                }
+                r
             }
         }
     };
