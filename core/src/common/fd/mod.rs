@@ -4,8 +4,6 @@
 //! instance owns its own tables; hooked dispatch and its metadata helpers run
 //! in the same DLL instance.
 
-#[cfg(windows)]
-use dashmap::DashSet;
 use dashmap::{DashMap, DashSet};
 use std::sync::LazyLock;
 
@@ -21,6 +19,18 @@ use windows as platform;
 
 #[cfg(unix)]
 pub(crate) use unix::get_time_limit;
+
+/// Cached sockets.
+pub static SOCKETS: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+
+/// Cached non-blocking state of sockets.
+pub static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
+
+/// Cached send timeout in nanoseconds (`u64::MAX` when unset).
+pub static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
+
+/// Cached receive timeout in nanoseconds (`u64::MAX` when unset).
+pub static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
 
 /// Native handle describing an OS file descriptor or socket.
 #[repr(transparent)]
@@ -117,18 +127,6 @@ unsafe impl Sync for SystemFd {}
 // Until the hooks cover every fd creation/mutation/close site, syscall detours
 // update these tables (via `set_*_time_limit` or directly); once coverage is
 // complete, hook-side recording becomes the sole writer.
-
-/// Cached sockets.
-pub static SOCKETS: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
-
-/// Cached non-blocking state of sockets.
-pub static NON_BLOCKING: LazyLock<DashSet<SystemFd>> = LazyLock::new(Default::default);
-
-/// Cached send timeout in nanoseconds (`u64::MAX` when unset).
-pub static SEND_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
-
-/// Cached receive timeout in nanoseconds (`u64::MAX` when unset).
-pub static RECV_TIME_LIMIT: LazyLock<DashMap<SystemFd, u64>> = LazyLock::new(Default::default);
 
 fn cached_time_limit(
     cache: &'static LazyLock<DashMap<SystemFd, u64>>,
