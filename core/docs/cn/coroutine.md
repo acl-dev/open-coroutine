@@ -75,7 +75,7 @@ fn main() -> std::io::Result<()> {
        Complete Error Canceled
 ```
 
-在open-coroutine中，创建的协程处于`Ready`状态，一旦调用`Coroutine::resume_with`方法，状态将从`Ready`变为`Running`。之后，协程可能会通过`Suspender::suspend_with`挂起，状态将从`Running`变为`Suspend`，`Suspend`状态还会记录可以被唤醒的时间戳，单位为纳秒。
+在open-coroutine中，创建的协程处于`Ready`状态，一旦调用`Coroutine::resume_with`方法，状态将从`Ready`变为`Running`。之后，协程可能会通过`Suspender::suspend_with`挂起，状态将从`Running`变为`Suspend`，`Suspend`状态还会记录可以被唤醒的 monotonic 时间戳，单位为纳秒。
 
 当协程进入系统调用时，协程状态将从`Running`变为`Syscall`，系统调用完成后，状态将从`Syscall`变回`Running`（注意：如果你使用[open-coroutine-core](https://crates.io/crates/open-coroutine-core)，你需要在适当的时候手动调用`Coroutine::syscall`和`Coroutine::running`来切换协程状态，这会增加大量工作量且容易出错，因此请使用[open-coroutine](https://crates.io/crates/open-coroutine)并启用`hook`）。此外，系统调用`Syscall`状态会记录系统调用的名称和一个用于open-coroutine内部的状态。
 

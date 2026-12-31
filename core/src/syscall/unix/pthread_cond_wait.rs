@@ -2,7 +2,7 @@ use libc::{pthread_cond_t, pthread_mutex_t, timespec};
 use std::ffi::c_int;
 use std::time::Duration;
 use crate::common::constants::SLICE;
-use crate::common::now;
+use crate::common::wall_now;
 use crate::io::EventLoops;
 
 impl_unpreemptive_syscall!(
@@ -27,9 +27,11 @@ impl<I: PthreadCondWaitSyscall> PthreadCondWaitSyscall for NioPthreadCondWaitSys
         // `pthread_cond_wait` is `pthread_cond_timedwait` with an infinite
         // deadline; reuse its SLICE-based loop so the coroutine yields between
         // slices instead of blocking the event-loop thread in the kernel.
+        // The inner call still takes a CLOCK_REALTIME abstime, so build each
+        // slice deadline from the wall clock.
         let slice = u64::try_from(Duration::from_millis(1).as_nanos()).unwrap_or(u64::MAX);
         loop {
-            let next_timeout = now().saturating_add(slice);
+            let next_timeout = wall_now().saturating_add(slice);
             let r = unsafe {
                 (*crate::common::constants::unix::pthread_cond_timedwait)(
                     cond,

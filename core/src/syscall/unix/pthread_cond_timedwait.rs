@@ -1,5 +1,5 @@
 use crate::common::constants::SLICE;
-use crate::common::now;
+use crate::common::{get_timeout_time, now, wall_now};
 use crate::io::EventLoops;
 use libc::{pthread_cond_t, pthread_mutex_t, timespec};
 use std::ffi::c_int;
@@ -35,26 +35,33 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
         if crate::syscall::is_bypass() {
             return self.inner.pthread_cond_timedwait(cond, lock, abstime);
         }
-        let abstimeout = if abstime.is_null() {
+        // `abstime` is a CLOCK_REALTIME ABI timestamp; convert it once to a
+        // monotonic budget so wall-clock jumps cannot extend or cut the wait.
+        let deadline = if abstime.is_null() {
             u64::MAX
         } else {
             let abstime = unsafe { *abstime };
             if abstime.tv_sec < 0 || abstime.tv_nsec < 0 || abstime.tv_nsec > 999_999_999 {
                 return libc::EINVAL;
             }
-            u64::try_from(Duration::new(
+            let abstimeout = u64::try_from(Duration::new(
                     abstime.tv_sec.try_into().expect("overflow"),
                     abstime.tv_nsec.try_into().expect("overflow")
                 ).as_nanos()
-            ).unwrap_or(u64::MAX)
-        };
-        let slice = u64::try_from(SLICE.as_nanos()).unwrap_or(u64::MAX);
-        loop {
-            let mut left_time = abstimeout.saturating_sub(now());
+            ).unwrap_or(u64::MAX);
+            let left_time = abstimeout.saturating_sub(wall_now());
             if 0 == left_time {
                 return libc::ETIMEDOUT;
             }
-            let next_timeout = now().saturating_add(left_time.min(slice));
+            get_timeout_time(Duration::from_nanos(left_time))
+        };
+        let slice = u64::try_from(SLICE.as_nanos()).unwrap_or(u64::MAX);
+        loop {
+            let left_time = deadline.saturating_sub(now());
+            if 0 == left_time {
+                return libc::ETIMEDOUT;
+            }
+            let next_timeout = wall_now().saturating_add(left_time.min(slice));
             let r = self.inner.pthread_cond_timedwait(
                 cond,
                 lock,
@@ -66,7 +73,7 @@ impl<I: PthreadCondTimedwaitSyscall> PthreadCondTimedwaitSyscall
             if libc::ETIMEDOUT != r {
                 return r;
             }
-            left_time = abstimeout.saturating_sub(now());
+            let left_time = deadline.saturating_sub(now());
             if 0 == left_time {
                 return libc::ETIMEDOUT;
             }

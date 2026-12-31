@@ -205,10 +205,9 @@ prlctl list -i "<vm>"              # 详情
   preemptive.rs:57 panic）——正是 BUGS.md B1 的复现，非新问题。
   core 包的 preemptive,ci 反而全过，挂的只是 open-coroutine 包的
   `tests/preemptive.rs`。
-- **Fedora `sleep_not_co` 偶发失败**：`now()` 是 `SystemTime`（墙钟），
-  Parallels 时间同步把时钟往回拨时 `end - start` 下溢——debug 下
-  `attempt to subtract with overflow` panic，release 下回绕后侥幸通过。
-  重跑即过，属测试对环境敏感，非代码回归。
+- **Fedora `sleep_not_co` 偶发失败**：旧实现 `now()` 是 `SystemTime`（墙钟），
+  Parallels 时间同步把时钟往回拨时 `end - start` 下溢导致 debug panic。
+  `now()` 已改为单调时钟，若再见到该下溢应视为回归。
 - Fedora VM（iocp20261205 分支时代）`socket_co` 在 `ci` 与
   `io_uring,ci` 下都 60s 超时——**那是另一分支的代码，不能算 master 结论**。
 - root 用户下残留被中断的 rustup 安装（`/root/.cargo`、`/root/.rustup`

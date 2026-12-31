@@ -81,8 +81,8 @@ stackfull coroutine.
 
 In open-coroutine, a coroutine created is in `Ready` state, once you call the `Coroutine::resume_with` method, the state
 will change from `Ready` to `Running`. After that, the coroutine maybe suspend by `Suspender::suspend_with`, then the
-state will change from `Running` to `Suspend`, the `Suspend` state also records the timestamp that can be awakened, and
-its unit is ns.
+state will change from `Running` to `Suspend`, the `Suspend` state also records the monotonic timestamp that can be
+awakened, and its unit is ns.
 
 When the coroutine enters a syscall, the state will change from `Running` to `Syscall`, and after the syscall is
 completed, the state will change from `Syscall` to `Running`(Note: if you
