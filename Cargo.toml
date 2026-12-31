@@ -49,7 +49,7 @@ io-uring = "0.7"
 windows-sys = "0.101"
 anyhow = "1.0"
 slab = "0.4"
-minhook = "0.9"
+detour = "0.11.1"
 psm = "0.1"
 
 dashmap = "6"
