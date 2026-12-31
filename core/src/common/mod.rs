@@ -1,7 +1,8 @@
 #[cfg(unix)]
 use std::ffi::c_int;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// CI tools.
 #[cfg(feature = "ci")]
@@ -113,25 +114,39 @@ pub fn current_kernel_version() -> c_int {
     unsafe { linux_version_code() }
 }
 
-/// get the current wall clock in ns
+/// Get the current monotonic time in ns.
 ///
-/// # Panics
-/// if the time is before `UNIX_EPOCH`
+/// The value is always at least 1 so 0 can keep meaning "no timestamp".
 #[must_use]
 pub fn now() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    let elapsed = START.elapsed();
+    u64::try_from(elapsed.as_nanos())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1)
+}
+
+/// Current ns time add `dur`.
+#[must_use]
+pub fn get_timeout_time(dur: Duration) -> u64 {
+    u64::try_from(dur.as_nanos()).map_or(u64::MAX, |d| d.saturating_add(now()))
+}
+
+/// Get the current wall clock in ns since `UNIX_EPOCH`.
+///
+/// Only for OS ABIs that require `CLOCK_REALTIME` timestamps, such as
+/// `pthread_cond_timedwait`'s `abstime`.
+#[allow(dead_code)]
+#[cfg(unix)]
+#[must_use]
+pub(crate) fn wall_now() -> u64 {
     u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .expect("1970-01-01 00:00:00 UTC was {} seconds ago!")
             .as_nanos(),
     )
     .unwrap_or(u64::MAX)
-}
-
-/// current ns time add `dur`.
-#[must_use]
-pub fn get_timeout_time(dur: Duration) -> u64 {
-    u64::try_from(dur.as_nanos()).map_or(u64::MAX, |d| d.saturating_add(now()))
 }
 
 /// Iterates `total` in `slice`-sized pieces, with the remainder as the last
@@ -274,6 +289,16 @@ mod tests {
         });
         clone.block(Duration::from_secs(3));
         assert!(now() - start < 1_000_000_000);
+    }
+
+    #[test]
+    fn monotonic_clock_advances() {
+        let start = now();
+        assert_ne!(start, 0);
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(now() > start);
+        assert!(get_timeout_time(Duration::from_millis(50)) > start);
+        assert_eq!(get_timeout_time(Duration::MAX), u64::MAX);
     }
 
     #[cfg(target_os = "linux")]

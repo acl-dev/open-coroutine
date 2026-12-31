@@ -40,10 +40,8 @@ impl<I: PthreadCondTimedwaitRelativeNpSyscall> PthreadCondTimedwaitRelativeNpSys
         // `reltime` is a monotonic relative timeout — this is the only entry
         // point Apple's std `Condvar::wait_timeout`/`park_timeout` reaches the
         // kernel through on `target_vendor = "apple"`. The budget is tracked
-        // against `Instant` (the same monotonic clock the kernel measures
-        // `reltime` on, unlike the wall-clock `now()` used for absolute
-        // deadlines) and re-issued to the real call in SLICE-sized pieces so
-        // the coroutine yields between slices.
+        // against the monotonic clock and re-issued to the real call in
+        // SLICE-sized pieces so the coroutine yields between slices.
         let budget = match duration_from_timespec(unsafe { &*reltime }) {
             Ok(d) => d,
             Err(e) => return e,

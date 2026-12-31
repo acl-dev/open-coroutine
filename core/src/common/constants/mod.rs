@@ -410,7 +410,7 @@ impl From<SyscallName> for &str {
 pub enum SyscallState {
     ///执行中
     Executing,
-    ///被挂起到指定时间后继续执行，参数为时间戳
+    ///被挂起到指定时间后继续执行，参数为 monotonic 时间戳（ns）
     Suspend(u64),
     ///到指定时间戳后回来，期间系统调用可能没执行完毕
     ///对于sleep系列，这个状态表示正常完成
@@ -430,6 +430,8 @@ pub enum CoroutineState<Y, R> {
     ///The coroutine is running.
     Running,
     ///The coroutine resumes execution after the specified time has been suspended(with a given value).
+    ///
+    /// The timestamp is monotonic ns.
     Suspend(Y, u64),
     ///The coroutine enters the syscall.
     Syscall(Y, SyscallName, SyscallState),

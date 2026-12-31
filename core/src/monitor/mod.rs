@@ -533,14 +533,14 @@ mod tests {
     fn defer_preempt_resets_running_since() -> std::io::Result<()> {
         let slot = Monitor::claim_slot(Monitor::get_instance())?;
         let co_id = 44;
-        slot.threshold_ns.store(
-            u64::try_from(Duration::from_secs(60).as_nanos()).unwrap(),
-            Ordering::Release,
-        );
+        let threshold_ns = u64::try_from(Duration::from_secs(60).as_nanos()).unwrap();
+        slot.threshold_ns.store(threshold_ns, Ordering::Release);
         slot.has_value.store(true, Ordering::Release);
         slot.running_id.store(co_id, Ordering::Release);
         slot.running_since.store(1, Ordering::Release);
-        assert_eq!(slot.due_running_id(now()), co_id);
+        // The monotonic clock starts near zero, so synthesize a time past
+        // the threshold instead of assuming the process has been up for 60s.
+        assert_eq!(slot.due_running_id(threshold_ns.saturating_add(1)), co_id);
         defer_preempt();
         assert_eq!(slot.due_running_id(now()), 0);
         slot.running_id.store(0, Ordering::Release);
