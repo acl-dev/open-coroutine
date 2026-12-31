@@ -1,5 +1,7 @@
-use std::ffi::{c_int, c_longlong, c_uint, c_void};
-use std::io::Error;
+use detour::{RawDetour, Threads, Transaction};
+use std::ffi::{CString, c_int, c_longlong, c_uint, c_void};
+use std::io::{Error, ErrorKind};
+use std::sync::{Mutex, MutexGuard};
 use windows_sys::Win32::Foundation::{HANDLE, TRUE};
 use windows_sys::Win32::Networking::WinSock::{
     FD_SET, IPPROTO, LPCONDITIONPROC, LPWSAOVERLAPPED_COMPLETION_ROUTINE, SEND_RECV_FLAGS,
@@ -12,7 +14,6 @@ use windows_sys::Win32::Storage::FileSystem::{
     SET_FILE_POINTER_MOVE_METHOD,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
-#[cfg(target_env = "gnu")]
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
 use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
@@ -20,22 +21,18 @@ use windows_sys::core::{BOOL, PCSTR, PCWSTR, PSTR};
 // check https://www.rustwiki.org.cn/en/reference/introduction.html for help information
 #[allow(unused_macros)]
 macro_rules! impl_hook {
-    ( $module_name: expr, $field_name: ident, $syscall: ident($($arg: ident: $arg_type: ty),* $(,)?) -> $result: ty ) => {
-        static $field_name: std::sync::OnceLock<extern "system" fn($($arg_type),*) -> $result> =
-            std::sync::OnceLock::new();
-        _ = $field_name.get_or_init(|| unsafe {
-            let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
-            let ptr = minhook::MinHook::create_hook_api($module_name, syscall, $syscall as _)
-                .unwrap_or_else(|_| panic!("hook {syscall} failed !"));
-            assert!(!ptr.is_null(), "syscall \"{syscall}\" not found !");
-            std::mem::transmute(ptr)
-        });
+    ( $module_name: expr, $syscall: ident($($arg: ident: $arg_type: ty),* $(,)?) -> $result: ty ) => {
+        let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
+        // SAFETY: `$syscall` has the declared Win32 signature.
+        let trampoline = unsafe { create_detour($module_name, syscall, $syscall as *const ()) }
+            .unwrap_or_else(|error| panic!("hook {syscall} failed: {error}"));
+        assert!(!trampoline.is_null(), "syscall \"{syscall}\" not found !");
         // Publish the trampoline so the Raw layer and internal callers (e.g.
         // the IOCP operator) reach the real syscall without re-entering
         // this detour.
         open_coroutine_core::common::constants::register_real_syscall(
             open_coroutine_core::common::constants::SyscallName::$syscall,
-            (*$field_name.get().expect("hook init failed")) as usize,
+            trampoline as usize,
         );
         #[allow(non_snake_case, suspicious_runtime_symbol_definitions)]
         extern "system" fn $syscall($($arg: $arg_type),*) -> $result {
@@ -45,6 +42,90 @@ macro_rules! impl_hook {
             open_coroutine_core::syscall::$syscall($($arg),*)
         }
     }
+}
+
+/// Every live detour. A `RawDetour` owns its trampoline, so each hook must
+/// stay alive for as long as the core's `REAL_SYSCALLS` entry can call it.
+static HOOKS: Mutex<Vec<RawDetour>> = Mutex::new(Vec::new());
+
+fn hooks() -> MutexGuard<'static, Vec<RawDetour>> {
+    HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn keep_hook(hook: RawDetour) -> *const () {
+    let trampoline = hook.trampoline();
+    hooks().push(hook);
+    trampoline
+}
+
+fn resolve_export(module_name: &str, proc_name: &str) -> std::io::Result<*const ()> {
+    let module: Vec<u16> = module_name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `module` is NUL-terminated and lives for the duration of the call.
+    let handle = unsafe { GetModuleHandleW(module.as_ptr()) };
+    if handle.is_null() {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            format!("module \"{module_name}\" not found"),
+        ));
+    }
+    let proc_name = CString::new(proc_name)
+        .map_err(|_| Error::new(ErrorKind::InvalidInput, "export name contains NUL"))?;
+    // SAFETY: `handle` is a loaded module and `proc_name` is NUL-terminated.
+    let proc = unsafe { GetProcAddress(handle, proc_name.as_ptr().cast()) };
+    proc.map(|proc| proc as usize as *const ()).ok_or_else(|| {
+        Error::new(
+            ErrorKind::NotFound,
+            format!("export {proc_name:?} not found in \"{module_name}\""),
+        )
+    })
+}
+
+/// # Safety
+/// `detour` must have a signature compatible with the target export.
+unsafe fn create_detour(
+    module_name: &str,
+    proc_name: &str,
+    detour: *const (),
+) -> std::io::Result<*const ()> {
+    let target = resolve_export(module_name, proc_name)?;
+    // SAFETY: `target` comes from the named export and `detour` compatibility
+    // is guaranteed by the caller.
+    let hook = unsafe { RawDetour::new(target, detour) }.map_err(|error| {
+        Error::other(format!("create detour for \"{proc_name}\" failed: {error}"))
+    })?;
+    Ok(keep_hook(hook))
+}
+
+/// # Safety
+/// `detour` must have a signature compatible with `target`.
+unsafe fn create_detour_at(target: *const (), detour: *const ()) -> std::io::Result<*const ()> {
+    // SAFETY: `target` and `detour` compatibility is guaranteed by the caller.
+    let hook = unsafe { RawDetour::new(target, detour) }
+        .map_err(|error| Error::other(format!("create detour failed: {error}")))?;
+    Ok(keep_hook(hook))
+}
+
+fn set_hooks_enabled(enabled: bool) -> std::io::Result<()> {
+    let hooks = hooks();
+    if hooks.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = Transaction::new();
+    for hook in hooks.iter() {
+        if enabled {
+            _ = transaction.enable(hook);
+        } else {
+            _ = transaction.disable(hook);
+        }
+    }
+    // SAFETY: all other threads are suspended and their instruction pointers
+    // relocated off the patched prologues by the transaction.
+    unsafe { transaction.commit(Threads::All).map_err(Error::other) }
 }
 
 #[unsafe(no_mangle)]
@@ -61,7 +142,7 @@ pub unsafe extern "system" fn DllMain(
         BOOL::from(unsafe { attach() }.is_ok())
     } else if call_reason == DLL_PROCESS_DETACH {
         // Called when the DLL is detached to the process.
-        BOOL::from(unsafe { minhook::MinHook::disable_all_hooks() }.is_ok())
+        BOOL::from(set_hooks_enabled(false).is_ok())
     } else {
         TRUE
     }
@@ -70,10 +151,9 @@ pub unsafe extern "system" fn DllMain(
 #[allow(clippy::too_many_lines)]
 unsafe fn attach() -> std::io::Result<()> {
     // The following are supported syscall
-    impl_hook!("kernel32.dll", SLEEP, Sleep(dw_milliseconds: u32) -> ());
+    impl_hook!("kernel32.dll", Sleep(dw_milliseconds: u32) -> ());
     impl_hook!(
         "kernel32.dll",
-        CREATEFILEW,
         CreateFileW(
             lpfilename: PCWSTR,
             dwdesiredaccess: c_uint,
@@ -86,7 +166,6 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "kernel32.dll",
-        SETFILEPOINTEREX,
         SetFilePointerEx(
             hfile: HANDLE,
             lidistancetomove: c_longlong,
@@ -96,12 +175,10 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        ACCEPT,
         accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
     );
     impl_hook!(
         "ws2_32.dll",
-        WSAACCEPT,
         WSAAccept(
             fd: SOCKET,
             address: *mut SOCKADDR,
@@ -112,18 +189,15 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        CONNECT,
         connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
     );
-    impl_hook!("ws2_32.dll", CLOSESOCKET, closesocket(s: SOCKET) -> c_int);
+    impl_hook!("ws2_32.dll", closesocket(s: SOCKET) -> c_int);
     impl_hook!(
         "ws2_32.dll",
-        IOCTLSOCKET,
         ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",
-        WSAIOCTL,
         WSAIoctl(
             s: SOCKET,
             dwiocontrolcode: u32,
@@ -138,46 +212,35 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        WSAEVENTSELECT,
         WSAEventSelect(s: SOCKET, heventobject: WSAEVENT, lnetworkevents: c_int) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",
-        WSADUPLICATESOCKETW,
         WSADuplicateSocketW(
             s: SOCKET,
             dwprocessid: u32,
             lpprotocolinfo: *mut WSAPROTOCOL_INFOW,
         ) -> c_int
     );
+    impl_hook!("ws2_32.dll", listen(fd: SOCKET, backlog: c_int) -> c_int);
     impl_hook!(
         "ws2_32.dll",
-        LISTEN,
-        listen(fd: SOCKET, backlog: c_int) -> c_int
-    );
-    impl_hook!(
-        "ws2_32.dll",
-        RECV,
         recv(fd: SOCKET, buf: PSTR, len: c_int, flags: SEND_RECV_FLAGS) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",
-        SEND,
         send(fd: SOCKET, buf: PCSTR, len: c_int, flags: SEND_RECV_FLAGS) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",
-        SHUTDOWN,
         shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int
     );
     impl_hook!(
         "ws2_32.dll",
-        SOCKET,
         socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
     );
     impl_hook!(
         "ws2_32.dll",
-        SETSOCKOPT,
         setsockopt(
             socket: SOCKET,
             level: c_int,
@@ -188,7 +251,6 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        WSARECV,
         WSARecv(
             fd: SOCKET,
             buf: *const WSABUF,
@@ -201,7 +263,6 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        WSASEND,
         WSASend(
             fd: SOCKET,
             buf: *const WSABUF,
@@ -214,7 +275,6 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        WSASOCKETW,
         WSASocketW(
             domain: c_int,
             ty: WINSOCK_SOCKET_TYPE,
@@ -226,7 +286,6 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        SELECT,
         select(
             nfds: c_int,
             readfds: *mut FD_SET,
@@ -237,12 +296,10 @@ unsafe fn attach() -> std::io::Result<()> {
     );
     impl_hook!(
         "ws2_32.dll",
-        WSAPOLL,
         WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
     );
     impl_hook!(
         "api-ms-win-core-synch-l1-2-0.dll",
-        WAITONADDRESS,
         WaitOnAddress(
             address: *const c_void,
             compareaddress: *const c_void,
@@ -256,7 +313,6 @@ unsafe fn attach() -> std::io::Result<()> {
     // hooked separately below).
     impl_hook!(
         "kernel32.dll",
-        RAISEEXCEPTION,
         RaiseException(
             dwexceptioncode: u32,
             dwexceptionflags: u32,
@@ -269,7 +325,6 @@ unsafe fn attach() -> std::io::Result<()> {
     #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
     impl_hook!(
         "kernel32.dll",
-        RTLCAPTURECONTEXT,
         RtlCaptureContext(
             contextrecord: *mut windows_sys::Win32::System::Diagnostics::Debug::CONTEXT,
         ) -> ()
@@ -277,7 +332,6 @@ unsafe fn attach() -> std::io::Result<()> {
     #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
     impl_hook!(
         "kernel32.dll",
-        RTLLOOKUPFUNCTIONENTRY,
         RtlLookupFunctionEntry(
             controlpc: u64,
             imagebase: *mut u64,
@@ -287,7 +341,6 @@ unsafe fn attach() -> std::io::Result<()> {
     #[cfg(any(target_arch = "x86_64", target_arch = "arm64ec"))]
     impl_hook!(
         "kernel32.dll",
-        RTLVIRTUALUNWIND,
         RtlVirtualUnwind(
             handlertype: windows_sys::Win32::System::Diagnostics::Debug::RTL_VIRTUAL_UNWIND_HANDLER_TYPE,
             imagebase: u64,
@@ -302,9 +355,7 @@ unsafe fn attach() -> std::io::Result<()> {
     #[cfg(target_env = "gnu")]
     hook_unwind_raise_exception();
 
-    // Enable the hook
-    unsafe { minhook::MinHook::enable_all_hooks() }
-        .map_err(|_| Error::other("init all hooks failed !"))
+    set_hooks_enabled(true)
 }
 
 /// `_Unwind_RaiseException` lives in the mingw libgcc DLL whose file name
@@ -338,18 +389,12 @@ fn hook_unwind_raise_exception() {
     }
     // SAFETY: `target` is the libgcc entry point and the detour matches its
     // `extern "C" fn(*mut c_void) -> c_int` signature.
-    if let Ok(original) =
-        // SAFETY: see above.
-        unsafe {
-            minhook::MinHook::create_hook(
-                target as *mut c_void,
-                _Unwind_RaiseException as *mut c_void,
-            )
-        }
+    if let Ok(trampoline) =
+        unsafe { create_detour_at(target as *const (), _Unwind_RaiseException as *const ()) }
     {
         open_coroutine_core::common::constants::register_real_syscall(
             open_coroutine_core::common::constants::SyscallName::_Unwind_RaiseException,
-            original as usize,
+            trampoline as usize,
         );
     }
 }
