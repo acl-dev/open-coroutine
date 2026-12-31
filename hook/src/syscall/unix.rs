@@ -11,14 +11,14 @@ macro_rules! impl_hook {
     // The detour keeps libc's `fn(.., ...)` prototype and forwards the
     // caller's `va_list` to the core entry as a named `VaList` parameter —
     // the only supported way to pass C variadic arguments through.
-    ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),+ , ...) -> $result: ty ) => {
+    ( $syscall: ident($($arg: ident : $arg_type: ty),+ , ...) -> $result: ty ) => {
         #[allow(suspicious_runtime_symbol_definitions, clippy::missing_safety_doc)]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $syscall(
             $($arg: $arg_type,)*
             args: ...
         ) -> $result {
-            static $field_name: std::sync::LazyLock<
+            static REAL: std::sync::LazyLock<
                 unsafe extern "C" fn($($arg_type),*, ...) -> $result,
             > = std::sync::LazyLock::new(|| unsafe {
                 let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
@@ -37,19 +37,19 @@ macro_rules! impl_hook {
             // Resolve and register the real entry point, then hand off to the
             // dispatch chain unconditionally — the facade layer decides
             // whether this call is dispatched or bypassed.
-            let _ = std::sync::LazyLock::force(&$field_name);
+            let _ = std::sync::LazyLock::force(&REAL);
             // SAFETY: `args` is the caller's `va_list`; the core entry accepts
             // it as a named `VaList` parameter, preserving every argument.
             open_coroutine_core::syscall::$syscall($($arg, )* args)
         }
     };
-    ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
+    ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
         #[allow(suspicious_runtime_symbol_definitions, non_snake_case)]
         #[unsafe(no_mangle)]
         pub extern "C" fn $syscall(
             $($arg: $arg_type),*
         ) -> $result {
-            static $field_name: std::sync::LazyLock<
+            static REAL: std::sync::LazyLock<
                 extern "C" fn($($arg_type, )*) -> $result,
             > = std::sync::LazyLock::new(|| unsafe {
                 let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
@@ -68,7 +68,7 @@ macro_rules! impl_hook {
             // Resolve and register the real entry point, then hand off to the
             // dispatch chain unconditionally — the facade layer decides
             // whether this call is dispatched or bypassed.
-            let _ = std::sync::LazyLock::force(&$field_name);
+            let _ = std::sync::LazyLock::force(&REAL);
             open_coroutine_core::syscall::$syscall($($arg, )*)
         }
     }
@@ -79,7 +79,7 @@ macro_rules! impl_hook {
 // `dlsym(RTLD_NEXT)` and the core Raw fallback handles direct linking.
 #[allow(unused_macros)]
 macro_rules! impl_unwind_hook {
-    ( $field_name: ident, $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
+    ( $syscall: ident($($arg: ident : $arg_type: ty),* $(,)?) -> $result: ty ) => {
         #[allow(
             suspicious_runtime_symbol_definitions,
             non_snake_case,
@@ -87,7 +87,7 @@ macro_rules! impl_unwind_hook {
         )]
         #[unsafe(no_mangle)]
         pub extern "C-unwind" fn $syscall($($arg: $arg_type),*) -> $result {
-            static $field_name: std::sync::LazyLock<
+            static REAL: std::sync::LazyLock<
                 unsafe extern "C-unwind" fn($($arg_type),*) -> $result,
             > = std::sync::LazyLock::new(|| unsafe {
                 let syscall: &str = open_coroutine_core::common::constants::SyscallName::$syscall.into();
@@ -106,21 +106,17 @@ macro_rules! impl_unwind_hook {
             // Resolve and register the real entry point, then hand off to the
             // dispatch chain unconditionally — the facade layer decides
             // whether this call is dispatched or bypassed.
-            let _ = std::sync::LazyLock::force(&$field_name);
+            let _ = std::sync::LazyLock::force(&REAL);
             open_coroutine_core::syscall::$syscall($($arg, )*)
         }
     }
 }
 
 // The following are supported syscall
-impl_hook!(SLEEP, sleep(secs: c_uint) -> c_uint);
-impl_hook!(USLEEP, usleep(microseconds: c_uint) -> c_int);
+impl_hook!(sleep(secs: c_uint) -> c_uint);
+impl_hook!(usleep(microseconds: c_uint) -> c_int);
+impl_hook!(nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int);
 impl_hook!(
-    NANOSLEEP,
-    nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int
-);
-impl_hook!(
-    SELECT,
     select(
         nfds: c_int,
         readfds: *mut fd_set,
@@ -129,12 +125,8 @@ impl_hook!(
         timeout: *mut timeval,
     ) -> c_int
 );
+impl_hook!(socket(domain: c_int, type_: c_int, protocol: c_int) -> c_int);
 impl_hook!(
-    SOCKET,
-    socket(domain: c_int, type_: c_int, protocol: c_int) -> c_int
-);
-impl_hook!(
-    SETSOCKOPT,
     setsockopt(
         socket: c_int,
         level: c_int,
@@ -143,43 +135,24 @@ impl_hook!(
         option_len: socklen_t,
     ) -> c_int
 );
-impl_hook!(DUP, dup(fd: c_int) -> c_int);
-impl_hook!(DUP2, dup2(oldfd: c_int, newfd: c_int) -> c_int);
+impl_hook!(dup(fd: c_int) -> c_int);
+impl_hook!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
-impl_hook!(
-    DUP3,
-    dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int
-);
-impl_hook!(
-    SOCKETPAIR,
-    socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int
-);
-impl_hook!(
-    CONNECT,
-    connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
-);
-impl_hook!(LISTEN, listen(fd: c_int, backlog: c_int) -> c_int);
-impl_hook!(
-    ACCEPT,
-    accept(fd: c_int, address: *mut sockaddr, address_len: *mut socklen_t) -> c_int
-);
+impl_hook!(dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int);
+impl_hook!(socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int);
+impl_hook!(connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int);
+impl_hook!(listen(fd: c_int, backlog: c_int) -> c_int);
+impl_hook!(accept(fd: c_int, address: *mut sockaddr, address_len: *mut socklen_t) -> c_int);
 #[cfg(any(
     target_os = "linux",
     target_os = "l4re",
     target_os = "android",
     target_os = "emscripten"
 ))]
+impl_hook!(accept4(fd: c_int, addr: *mut sockaddr, len: *mut socklen_t, flg: c_int) -> c_int);
+impl_hook!(shutdown(fd: c_int, how: c_int) -> c_int);
+impl_hook!(recv(fd: c_int, buf: *mut c_void, len: size_t, flags: c_int) -> ssize_t);
 impl_hook!(
-    ACCEPT4,
-    accept4(fd: c_int, addr: *mut sockaddr, len: *mut socklen_t, flg: c_int) -> c_int
-);
-impl_hook!(SHUTDOWN, shutdown(fd: c_int, how: c_int) -> c_int);
-impl_hook!(
-    RECV,
-    recv(fd: c_int, buf: *mut c_void, len: size_t, flags: c_int) -> ssize_t
-);
-impl_hook!(
-    RECVFROM,
     recvfrom(
         fd: c_int,
         buf: *mut c_void,
@@ -191,41 +164,19 @@ impl_hook!(
 );
 // todo 理论上可以去掉这个，核心还是operator层提交之前没有检查
 #[cfg(not(all(target_os = "linux", feature = "completion_io")))]
-impl_hook!(
-    READ,
-    read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t
-);
-impl_hook!(
-    PREAD,
-    pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t
-);
+impl_hook!(read(fd: c_int, buf: *mut c_void, count: size_t) -> ssize_t);
+impl_hook!(pread(fd: c_int, buf: *mut c_void, count: size_t, offset: off_t) -> ssize_t);
 // Rust std calls `pread64`/`pwrite64` (not `pread`/`pwrite`) for
 // `FileExt::read_at`/`write_at` on Linux — verified via `nm -D` on the test
 // binaries. They get their own dispatch because `off64_t` stays 64-bit even
 // on 32-bit targets where `off_t` is 32-bit.
 #[cfg(any(target_os = "linux", target_os = "android"))]
+impl_hook!(pread64(fd: c_int, buf: *mut c_void, count: size_t, offset: libc::off64_t) -> ssize_t);
+impl_hook!(readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
+impl_hook!(preadv(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
+impl_hook!(recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t);
+impl_hook!(send(fd: c_int, buf: *const c_void, len: size_t, flags: c_int) -> ssize_t);
 impl_hook!(
-    PREAD64,
-    pread64(fd: c_int, buf: *mut c_void, count: size_t, offset: libc::off64_t) -> ssize_t
-);
-impl_hook!(
-    READV,
-    readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t
-);
-impl_hook!(
-    PREADV,
-    preadv(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t
-);
-impl_hook!(
-    RECVMSG,
-    recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t
-);
-impl_hook!(
-    SEND,
-    send(fd: c_int, buf: *const c_void, len: size_t, flags: c_int) -> ssize_t
-);
-impl_hook!(
-    SENDTO,
     sendto(
         fd: c_int,
         buf: *const c_void,
@@ -235,37 +186,17 @@ impl_hook!(
         addrlen: socklen_t,
     ) -> ssize_t
 );
-impl_hook!(
-    WRITE,
-    write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t
-);
-impl_hook!(
-    PWRITE,
-    pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t
-);
+impl_hook!(write(fd: c_int, buf: *const c_void, count: size_t) -> ssize_t);
+impl_hook!(pwrite(fd: c_int, buf: *const c_void, count: size_t, offset: off_t) -> ssize_t);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_hook!(
-    PWRITE64,
     pwrite64(fd: c_int, buf: *const c_void, count: size_t, offset: libc::off64_t) -> ssize_t
 );
+impl_hook!(writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t);
+impl_hook!(pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t);
+impl_hook!(sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t);
+impl_hook!(pthread_cond_wait(cond: *mut pthread_cond_t, lock: *mut pthread_mutex_t) -> c_int);
 impl_hook!(
-    WRITEV,
-    writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t
-);
-impl_hook!(
-    PWRITEV,
-    pwritev(fd: c_int, iov: *const iovec, iovcnt: c_int, offset: off_t) -> ssize_t
-);
-impl_hook!(
-    SENDMSG,
-    sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
-);
-impl_hook!(
-    PTHREAD_COND_WAIT,
-    pthread_cond_wait(cond: *mut pthread_cond_t, lock: *mut pthread_mutex_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_COND_TIMEDWAIT,
     pthread_cond_timedwait(
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,
@@ -274,32 +205,21 @@ impl_hook!(
 );
 #[cfg(target_vendor = "apple")]
 impl_hook!(
-    PTHREAD_COND_TIMEDWAIT_RELATIVE_NP,
     pthread_cond_timedwait_relative_np(
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,
         reltime: *const timespec,
     ) -> c_int
 );
+impl_hook!(pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int);
+impl_hook!(mkdir(path: *const c_char, mode: mode_t) -> c_int);
+impl_hook!(rmdir(path: *const c_char) -> c_int);
+impl_hook!(lseek(fd: c_int, offset: off_t, whence: c_int) -> off_t);
+impl_hook!(link(src: *const c_char, dst: *const c_char) -> c_int);
+impl_hook!(unlink(src: *const c_char) -> c_int);
+impl_hook!(fsync(fd: c_int) -> c_int);
+impl_hook!(mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int);
 impl_hook!(
-    PTHREAD_MUTEX_TRYLOCK,
-    pthread_mutex_trylock(lock: *mut pthread_mutex_t) -> c_int
-);
-impl_hook!(MKDIR, mkdir(path: *const c_char, mode: mode_t) -> c_int);
-impl_hook!(RMDIR, rmdir(path: *const c_char) -> c_int);
-impl_hook!(
-    LSEEK,
-    lseek(fd: c_int, offset: off_t, whence: c_int) -> off_t
-);
-impl_hook!(LINK, link(src: *const c_char, dst: *const c_char) -> c_int);
-impl_hook!(UNLINK, unlink(src: *const c_char) -> c_int);
-impl_hook!(FSYNC, fsync(fd: c_int) -> c_int);
-impl_hook!(
-    MKDIRAT,
-    mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
-);
-impl_hook!(
-    RENAMEAT,
     renameat(
         olddirfd: c_int,
         oldpath: *const c_char,
@@ -309,7 +229,6 @@ impl_hook!(
 );
 #[cfg(target_os = "linux")]
 impl_hook!(
-    RENAMEAT2,
     renameat2(
         olddirfd: c_int,
         oldpath: *const c_char,
@@ -318,13 +237,9 @@ impl_hook!(
         flags: c_uint,
     ) -> c_int
 );
-impl_hook!(
-    POLL,
-    poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
-);
+impl_hook!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_hook!(
-    PPOLL,
     ppoll(
         fds: *mut pollfd,
         nfds: nfds_t,
@@ -334,7 +249,6 @@ impl_hook!(
 );
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_hook!(
-    PSELECT,
     pselect(
         nfds: c_int,
         readfds: *mut fd_set,
@@ -346,7 +260,6 @@ impl_hook!(
 );
 #[cfg(target_os = "linux")]
 impl_hook!(
-    EPOLL_WAIT,
     epoll_wait(
         epfd: c_int,
         events: *mut libc::epoll_event,
@@ -356,7 +269,6 @@ impl_hook!(
 );
 #[cfg(target_os = "linux")]
 impl_hook!(
-    EPOLL_PWAIT,
     epoll_pwait(
         epfd: c_int,
         events: *mut libc::epoll_event,
@@ -365,96 +277,45 @@ impl_hook!(
         sigmask: *const libc::sigset_t,
     ) -> c_int
 );
-impl_hook!(
-    PTHREAD_MUTEX_LOCK,
-    pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_MUTEX_UNLOCK,
-    pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_RWLOCK_RDLOCK,
-    pthread_rwlock_rdlock(lock: *mut pthread_rwlock_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_RWLOCK_WRLOCK,
-    pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_RWLOCK_TRYRDLOCK,
-    pthread_rwlock_tryrdlock(lock: *mut pthread_rwlock_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_RWLOCK_TRYWRLOCK,
-    pthread_rwlock_trywrlock(lock: *mut pthread_rwlock_t) -> c_int
-);
-impl_hook!(
-    PTHREAD_RWLOCK_UNLOCK,
-    pthread_rwlock_unlock(lock: *mut pthread_rwlock_t) -> c_int
-);
+impl_hook!(pthread_mutex_lock(lock: *mut pthread_mutex_t) -> c_int);
+impl_hook!(pthread_mutex_unlock(lock: *mut pthread_mutex_t) -> c_int);
+impl_hook!(pthread_rwlock_rdlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_hook!(pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_hook!(pthread_rwlock_tryrdlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_hook!(pthread_rwlock_trywrlock(lock: *mut pthread_rwlock_t) -> c_int);
+impl_hook!(pthread_rwlock_unlock(lock: *mut pthread_rwlock_t) -> c_int);
 // Apple's `std::sync::RwLock` uses the queue backend, whose `Thread::park`
 // waits on a libdispatch semaphore rather than `pthread_rwlock_*`.
 #[cfg(target_vendor = "apple")]
-impl_hook!(DISPATCH_TIME, dispatch_time(when: u64, delta: i64) -> u64);
+impl_hook!(dispatch_time(when: u64, delta: i64) -> u64);
 #[cfg(target_vendor = "apple")]
-impl_hook!(
-    DISPATCH_SEMAPHORE_CREATE,
-    dispatch_semaphore_create(value: isize) -> *mut c_void
-);
+impl_hook!(dispatch_semaphore_create(value: isize) -> *mut c_void);
 #[cfg(target_vendor = "apple")]
-impl_hook!(
-    DISPATCH_SEMAPHORE_WAIT,
-    dispatch_semaphore_wait(dsema: *mut c_void, timeout: u64) -> isize
-);
+impl_hook!(dispatch_semaphore_wait(dsema: *mut c_void, timeout: u64) -> isize);
 #[cfg(target_vendor = "apple")]
-impl_hook!(
-    DISPATCH_SEMAPHORE_SIGNAL,
-    dispatch_semaphore_signal(dsema: *mut c_void) -> isize
-);
+impl_hook!(dispatch_semaphore_signal(dsema: *mut c_void) -> isize);
 #[cfg(target_vendor = "apple")]
-impl_hook!(
-    DISPATCH_RELEASE,
-    dispatch_release(object: *mut c_void) -> ()
-);
+impl_hook!(dispatch_release(object: *mut c_void) -> ());
 // Panic-path coverage: stat family, mmap family and signal entry points used
 // by the panic hook, unwind and abort paths.
+impl_hook!(stat(path: *const c_char, buf: *mut libc::stat) -> c_int);
+impl_hook!(lstat(path: *const c_char, buf: *mut libc::stat) -> c_int);
+impl_hook!(fstat(fildes: c_int, buf: *mut libc::stat) -> c_int);
 impl_hook!(
-    STAT,
-    stat(path: *const c_char, buf: *mut libc::stat) -> c_int
-);
-impl_hook!(
-    LSTAT,
-    lstat(path: *const c_char, buf: *mut libc::stat) -> c_int
-);
-impl_hook!(FSTAT, fstat(fildes: c_int, buf: *mut libc::stat) -> c_int);
-impl_hook!(
-    FSTATAT,
     fstatat(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat, flags: c_int) -> c_int
 );
 #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
-impl_hook!(
-    STAT64,
-    stat64(path: *const c_char, buf: *mut libc::stat64) -> c_int
-);
+impl_hook!(stat64(path: *const c_char, buf: *mut libc::stat64) -> c_int);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(lstat64(path: *const c_char, buf: *mut libc::stat64) -> c_int);
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
+impl_hook!(fstat64(fildes: c_int, buf: *mut libc::stat64) -> c_int);
 #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
 impl_hook!(
-    LSTAT64,
-    lstat64(path: *const c_char, buf: *mut libc::stat64) -> c_int
-);
-#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
-impl_hook!(
-    FSTAT64,
-    fstat64(fildes: c_int, buf: *mut libc::stat64) -> c_int
-);
-#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
-impl_hook!(
-    FSTATAT64,
     fstatat64(dirfd: c_int, pathname: *const c_char, buf: *mut libc::stat64, flags: c_int) -> c_int
 );
 #[cfg(any(target_env = "gnu", target_env = "musl", target_os = "android"))]
 impl_hook!(
-    STATX,
     statx(
         dirfd: c_int,
         pathname: *const c_char,
@@ -470,57 +331,41 @@ impl_hook!(
 // scalable_stack). The core `syscall::mmap`/`munmap` facades remain available
 // for internal callers; the panic path does not need them interposed.
 impl_hook!(
-    SIGACTION,
     sigaction(signum: c_int, act: *const libc::sigaction, oldact: *mut libc::sigaction) -> c_int
 );
-impl_hook!(SIGEMPTYSET, sigemptyset(set: *mut libc::sigset_t) -> c_int);
+impl_hook!(sigemptyset(set: *mut libc::sigset_t) -> c_int);
+impl_hook!(sigaddset(set: *mut libc::sigset_t, signum: c_int) -> c_int);
 impl_hook!(
-    SIGADDSET,
-    sigaddset(set: *mut libc::sigset_t, signum: c_int) -> c_int
-);
-impl_hook!(
-    PTHREAD_SIGMASK,
     pthread_sigmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
 );
 impl_hook!(
-    SIGPROCMASK,
     sigprocmask(how: c_int, set: *const libc::sigset_t, oldset: *mut libc::sigset_t) -> c_int
 );
-impl_hook!(
-    PTHREAD_KILL,
-    pthread_kill(thread: libc::pthread_t, sig: c_int) -> c_int
-);
+impl_hook!(pthread_kill(thread: libc::pthread_t, sig: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
-impl_hook!(GETTID, gettid() -> libc::pid_t);
+impl_hook!(gettid() -> libc::pid_t);
 #[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "android"))]
-impl_hook!(
-    TGKILL,
-    tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int
-);
-impl_hook!(GETPID, getpid() -> libc::pid_t);
-impl_hook!(ABORT, abort() -> !);
+impl_hook!(tgkill(tgid: libc::pid_t, tid: libc::pid_t, sig: c_int) -> c_int);
+impl_hook!(getpid() -> libc::pid_t);
+impl_hook!(abort() -> !);
 // `syscall()` is the only route to `SYS_futex` — no `libc::futex` symbol
 // exists — which is how std's `Mutex`/`Condvar` waits reach the hook on
 // Linux/Android. The detour keeps libc's variadic prototype; the core
 // router consumes exactly the slots each `SYS_*` number declares.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-impl_hook!(SYSCALL, syscall(number: libc::c_long, ...) -> libc::c_long);
+impl_hook!(syscall(number: libc::c_long, ...) -> libc::c_long);
 
 // Itanium unwinder entry: a successful raise transfers control to a landing
 // pad instead of returning through this hook, so the core wrapper uses the
 // `unwind` facade form that skips `SyscallState` transitions. Resolution and
 // registration are the same as the `std::backtrace` hooks below.
 #[cfg(unix)]
-impl_unwind_hook!(
-    UNWIND_RAISE_EXCEPTION,
-    _Unwind_RaiseException(exception: *mut c_void) -> c_int
-);
+impl_unwind_hook!(_Unwind_RaiseException(exception: *mut c_void) -> c_int);
 // `std::backtrace` frame walking (libunwind/libgcc). `_Unwind_Backtrace`
 // drives the walk; the accessors are called from its callback (and so are
 // reentrant bypasses while that hook is active).
 #[cfg(unix)]
 impl_unwind_hook!(
-    UNWIND_BACKTRACE,
     _Unwind_Backtrace(
         trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
         trace_argument: *mut c_void,
@@ -538,7 +383,7 @@ impl_unwind_hook!(
         all(target_os = "nuttx", target_arch = "arm"),
     ))
 ))]
-impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
+impl_unwind_hook!(_Unwind_GetIP(ctx: *mut c_void) -> usize);
 #[cfg(all(
     unix,
     not(any(
@@ -552,12 +397,9 @@ impl_unwind_hook!(UNWIND_GET_IP, _Unwind_GetIP(ctx: *mut c_void) -> usize);
     )),
     not(all(target_os = "linux", target_arch = "s390x"))
 ))]
-impl_unwind_hook!(UNWIND_GET_CFA, _Unwind_GetCFA(ctx: *mut c_void) -> usize);
+impl_unwind_hook!(_Unwind_GetCFA(ctx: *mut c_void) -> usize);
 #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
-impl_unwind_hook!(
-    UNWIND_GET_GR,
-    _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
-);
+impl_unwind_hook!(_Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize);
 #[cfg(all(
     unix,
     not(any(
@@ -570,10 +412,7 @@ impl_unwind_hook!(
         all(target_os = "nuttx", target_arch = "arm"),
     ))
 ))]
-impl_unwind_hook!(
-    UNWIND_FIND_ENCLOSING_FUNCTION,
-    _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
-);
+impl_unwind_hook!(_Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void);
 #[cfg(all(
     unix,
     any(
@@ -587,7 +426,6 @@ impl_unwind_hook!(
     )
 ))]
 impl_unwind_hook!(
-    UNWIND_VRS_GET,
     _Unwind_VRS_Get(
         ctx: *mut c_void,
         klass: c_int,
