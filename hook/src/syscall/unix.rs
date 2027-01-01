@@ -135,6 +135,7 @@ impl_hook!(
         option_len: socklen_t,
     ) -> c_int
 );
+impl_hook!(close(fd: c_int) -> c_int);
 impl_hook!(dup(fd: c_int) -> c_int);
 impl_hook!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
