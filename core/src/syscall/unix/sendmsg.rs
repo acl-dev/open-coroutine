@@ -1,7 +1,7 @@
-use crate::common::fd::get_send_time_limit;
+use crate::common::fd::{get_send_time_limit, is_blocking, set_blocking, set_non_blocking};
 use crate::common::now;
 use crate::io::EventLoops;
-use crate::syscall::{is_blocking, reset_errno, set_blocking, set_non_blocking};
+use crate::syscall::reset_errno;
 use libc::{msghdr, ssize_t};
 use std::ffi::{c_int, c_void};
 use std::io::{Error, ErrorKind};

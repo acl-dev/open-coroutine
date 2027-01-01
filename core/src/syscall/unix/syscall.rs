@@ -197,6 +197,13 @@ pub fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
             libc::SYS_fcntl => {
                 super::fcntl(args.next_arg(), args.next_arg(), args) as c_long
             }
+            // `SYS_ioctl` is also a three-argument kernel entry: `fd`, the
+            // request word, and one pointer-sized variadic slot. Consume only
+            // `fd`/`request` and let the `ioctl` chain decode the trailing
+            // slot, mirroring `SYS_fcntl`.
+            libc::SYS_ioctl => {
+                super::ioctl(args.next_arg(), args.next_arg(), args) as c_long
+            }
             libc::SYS_close => super::close(args.next_arg()) as c_long,
             libc::SYS_fsync => super::fsync(args.next_arg()) as c_long,
             #[cfg(not(any(
