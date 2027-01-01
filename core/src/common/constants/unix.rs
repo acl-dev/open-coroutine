@@ -7,6 +7,7 @@
 
 #![allow(non_upper_case_globals)]
 
+use super::IoctlRequest;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use libc::c_long;
 use libc::{
@@ -277,6 +278,7 @@ impl_real_syscall!(
     ) -> c_int
 );
 impl_real_syscall!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+impl_real_syscall!(ioctl(fd: c_int, request: IoctlRequest, ...) -> c_int);
 impl_real_syscall!(stat(path: *const c_char, buf: *mut libc::stat) -> c_int);
 impl_real_syscall!(lstat(path: *const c_char, buf: *mut libc::stat) -> c_int);
 impl_real_syscall!(fstat(fildes: c_int, buf: *mut libc::stat) -> c_int);

@@ -7,9 +7,10 @@ const DISPATCH_TIME_FOREVER: u64 = u64::MAX;
 
 impl_unpreemptive_syscall!(
     DispatchSemaphoreWaitSyscall,
-    DispatchSemaphoreWaitSyscallFacade,
+    DispatchSemaphoreWaitSyscallFacade -> NioDispatchSemaphoreWaitSyscall -> RawDispatchSemaphoreWaitSyscall
+    impl_facade!(DispatchSemaphoreWaitSyscallFacade),
     NioDispatchSemaphoreWaitSyscall,
-    RawDispatchSemaphoreWaitSyscall,
+    impl_raw!(RawDispatchSemaphoreWaitSyscall),
     dispatch_semaphore_wait(dsema: *mut c_void, timeout: u64) -> isize
 );
 

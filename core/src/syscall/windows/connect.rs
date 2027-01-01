@@ -8,9 +8,10 @@ use windows_sys::Win32::Networking::WinSock::{getpeername, getsockopt, SO_ERROR,
 
 impl_unpreemptive_syscall!(
     ConnectSyscall,
-    ConnectSyscallFacade,
+    ConnectSyscallFacade -> NioConnectSyscall -> RawConnectSyscall
+    impl_facade!(ConnectSyscallFacade),
     NioConnectSyscall,
-    RawConnectSyscall,
+    impl_raw!(RawConnectSyscall),
     connect(fd: SOCKET, address: *const SOCKADDR, len: c_int) -> c_int
 );
 

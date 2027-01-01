@@ -3,10 +3,11 @@ use windows_sys::Win32::Networking::WinSock::{LPCONDITIONPROC, SOCKADDR, SOCKET}
 
 impl_unpreemptive_syscall!(
     WSAAcceptSyscall,
-    WSAAcceptSyscallFacade,
+    WSAAcceptSyscallFacade -> #[cfg(all(windows, feature = "completion_io"))] IocpWSAAcceptSyscall -> NioWSAAcceptSyscall -> RawWSAAcceptSyscall
+    impl_facade!(WSAAcceptSyscallFacade),
     impl_iocp_read!(IocpWSAAcceptSyscall),
     impl_nio_accept!(NioWSAAcceptSyscall),
-    RawWSAAcceptSyscall,
+    impl_raw!(RawWSAAcceptSyscall),
     WSAAccept(
         fd: SOCKET,
         address: *mut SOCKADDR,

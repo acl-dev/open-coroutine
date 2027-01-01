@@ -8,10 +8,11 @@ use std::io::{Error, ErrorKind};
 
 impl_unpreemptive_syscall!(
     RecvmsgSyscall,
-    RecvmsgSyscallFacade,
+    RecvmsgSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringRecvmsgSyscall -> NioRecvmsgSyscall -> RawRecvmsgSyscall
+    impl_facade!(RecvmsgSyscallFacade),
     impl_io_uring_read!(IoUringRecvmsgSyscall),
     NioRecvmsgSyscall,
-    RawRecvmsgSyscall,
+    impl_raw!(RawRecvmsgSyscall),
     recvmsg(fd: c_int, msg: *mut msghdr, flags: c_int) -> ssize_t
 );
 

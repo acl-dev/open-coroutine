@@ -7,8 +7,9 @@ use windows_sys::Win32::System::Kernel::EXCEPTION_ROUTINE;
 
 impl_unpreemptive_syscall!(
     RtlVirtualUnwindSyscall,
-    RtlVirtualUnwindSyscallFacade,
-    RawRtlVirtualUnwindSyscall,
+    RtlVirtualUnwindSyscallFacade -> RawRtlVirtualUnwindSyscall
+    impl_facade!(RtlVirtualUnwindSyscallFacade),
+    impl_raw!(RawRtlVirtualUnwindSyscall),
     RtlVirtualUnwind(
         handlertype: RTL_VIRTUAL_UNWIND_HANDLER_TYPE,
         imagebase: u64,

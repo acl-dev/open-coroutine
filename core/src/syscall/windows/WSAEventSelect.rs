@@ -3,9 +3,10 @@ use windows_sys::Win32::Networking::WinSock::{SOCKET, WSAEVENT};
 
 impl_unpreemptive_syscall!(
     WSAEventSelectSyscall,
-    WSAEventSelectSyscallFacade,
+    WSAEventSelectSyscallFacade -> NioWSAEventSelectSyscall -> RawWSAEventSelectSyscall
+    impl_facade!(WSAEventSelectSyscallFacade),
     NioWSAEventSelectSyscall,
-    RawWSAEventSelectSyscall,
+    impl_raw!(RawWSAEventSelectSyscall),
     WSAEventSelect(s: SOCKET, heventobject: WSAEVENT, lnetworkevents: c_int) -> c_int
 );
 

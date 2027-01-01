@@ -5,9 +5,10 @@ use windows_sys::Win32::Networking::WinSock::{FD_SET, TIMEVAL};
 
 impl_unpreemptive_syscall!(
     SelectSyscall,
-    SelectSyscallFacade,
+    SelectSyscallFacade -> NioSelectSyscall -> RawSelectSyscall
+    impl_facade!(SelectSyscallFacade),
     NioSelectSyscall,
-    RawSelectSyscall,
+    impl_raw!(RawSelectSyscall),
     select(
         nfds: c_int,
         readfds: *mut FD_SET,

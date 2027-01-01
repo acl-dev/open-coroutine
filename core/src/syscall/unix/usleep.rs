@@ -5,9 +5,10 @@ use std::time::Duration;
 
 impl_unpreemptive_syscall!(
     UsleepSyscall,
-    UsleepSyscallFacade,
+    UsleepSyscallFacade -> NioUsleepSyscall -> RawUsleepSyscall
+    impl_facade!(UsleepSyscallFacade),
     NioUsleepSyscall,
-    RawUsleepSyscall,
+    impl_raw!(RawUsleepSyscall),
     usleep(microseconds: c_uint) -> c_int
 );
 

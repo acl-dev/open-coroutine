@@ -4,9 +4,10 @@ use windows_sys::Win32::Networking::WinSock::{FIONBIO, SOCKET};
 
 impl_unpreemptive_syscall!(
     IoctlsocketSyscall,
-    IoctlsocketSyscallFacade,
+    IoctlsocketSyscallFacade -> NioIoctlsocketSyscall -> RawIoctlsocketSyscall
+    impl_facade!(IoctlsocketSyscallFacade),
     NioIoctlsocketSyscall,
-    RawIoctlsocketSyscall,
+    impl_raw!(RawIoctlsocketSyscall),
     ioctlsocket(fd: SOCKET, cmd: c_int, argp: *mut c_uint) -> c_int
 );
 

@@ -4,10 +4,11 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 
 impl_unpreemptive_syscall!(
     WSARecvSyscall,
-    WSARecvSyscallFacade,
+    WSARecvSyscallFacade -> #[cfg(all(windows, feature = "completion_io"))] IocpWSARecvSyscall -> NioWSARecvSyscall -> RawWSARecvSyscall
+    impl_facade!(WSARecvSyscallFacade),
     IocpWSARecvSyscall,
     impl_nio_read_iovec!(NioWSARecvSyscall),
-    RawWSARecvSyscall,
+    impl_raw!(RawWSARecvSyscall),
     WSARecv(
         fd: SOCKET,
         buf: *const WSABUF,

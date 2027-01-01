@@ -5,9 +5,10 @@ use windows_sys::Win32::Networking::WinSock::{SOCKET, WINSOCK_SHUTDOWN_HOW, SD_R
 
 impl_unpreemptive_syscall!(
     ShutdownSyscall,
-    ShutdownSyscallFacade,
+    ShutdownSyscallFacade -> NioShutdownSyscall -> RawShutdownSyscall
+    impl_facade!(ShutdownSyscallFacade),
     NioShutdownSyscall,
-    RawShutdownSyscall,
+    impl_raw!(RawShutdownSyscall),
     shutdown(fd: SOCKET, how: WINSOCK_SHUTDOWN_HOW) -> c_int
 );
 

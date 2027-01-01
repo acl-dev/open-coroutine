@@ -185,6 +185,18 @@ pub fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
                 args.next_arg(),
                 args.next_arg(),
             ) as c_long,
+            // `SYS_fcntl` is a three-argument kernel entry
+            // (`SYSCALL_DEFINE3(fcntl, fd, cmd, arg)`): only one variadic
+            // `unsigned long` slot follows `cmd`, unlike generic `syscall()`
+            // which always receives six slots in registers. Consume only
+            // `fd`/`cmd` and forward the remaining `va_list` cursor to the
+            // `fcntl` chain, which decodes the single optional slot by `cmd`;
+            // reading six slots here would over-read argless commands
+            // (`F_GETFD`/`F_GETFL`) and the kernel ignores anything past the
+            // third register anyway.
+            libc::SYS_fcntl => {
+                super::fcntl(args.next_arg(), args.next_arg(), args) as c_long
+            }
             libc::SYS_close => super::close(args.next_arg()) as c_long,
             libc::SYS_fsync => super::fsync(args.next_arg()) as c_long,
             #[cfg(not(any(

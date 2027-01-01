@@ -6,9 +6,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     SelectSyscall,
-    SelectSyscallFacade,
+    SelectSyscallFacade -> NioSelectSyscall -> RawSelectSyscall
+    impl_facade!(SelectSyscallFacade),
     NioSelectSyscall,
-    RawSelectSyscall,
+    impl_raw!(RawSelectSyscall),
     select(
         nfds: c_int,
         readfds: *mut fd_set,

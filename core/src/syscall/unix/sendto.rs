@@ -3,10 +3,11 @@ use std::ffi::{c_int, c_void};
 
 impl_unpreemptive_syscall!(
     SendtoSyscall,
-    SendtoSyscallFacade,
+    SendtoSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringSendtoSyscall -> NioSendtoSyscall -> RawSendtoSyscall
+    impl_facade!(SendtoSyscallFacade),
     impl_io_uring_write!(IoUringSendtoSyscall),
     impl_nio_write_buf!(NioSendtoSyscall),
-    RawSendtoSyscall,
+    impl_raw!(RawSendtoSyscall),
     sendto(
         fd: c_int,
         buf: *const c_void,

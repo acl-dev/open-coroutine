@@ -4,10 +4,11 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 
 impl_unpreemptive_syscall!(
     WSASendSyscall,
-    WSASendSyscallFacade,
+    WSASendSyscallFacade -> #[cfg(all(windows, feature = "completion_io"))] IocpWSASendSyscall -> NioWSASendSyscall -> RawWSASendSyscall
+    impl_facade!(WSASendSyscallFacade),
     IocpWSASendSyscall,
     impl_nio_write_iovec!(NioWSASendSyscall),
-    RawWSASendSyscall,
+    impl_raw!(RawWSASendSyscall),
     WSASend(
         fd: SOCKET,
         buf: *const WSABUF,

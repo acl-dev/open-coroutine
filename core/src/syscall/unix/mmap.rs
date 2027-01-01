@@ -2,8 +2,9 @@ use libc::{c_int, c_void, off_t, size_t};
 
 impl_unpreemptive_syscall!(
     MmapSyscall,
-    MmapSyscallFacade,
-    RawMmapSyscall,
+    MmapSyscallFacade -> RawMmapSyscall
+    impl_facade!(MmapSyscallFacade),
+    impl_raw!(RawMmapSyscall),
     mmap(
         addr: *mut c_void,
         len: size_t,

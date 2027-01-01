@@ -2,9 +2,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     SocketpairSyscall,
-    SocketpairSyscallFacade,
+    SocketpairSyscallFacade -> NioSocketpairSyscall -> RawSocketpairSyscall
+    impl_facade!(SocketpairSyscallFacade),
     NioSocketpairSyscall,
-    RawSocketpairSyscall,
+    impl_raw!(RawSocketpairSyscall),
     socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int
 );
 

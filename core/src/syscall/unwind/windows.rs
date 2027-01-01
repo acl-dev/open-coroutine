@@ -13,8 +13,9 @@ use core::ffi::{c_int, c_void};
 
 impl_unpreemptive_syscall!(
     RaiseExceptionSyscall,
-    RaiseExceptionSyscallFacade,
-    RawRaiseExceptionSyscall,
+    RaiseExceptionSyscallFacade -> RawRaiseExceptionSyscall
+    impl_facade!(RaiseExceptionSyscallFacade),
+    impl_raw!(RawRaiseExceptionSyscall),
     RaiseException(
         dwexceptioncode: u32,
         dwexceptionflags: u32,
@@ -26,7 +27,8 @@ impl_unpreemptive_syscall!(
 #[cfg(target_env = "gnu")]
 impl_unpreemptive_syscall!(
     UnwindRaiseExceptionSyscall,
-    UnwindRaiseExceptionSyscallFacade,
-    RawUnwindRaiseExceptionSyscall,
+    UnwindRaiseExceptionSyscallFacade -> RawUnwindRaiseExceptionSyscall
+    impl_facade!(UnwindRaiseExceptionSyscallFacade),
+    impl_raw!(RawUnwindRaiseExceptionSyscall),
     _Unwind_RaiseException(exception: *mut c_void) -> c_int
 );

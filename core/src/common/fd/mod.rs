@@ -135,7 +135,9 @@ unsafe impl Sync for SystemFd {}
 // invalidates every table on close via `remove_fd`. Timeout queries fall back
 // to `getsockopt` on a cache miss, so `duplicate_fd` does not copy them — the
 // kernel value is shared by duplicated descriptors and re-read on the first
-// miss. `dup*` are hooked; `fcntl(F_DUPFD)` is not hooked yet.
+// miss. `dup*` and `fcntl(F_DUPFD*)` copy metadata through `duplicate_fd`;
+// socket creation flags, `fcntl(F_GETFL/F_SETFL)` and `ioctl(FIONBIO)` record
+// the resulting non-blocking state.
 
 fn cached_time_limit(
     cache: &'static LazyLock<DashMap<SystemFd, u64>>,
@@ -210,7 +212,8 @@ pub fn set_is_socket(fd: impl Into<SystemFd>) -> bool {
     SOCKETS.insert(fd.into())
 }
 
-/// Record the non-blocking state observed after a successful `FIONBIO`.
+/// Record the non-blocking state observed after a successful creation flag,
+/// `fcntl(F_GETFL/F_SETFL)` or `ioctl(FIONBIO)`.
 pub fn set_is_non_blocking(fd: impl Into<SystemFd>, non_blocking: bool) {
     let fd = fd.into();
     if non_blocking {

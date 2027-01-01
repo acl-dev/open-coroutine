@@ -4,10 +4,11 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     ShutdownSyscall,
-    ShutdownSyscallFacade,
+    ShutdownSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringShutdownSyscall -> NioShutdownSyscall -> RawShutdownSyscall
+    impl_facade!(ShutdownSyscallFacade),
     impl_io_uring!(IoUringShutdownSyscall),
     NioShutdownSyscall,
-    RawShutdownSyscall,
+    impl_raw!(RawShutdownSyscall),
     shutdown(fd: c_int, how: c_int) -> c_int
 );
 

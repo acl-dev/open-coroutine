@@ -3,9 +3,10 @@ use windows_sys::Win32::Networking::WinSock::{IPPROTO, SOCKET, WINSOCK_SOCKET_TY
 
 impl_unpreemptive_syscall!(
     SocketSyscall,
-    SocketSyscallFacade,
+    SocketSyscallFacade -> NioSocketSyscall -> RawSocketSyscall
+    impl_facade!(SocketSyscallFacade),
     NioSocketSyscall,
-    RawSocketSyscall,
+    impl_raw!(RawSocketSyscall),
     socket(domain: c_int, ty: WINSOCK_SOCKET_TYPE, protocol: IPPROTO) -> SOCKET
 );
 

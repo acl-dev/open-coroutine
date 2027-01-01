@@ -3,8 +3,9 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     EpollPwaitSyscall,
-    EpollPwaitSyscallFacade,
-    RawEpollPwaitSyscall,
+    EpollPwaitSyscallFacade -> RawEpollPwaitSyscall
+    impl_facade!(EpollPwaitSyscallFacade),
+    impl_raw!(RawEpollPwaitSyscall),
     epoll_pwait(
         epfd: c_int,
         events: *mut epoll_event,

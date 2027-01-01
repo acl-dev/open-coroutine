@@ -1,6 +1,7 @@
 impl_unpreemptive_syscall!(
     AbortSyscall,
-    AbortSyscallFacade,
-    RawAbortSyscall,
+    AbortSyscallFacade -> RawAbortSyscall
+    impl_facade!(AbortSyscallFacade),
+    impl_raw!(RawAbortSyscall),
     abort() -> !
 );

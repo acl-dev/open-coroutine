@@ -3,9 +3,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     CloseSyscall,
-    CloseSyscallFacade,
+    CloseSyscallFacade -> NioCloseSyscall -> RawCloseSyscall
+    impl_facade!(CloseSyscallFacade),
     NioCloseSyscall,
-    RawCloseSyscall,
+    impl_raw!(RawCloseSyscall),
     close(fd: c_int) -> c_int
 );
 

@@ -5,9 +5,10 @@ use windows_sys::Win32::Networking::WinSock::{SO_RCVTIMEO, SO_SNDTIMEO, SOCKET, 
 
 impl_unpreemptive_syscall!(
     SetsockoptSyscall,
-    SetsockoptSyscallFacade,
+    SetsockoptSyscallFacade -> NioSetsockoptSyscall -> RawSetsockoptSyscall
+    impl_facade!(SetsockoptSyscallFacade),
     NioSetsockoptSyscall,
-    RawSetsockoptSyscall,
+    impl_raw!(RawSetsockoptSyscall),
     setsockopt(socket: SOCKET, level: c_int, name: c_int, value: PSTR, option_len: c_int) -> c_int
 );
 

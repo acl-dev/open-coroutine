@@ -6,9 +6,10 @@ use windows_sys::Win32::Networking::WinSock::WSAPOLLFD;
 
 impl_unpreemptive_syscall!(
     PollSyscall,
-    PollSyscallFacade,
+    PollSyscallFacade -> NioPollSyscall -> RawPollSyscall
+    impl_facade!(PollSyscallFacade),
     NioPollSyscall,
-    RawPollSyscall,
+    impl_raw!(RawPollSyscall),
     WSAPoll(fds: *mut WSAPOLLFD, nfds: c_uint, timeout: c_int) -> c_int
 );
 

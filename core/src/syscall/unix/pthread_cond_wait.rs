@@ -7,9 +7,10 @@ use crate::io::EventLoops;
 
 impl_unpreemptive_syscall!(
     PthreadCondWaitSyscall,
-    PthreadCondWaitSyscallFacade,
+    PthreadCondWaitSyscallFacade -> NioPthreadCondWaitSyscall -> RawPthreadCondWaitSyscall
+    impl_facade!(PthreadCondWaitSyscallFacade),
     NioPthreadCondWaitSyscall,
-    RawPthreadCondWaitSyscall,
+    impl_raw!(RawPthreadCondWaitSyscall),
     pthread_cond_wait(cond: *mut pthread_cond_t, lock: *mut pthread_mutex_t) -> c_int
 );
 
