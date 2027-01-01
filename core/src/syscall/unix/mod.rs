@@ -272,11 +272,17 @@ macro_rules! impl_io_uring_write {
 
 /// NIO layer for accept-style syscalls: waits on the listening fd like
 /// `impl_nio_read!`, then records the newly created socket in `common::fd`.
+/// An optional trailing argument is `accept4`'s flags word.
 #[allow(unused_macros)]
 macro_rules! impl_nio_accept {
     (
         $struct_name:ident, $trait_name: ident,
-        $syscall: ident($fd: ident : $fd_type: ty, $($arg: ident : $arg_type: ty),*) -> $result: ty
+        $syscall: ident(
+            $fd: ident : $fd_type: ty,
+            $arg1: ident : $arg1_type: ty,
+            $arg2: ident : $arg2_type: ty
+            $(, $flags: ident : $flags_type: ty)?
+        ) -> $result: ty
     ) => {
         #[repr(C)]
         #[derive(Debug, Default)]
@@ -288,24 +294,31 @@ macro_rules! impl_nio_accept {
             fn $syscall(
                 &self,
                 $fd: $fd_type,
-                $($arg: $arg_type),*
+                $arg1: $arg1_type,
+                $arg2: $arg2_type
+                $(, $flags: $flags_type)?
             ) -> $result {
                 if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
-                    let r = self.inner.$syscall($fd, $($arg, )*);
+                    let r = self.inner.$syscall($fd, $arg1, $arg2 $(, $flags)?);
                     if r >= 0 {
                         _ = $crate::common::fd::set_is_socket(r);
+                        $(
+                            let non_blocking =
+                                $flags & $crate::common::constants::SOCK_NONBLOCK != 0;
+                            $crate::common::fd::set_is_non_blocking(r, non_blocking);
+                        )?
                     }
                     return r;
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
                 let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
                 let mut r = -1;
                 while left_time > 0 {
-                    r = self.inner.$syscall($fd, $($arg, )*);
+                    r = self.inner.$syscall($fd, $arg1, $arg2 $(, $flags)?);
                     if r != -1 {
                         $crate::syscall::reset_errno();
                         break;
@@ -328,17 +341,34 @@ macro_rules! impl_nio_accept {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 if r >= 0 {
                     _ = $crate::common::fd::set_is_socket(r);
+                    $(
+                        let non_blocking =
+                            $flags & $crate::common::constants::SOCK_NONBLOCK != 0;
+                        $crate::common::fd::set_is_non_blocking(r, non_blocking);
+                    )?
                 }
                 r
             }
 
-            fn socket_result(&self, result: $result, _: $fd_type $(, _: $arg_type)*) {
+            fn socket_result(
+                &self,
+                result: $result,
+                _: $fd_type,
+                _: $arg1_type,
+                _: $arg2_type
+                $(, $flags: $flags_type)?
+            ) {
                 if result >= 0 {
                     _ = $crate::common::fd::set_is_socket(result);
+                    $(
+                        let non_blocking =
+                            $flags & $crate::common::constants::SOCK_NONBLOCK != 0;
+                        $crate::common::fd::set_is_non_blocking(result, non_blocking);
+                    )?
                 }
             }
         }
@@ -366,9 +396,9 @@ macro_rules! impl_nio_read {
                 if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
                 let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
@@ -398,7 +428,7 @@ macro_rules! impl_nio_read {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -433,9 +463,9 @@ macro_rules! impl_nio_read_buf {
                 if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
                 let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
@@ -476,7 +506,7 @@ macro_rules! impl_nio_read_buf {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -511,9 +541,9 @@ macro_rules! impl_nio_read_iovec {
                 if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
                 let mut left_time = $crate::common::fd::get_recv_time_limit($fd);
@@ -560,7 +590,7 @@ macro_rules! impl_nio_read_iovec {
                             r = received.try_into().expect("received overflow");
                             std::mem::forget(vec);
                             if blocking {
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                             }
                             return r;
                         } else if r != -1 {
@@ -587,14 +617,14 @@ macro_rules! impl_nio_read_iovec {
                                 r = received.try_into().expect("received overflow");
                                 std::mem::forget(vec);
                                 if blocking {
-                                    $crate::syscall::set_blocking($fd);
+                                    $crate::common::fd::set_blocking($fd);
                                 }
                                 return r;
                             }
                         } else if error_kind != std::io::ErrorKind::Interrupted {
                             std::mem::forget(vec);
                             if blocking {
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                             }
                             return r;
                         }
@@ -605,7 +635,7 @@ macro_rules! impl_nio_read_iovec {
                 }
                 std::mem::forget(vec);
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -640,9 +670,9 @@ macro_rules! impl_nio_write_buf {
                 if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $buf, $len, $($($arg, )*)?);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
                 let mut left_time = $crate::common::fd::get_send_time_limit($fd);
@@ -683,7 +713,7 @@ macro_rules! impl_nio_write_buf {
                     }
                 }
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -718,9 +748,9 @@ macro_rules! impl_nio_write_iovec {
                 if $crate::syscall::is_bypass() || !$crate::common::fd::is_socket($fd) {
                     return self.inner.$syscall($fd, $iov, $iovcnt, $($arg, )*);
                 }
-                let blocking = $crate::syscall::is_blocking($fd);
+                let blocking = $crate::common::fd::is_blocking($fd);
                 if blocking {
-                    $crate::syscall::set_non_blocking($fd);
+                    $crate::common::fd::set_non_blocking($fd);
                 }
                 let start_time = $crate::common::now();
                 let mut left_time = $crate::common::fd::get_send_time_limit($fd);
@@ -786,14 +816,14 @@ macro_rules! impl_nio_write_iovec {
                                 r = sent.try_into().expect("sent overflow");
                                 std::mem::forget(vec);
                                 if blocking {
-                                    $crate::syscall::set_blocking($fd);
+                                    $crate::common::fd::set_blocking($fd);
                                 }
                                 return r;
                             }
                         } else if error_kind != std::io::ErrorKind::Interrupted {
                             std::mem::forget(vec);
                             if blocking {
-                                $crate::syscall::set_blocking($fd);
+                                $crate::common::fd::set_blocking($fd);
                             }
                             return r;
                         }
@@ -804,7 +834,7 @@ macro_rules! impl_nio_write_iovec {
                 }
                 std::mem::forget(vec);
                 if blocking {
-                    $crate::syscall::set_blocking($fd);
+                    $crate::common::fd::set_blocking($fd);
                 }
                 r
             }
@@ -963,48 +993,4 @@ pub fn reset_errno() {
 
 pub fn set_errno(errno: c_int) {
     unsafe { errno_location().write(errno) }
-}
-
-/// # Panics
-/// if set fails.
-pub fn set_non_blocking(fd: c_int) {
-    assert!(set_non_blocking_flag(fd, true), "set_non_blocking failed !");
-}
-
-/// # Panics
-/// if set fails.
-pub fn set_blocking(fd: c_int) {
-    assert!(set_non_blocking_flag(fd, false), "set_blocking failed !");
-}
-
-fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
-    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return false;
-    }
-    unsafe {
-        (*crate::common::constants::unix::fcntl)(
-            fd,
-            libc::F_SETFL,
-            if on {
-                flags | libc::O_NONBLOCK
-            } else {
-                flags & !libc::O_NONBLOCK
-            },
-        ) == 0
-    }
-}
-
-#[must_use]
-pub fn is_blocking(fd: c_int) -> bool {
-    !is_non_blocking(fd)
-}
-
-#[must_use]
-pub fn is_non_blocking(fd: c_int) -> bool {
-    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return false;
-    }
-    (flags & libc::O_NONBLOCK) != 0
 }

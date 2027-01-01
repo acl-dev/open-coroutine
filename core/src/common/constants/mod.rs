@@ -48,6 +48,33 @@ pub type IoctlRequest = std::ffi::c_ulong;
 ))]
 pub type IoctlRequest = std::ffi::c_int;
 
+#[cfg(unix)]
+cfg_if::cfg_if! {
+    if #[cfg(any(
+        target_os = "android",
+        target_os = "cygwin",
+        target_os = "dragonfly",
+        target_os = "emscripten",
+        target_os = "freebsd",
+        target_os = "haiku",
+        target_os = "hurd",
+        target_os = "illumos",
+        target_os = "l4re",
+        target_os = "linux",
+        target_os = "netbsd",
+        target_os = "nuttx",
+        target_os = "openbsd",
+        target_os = "redox",
+        target_os = "solaris",
+    ))] {
+        /// `SOCK_NONBLOCK` for `socket`/`socketpair`/`accept4`.
+        pub const SOCK_NONBLOCK: std::ffi::c_int = libc::SOCK_NONBLOCK;
+    } else {
+        /// `0` where libc does not define `SOCK_NONBLOCK` (e.g. Apple).
+        pub const SOCK_NONBLOCK: std::ffi::c_int = 0;
+    }
+}
+
 /// A user data used to indicate the timeout of `io_uring_enter`.
 #[cfg(all(target_os = "linux", feature = "completion_io"))]
 pub const IO_URING_TIMEOUT_USERDATA: u64 = u64::MAX - 1;
