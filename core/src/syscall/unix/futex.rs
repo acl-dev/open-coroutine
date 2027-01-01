@@ -13,19 +13,12 @@ use libc::timespec;
 use std::ffi::c_int;
 use std::time::Duration;
 
-impl_trait!(
+impl_unpreemptive_syscall!(
     FutexSyscall,
-    futex(
-        uaddr: *mut u32,
-        op: c_int,
-        val: u32,
-        timeout: *const timespec,
-        uaddr2: *mut u32,
-        val3: u32
-    ) -> c_int
-);
-
-impl_syscall!(FutexSyscallFacade, NioFutexSyscall, RawFutexSyscall,
+    FutexSyscallFacade -> NioFutexSyscall -> RawFutexSyscall
+    FutexSyscallFacade,
+    NioFutexSyscall,
+    impl_raw!(RawFutexSyscall),
     futex(
         uaddr: *mut u32,
         op: c_int,
@@ -208,19 +201,6 @@ impl<I: FutexSyscall> FutexSyscall for NioFutexSyscall<I> {
         }
     }
 }
-
-impl_raw!(
-    RawFutexSyscall,
-    FutexSyscall,
-    futex(
-        uaddr: *mut u32,
-        op: c_int,
-        val: u32,
-        timeout: *const timespec,
-        uaddr2: *mut u32,
-        val3: u32
-    ) -> c_int
-);
 
 #[cfg(test)]
 mod tests {

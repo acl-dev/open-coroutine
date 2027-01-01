@@ -3,9 +3,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     WritevSyscall,
-    WritevSyscallFacade,
+    WritevSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringWritevSyscall -> NioWritevSyscall -> RawWritevSyscall
+    impl_facade!(WritevSyscallFacade),
     impl_io_uring_write!(IoUringWritevSyscall),
     impl_nio_write_iovec!(NioWritevSyscall),
-    RawWritevSyscall,
+    impl_raw!(RawWritevSyscall),
     writev(fd: c_int, iov: *const iovec, iovcnt: c_int,) -> ssize_t
 );

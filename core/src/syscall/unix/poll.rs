@@ -7,9 +7,10 @@ use std::time::Duration;
 
 impl_unpreemptive_syscall!(
     PollSyscall,
-    PollSyscallFacade,
+    PollSyscallFacade -> NioPollSyscall -> RawPollSyscall
+    impl_facade!(PollSyscallFacade),
     NioPollSyscall,
-    RawPollSyscall,
+    impl_raw!(RawPollSyscall),
     poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int
 );
 

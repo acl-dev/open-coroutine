@@ -6,9 +6,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     PpollSyscall,
-    PpollSyscallFacade,
+    PpollSyscallFacade -> NioPpollSyscall -> RawPpollSyscall
+    impl_facade!(PpollSyscallFacade),
     NioPpollSyscall,
-    RawPpollSyscall,
+    impl_raw!(RawPpollSyscall),
     ppoll(
         fds: *mut pollfd,
         nfds: nfds_t,

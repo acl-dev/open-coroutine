@@ -3,9 +3,10 @@ use windows_sys::Win32::Networking::WinSock::SOCKET;
 
 impl_unpreemptive_syscall!(
     ClosesocketSyscall,
-    ClosesocketSyscallFacade,
+    ClosesocketSyscallFacade -> NioClosesocketSyscall -> RawClosesocketSyscall
+    impl_facade!(ClosesocketSyscallFacade),
     NioClosesocketSyscall,
-    RawClosesocketSyscall,
+    impl_raw!(RawClosesocketSyscall),
     closesocket(s: SOCKET) -> c_int
 );
 

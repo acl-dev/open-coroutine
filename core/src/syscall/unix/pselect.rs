@@ -6,9 +6,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     PselectSyscall,
-    PselectSyscallFacade,
+    PselectSyscallFacade -> NioPselectSyscall -> RawPselectSyscall
+    impl_facade!(PselectSyscallFacade),
     NioPselectSyscall,
-    RawPselectSyscall,
+    impl_raw!(RawPselectSyscall),
     pselect(
         nfds: c_int,
         readfds: *mut fd_set,

@@ -3,9 +3,10 @@ use std::ffi::{c_int, c_void};
 
 impl_unpreemptive_syscall!(
     RecvfromSyscall,
-    RecvfromSyscallFacade,
+    RecvfromSyscallFacade -> NioRecvfromSyscall -> RawRecvfromSyscall
+    impl_facade!(RecvfromSyscallFacade),
     impl_nio_read_buf!(NioRecvfromSyscall),
-    RawRecvfromSyscall,
+    impl_raw!(RawRecvfromSyscall),
     recvfrom(
         fd: c_int,
         buf: *mut c_void,

@@ -2,10 +2,11 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     SocketSyscall,
-    SocketSyscallFacade,
+    SocketSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringSocketSyscall -> NioSocketSyscall -> RawSocketSyscall
+    impl_facade!(SocketSyscallFacade),
     impl_io_uring!(IoUringSocketSyscall),
     NioSocketSyscall,
-    RawSocketSyscall,
+    impl_raw!(RawSocketSyscall),
     socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int
 );
 

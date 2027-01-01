@@ -9,16 +9,18 @@ use core::ffi::{c_int, c_void};
 
 impl_unpreemptive_syscall!(
     UnwindRaiseExceptionSyscall,
-    UnwindRaiseExceptionSyscallFacade,
-    RawUnwindRaiseExceptionSyscall,
+    UnwindRaiseExceptionSyscallFacade -> RawUnwindRaiseExceptionSyscall
+    impl_facade!(UnwindRaiseExceptionSyscallFacade),
+    impl_raw!(RawUnwindRaiseExceptionSyscall),
     _Unwind_RaiseException(exception: *mut c_void) -> c_int
 );
 
 #[cfg(unix)]
 impl_unpreemptive_syscall!(
     UnwindBacktraceSyscall,
-    UnwindBacktraceSyscallFacade,
-    RawUnwindBacktraceSyscall,
+    UnwindBacktraceSyscallFacade -> RawUnwindBacktraceSyscall
+    impl_facade!(UnwindBacktraceSyscallFacade),
+    impl_raw!(RawUnwindBacktraceSyscall),
     _Unwind_Backtrace(
         trace: extern "C" fn(*mut c_void, *mut c_void) -> c_int,
         trace_argument: *mut c_void,
@@ -39,8 +41,9 @@ impl_unpreemptive_syscall!(
 ))]
 impl_unpreemptive_syscall!(
     UnwindGetIpSyscall,
-    UnwindGetIpSyscallFacade,
-    RawUnwindGetIpSyscall,
+    UnwindGetIpSyscallFacade -> RawUnwindGetIpSyscall
+    impl_facade!(UnwindGetIpSyscallFacade),
+    impl_raw!(RawUnwindGetIpSyscall),
     _Unwind_GetIP(ctx: *mut c_void) -> usize
 );
 
@@ -59,16 +62,18 @@ impl_unpreemptive_syscall!(
 ))]
 impl_unpreemptive_syscall!(
     UnwindGetCfaSyscall,
-    UnwindGetCfaSyscallFacade,
-    RawUnwindGetCfaSyscall,
+    UnwindGetCfaSyscallFacade -> RawUnwindGetCfaSyscall
+    impl_facade!(UnwindGetCfaSyscallFacade),
+    impl_raw!(RawUnwindGetCfaSyscall),
     _Unwind_GetCFA(ctx: *mut c_void) -> usize
 );
 
 #[cfg(all(unix, target_os = "linux", target_arch = "s390x"))]
 impl_unpreemptive_syscall!(
     UnwindGetGrSyscall,
-    UnwindGetGrSyscallFacade,
-    RawUnwindGetGrSyscall,
+    UnwindGetGrSyscallFacade -> RawUnwindGetGrSyscall
+    impl_facade!(UnwindGetGrSyscallFacade),
+    impl_raw!(RawUnwindGetGrSyscall),
     _Unwind_GetGR(ctx: *mut c_void, index: c_int) -> usize
 );
 
@@ -86,8 +91,9 @@ impl_unpreemptive_syscall!(
 ))]
 impl_unpreemptive_syscall!(
     UnwindFindEnclosingFunctionSyscall,
-    UnwindFindEnclosingFunctionSyscallFacade,
-    RawUnwindFindEnclosingFunctionSyscall,
+    UnwindFindEnclosingFunctionSyscallFacade -> RawUnwindFindEnclosingFunctionSyscall
+    impl_facade!(UnwindFindEnclosingFunctionSyscallFacade),
+    impl_raw!(RawUnwindFindEnclosingFunctionSyscall),
     _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void
 );
 
@@ -105,8 +111,9 @@ impl_unpreemptive_syscall!(
 ))]
 impl_unpreemptive_syscall!(
     UnwindVrsGetSyscall,
-    UnwindVrsGetSyscallFacade,
-    RawUnwindVrsGetSyscall,
+    UnwindVrsGetSyscallFacade -> RawUnwindVrsGetSyscall
+    impl_facade!(UnwindVrsGetSyscallFacade),
+    impl_raw!(RawUnwindVrsGetSyscall),
     _Unwind_VRS_Get(
         ctx: *mut c_void,
         klass: c_int,

@@ -1,29 +1,5 @@
 use std::ffi::c_int;
 
-macro_rules! impl_syscall2 {
-    (
-        $facade_struct_name:ident, $iocp_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(all(target_os = "linux", feature = "completion_io"))] {
-                    static CHAIN: std::sync::LazyLock<
-                        $facade_struct_name<$iocp_struct_name<$raw_struct_name>>
-                    > = std::sync::LazyLock::new(Default::default);
-                } else {
-                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$raw_struct_name>> =
-                        std::sync::LazyLock::new(Default::default);
-                }
-            }
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-}
-
 macro_rules! impl_io_uring {
     (
         $struct_name:ident, $trait_name: ident,
@@ -883,6 +859,8 @@ syscall_mod!(
     close;
     dup;
     dup2;
+    fcntl;
+    ioctl;
     socketpair;
     connect;
     listen;
@@ -1000,12 +978,12 @@ pub fn set_blocking(fd: c_int) {
 }
 
 fn set_non_blocking_flag(fd: c_int, on: bool) -> bool {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
     }
     unsafe {
-        libc::fcntl(
+        (*crate::common::constants::unix::fcntl)(
             fd,
             libc::F_SETFL,
             if on {
@@ -1024,7 +1002,7 @@ pub fn is_blocking(fd: c_int) -> bool {
 
 #[must_use]
 pub fn is_non_blocking(fd: c_int) -> bool {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    let flags = unsafe { (*crate::common::constants::unix::fcntl)(fd, libc::F_GETFL) };
     if flags < 0 {
         return false;
     }

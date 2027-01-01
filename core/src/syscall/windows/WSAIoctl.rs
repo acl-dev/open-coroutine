@@ -4,9 +4,10 @@ use windows_sys::Win32::System::IO::OVERLAPPED;
 
 impl_unpreemptive_syscall!(
     WSAIoctlSyscall,
-    WSAIoctlSyscallFacade,
+    WSAIoctlSyscallFacade -> NioWSAIoctlSyscall -> RawWSAIoctlSyscall
+    impl_facade!(WSAIoctlSyscallFacade),
     NioWSAIoctlSyscall,
-    RawWSAIoctlSyscall,
+    impl_raw!(RawWSAIoctlSyscall),
     WSAIoctl(
         s: SOCKET,
         dwiocontrolcode: u32,

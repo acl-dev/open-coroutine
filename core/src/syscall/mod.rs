@@ -83,15 +83,30 @@ impl Drop for ReentrantGuard {
     }
 }
 
-/// Syscalls that never suspend and need no `NIO`/`IO_URING` emulation layers
-/// generated for them: `Facade -> Raw` only (the two-name `impl_syscall!`
-/// arm). Despite the name the macro accepts middle layers — each middle is
-/// either a short layer-macro call `impl_nio_read!(NioXSyscall)` /
-/// `impl_io_uring!(IoXSyscall)` (expanded here with the trait name and
-/// signature) or a bare ident naming a hand-written layer impl
-/// (`NioCloseSyscall`). Middle names feed the `impl_syscall!` chain in
-/// declaration order: none -> `Facade -> Raw`, one -> `Facade -> Middle ->
-/// Raw`, two -> `Facade -> Io -> Nio -> Raw`.
+/// Declares a syscall chain, its layer implementations and the public entry
+/// point in one invocation.
+///
+/// Syntax:
+///
+/// ```ignore
+/// impl_unpreemptive_syscall!(
+///     TraitName,
+///     Facade -> #[cfg(...)] Middle -> ... -> Raw
+///     impl_facade!(Facade),
+///     impl_layer!(Middle),
+///     impl_raw!(Raw),
+///     syscall(args...) -> Ret
+/// );
+/// ```
+///
+/// The arrow chain is the exact dispatch order (each layer may be gated with
+/// `#[cfg(..)]`); the following comma-separated list pairs every chain node
+/// with its implementation. A generator macro call `impl_xxx!(Node)` is
+/// expanded with the trait and signature appended
+/// (`impl_xxx!(Node, TraitName, syscall(...) -> Ret)`); a bare `Node` means
+/// the implementation is hand-written in the surrounding module. The trait
+/// itself and the dispatch entry point are always generated. The comma after
+/// the arrow chain is optional.
 #[allow(unused_macro_rules)]
 macro_rules! impl_unpreemptive_syscall {
     // The parameter list is captured as a single `tt` group so it can be
@@ -99,66 +114,104 @@ macro_rules! impl_unpreemptive_syscall {
     // `$arg:ident : $arg_type:ty` list cannot nest inside it). Downstream
     // macros (`impl_trait!`/`impl_syscall!`/`impl_facade!`/`impl_raw!`/layer
     // macros) see through the group and re-parse it.
-    (
-        $trait_name:ident, $facade:ident, $($rest:tt)*
-    ) => {
-        impl_unpreemptive_syscall!(@munch [] [] $trait_name $facade $($rest)*);
+    ($trait_name:ident, $($rest:tt)*) => {
+        impl_unpreemptive_syscall!(@chain $trait_name [] $($rest)*);
     };
-    // Tail: the remaining input is `Raw , signature` — emit the definition.
+    (
+        @chain $trait_name:ident [$($chain:tt)*] $facade:ident $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@after_layer
+            $trait_name
+            [$($chain)* ( $facade )]
+            $($rest)*
+        );
+    };
+    (
+        @after_layer $trait_name:ident [$($chain:tt)*]
+        -> #[cfg($($cond:tt)*)] $layer:ident $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@after_layer
+            $trait_name
+            [$($chain)* ( #[cfg($($cond)*)] $layer )]
+            $($rest)*
+        );
+    };
+    (
+        @after_layer $trait_name:ident [$($chain:tt)*]
+        -> $layer:ident $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@after_layer
+            $trait_name
+            [$($chain)* ( $layer )]
+            $($rest)*
+        );
+    };
+    (
+        @after_layer $trait_name:ident [$($chain:tt)*] , $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@specs $trait_name [$($chain)*] $($rest)*);
+    };
+    (
+        @after_layer $trait_name:ident [$($chain:tt)*] $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@specs $trait_name [$($chain)*] $($rest)*);
+    };
+    (
+        @specs $trait_name:ident [$($chain:tt)*] $($rest:tt)*
+    ) => {
+        impl_unpreemptive_syscall!(@munch $trait_name [$($chain)*] [] $($rest)*);
+    };
+    // Tail: the remaining input is `signature` — emit trait, dispatch entry
+    // and every generator macro collected from the node specs.
     // The `-> !` arm must precede the generic one: `!` parses as a `ty`, but a
-    // `ty` fragment is opaque to downstream matchers, so `impl_facade!`'s
+    // `ty` fragment is opaque to downstream matchers, so `impl_trait!`'s
     // diverging arm only matches when `!` is re-emitted as a literal token.
     (
-        @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
-        $trait_name:ident $facade:ident
-        $raw:ident , $syscall:ident $params:tt -> !
+        @munch $trait_name:ident [$($chain:tt)*]
+        [$($gen:ident , $name:ident)*]
+        $syscall:ident $params:tt -> !
     ) => {
         impl_trait!($trait_name, $syscall $params -> !);
 
-        impl_syscall!($facade $(, $chain)* , $raw, $syscall $params -> !);
-
-        impl_facade!($facade, $trait_name, $syscall $params -> !);
+        impl_syscall!(@canonical [$($chain)*] $syscall $params -> !);
 
         $( $gen ! ( $name , $trait_name , $syscall $params -> ! ) ; )*
-
-        impl_raw!($raw, $trait_name, $syscall $params -> !);
     };
     (
-        @munch [$($chain:ident)*] [$( ( $gen:ident , $name:ident ) )*]
-        $trait_name:ident $facade:ident
-        $raw:ident , $syscall:ident $params:tt -> $ret:ty
+        @munch $trait_name:ident [$($chain:tt)*]
+        [$($gen:ident , $name:ident)*]
+        $syscall:ident $params:tt -> $ret:ty
     ) => {
         impl_trait!($trait_name, $syscall $params -> $ret);
 
-        impl_syscall!($facade $(, $chain)* , $raw, $syscall $params -> $ret);
-
-        impl_facade!($facade, $trait_name, $syscall $params -> $ret);
+        impl_syscall!(@canonical [$($chain)*] $syscall $params -> $ret);
 
         $( $gen ! ( $name , $trait_name , $syscall $params -> $ret ) ; )*
-
-        impl_raw!($raw, $trait_name, $syscall $params -> $ret);
     };
-    // Middle layer generated by a layer macro: `impl_nio_read!(Name) ,`
+    // Node generated by a macro: `impl_nio_read!(Name) ,`
     (
-        @munch [$($chain:ident)*] [$($specs:tt)*]
-        $trait_name:ident $facade:ident
-        $gen:ident ! ( $name:ident ) , $($rest:tt)*
+        @munch $trait_name:ident [$($chain:tt)*]
+        [$($gen:ident , $name:ident)*]
+        $next_gen:ident ! ( $next_name:ident ) , $($rest:tt)*
     ) => {
         impl_unpreemptive_syscall!(@munch
-            [ $($chain)* $name ]
-            [ $($specs)* ( $gen , $name ) ]
-            $trait_name $facade $($rest)*
+            $trait_name
+            [$($chain)*]
+            [$($gen , $name)* $next_gen , $next_name]
+            $($rest)*
         );
     };
-    // Middle layer with a hand-written impl: `Name ,`
+    // Node with a hand-written impl: `Name ,`
     (
-        @munch [$($chain:ident)*] [$($specs:tt)*]
-        $trait_name:ident $facade:ident
-        $name:ident , $($rest:tt)*
+        @munch $trait_name:ident [$($chain:tt)*]
+        [$($gen:ident , $name:ident)*]
+        $next:ident , $($rest:tt)*
     ) => {
         impl_unpreemptive_syscall!(@munch
-            [ $($chain)* $name ] [ $($specs)* ]
-            $trait_name $facade $($rest)*
+            $trait_name
+            [$($chain)*]
+            [$($gen , $name)*]
+            $($rest)*
         );
     };
 }
@@ -198,62 +251,98 @@ macro_rules! impl_trait {
 }
 
 /// Builds the static layer chain and the public syscall entry point.
-/// Middle layers are platform completion-IO (`io_uring` on Linux,
-/// `IOCP` on Windows): `Facade -> Io -> Nio -> Raw` when the feature is
-/// enabled, `Facade -> Nio -> Raw` otherwise.
+///
+/// The chain is written with `->`, and any layer may be conditionally
+/// included with `#[cfg(...)]`:
+///
+/// ```ignore
+/// impl_syscall!(
+///     Facade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] Io -> Nio -> Raw,
+///     syscall(args...) -> Ret
+/// );
+/// ```
+#[allow(unused_macro_rules)]
 macro_rules! impl_syscall {
+    // Public arrow-chain form: `Facade -> #[cfg(..)] Layer -> ... -> Raw, sig`.
+    ($first:ident $($rest:tt)*) => {
+        impl_syscall!(@after_layer [ ( $first ) ] $($rest)*);
+    };
     (
-        $facade_struct_name:ident, $iocp_struct_name: ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+        @after_layer [$($chain:tt)*]
+        -> #[cfg($($cond:tt)*)] $layer:ident $($rest:tt)*
+    ) => {
+        impl_syscall!(@after_layer
+            [$($chain)* ( #[cfg($($cond)*)] $layer )]
+            $($rest)*
+        );
+    };
+    (
+        @after_layer [$($chain:tt)*] -> $layer:ident $($rest:tt)*
+    ) => {
+        impl_syscall!(@after_layer
+            [$($chain)* ( $layer )]
+            $($rest)*
+        );
+    };
+    (
+        @after_layer [$($chain:tt)*] , $syscall:ident($($arg:ident : $arg_type:ty),*$(,)?) -> $ret:ty
+    ) => {
+        impl_syscall!(@canonical [$($chain)*] $syscall($($arg: $arg_type),*) -> $ret);
+    };
+    (
+        @after_layer [$($chain:tt)*] $syscall:ident($($arg:ident : $arg_type:ty),*$(,)?) -> $ret:ty
+    ) => {
+        impl_syscall!(@canonical [$($chain)*] $syscall($($arg: $arg_type),*) -> $ret);
+    };
+    // Internal canonical form used by `impl_unpreemptive_syscall!`.
+    (
+        @canonical [$($chain:tt)*] $syscall:ident($($arg:ident : $arg_type:ty),*$(,)?) -> $ret:ty
     ) => {
         #[allow(clippy::too_many_arguments)]
         #[must_use]
         pub fn $syscall(
             $($arg: $arg_type),*
-        ) -> $result {
-            cfg_if::cfg_if! {
-                if #[cfg(any(
-                    all(target_os = "linux", feature = "completion_io"),
-                    all(windows, feature = "completion_io")
-                ))] {
-                    static CHAIN: std::sync::LazyLock<
-                        $facade_struct_name<$iocp_struct_name<$nio_struct_name<$raw_struct_name>>>
-                    > = std::sync::LazyLock::new(Default::default);
-                } else {
-                    static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                        std::sync::LazyLock::new(Default::default);
-                }
+        ) -> $ret {
+            impl_syscall!(@chain [] [] [ $($chain)* ]);
+            CHAIN.$syscall($($arg, )*)
+        }
+    };
+    // Recursively compose `Layer1<Layer2<...<Raw>>>`, emitting a cfg-selected
+    // static declaration for each conditional layer combination.
+    (
+        @chain [$($open:tt)*] [$($close:tt)*] [ ( $last:ident ) ]
+    ) => {
+        static CHAIN: std::sync::LazyLock<$($open)* $last $($close)*> =
+            std::sync::LazyLock::new(Default::default);
+    };
+    (
+        @chain [$($open:tt)*] [$($close:tt)*]
+        [ ( #[cfg($($cond:tt)*)] $layer:ident ) $($rest:tt)* ]
+    ) => {
+        cfg_if::cfg_if! {
+            if #[cfg($($cond)*)] {
+                impl_syscall!(@chain
+                    [$($open)* $layer <]
+                    [$($close)* >]
+                    [ $($rest)* ]
+                );
+            } else {
+                impl_syscall!(@chain
+                    [$($open)*]
+                    [$($close)*]
+                    [ $($rest)* ]
+                );
             }
-            CHAIN.$syscall($($arg, )*)
         }
     };
     (
-        $facade_struct_name:ident, $nio_struct_name: ident, $raw_struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
+        @chain [$($open:tt)*] [$($close:tt)*] [ ( $layer:ident ) $($rest:tt)* ]
     ) => {
-        #[allow(clippy::too_many_arguments)]
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$nio_struct_name<$raw_struct_name>>> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
-    };
-    (
-        $facade_struct_name:ident, $struct_name: ident,
-        $syscall: ident($($arg: ident : $arg_type: ty),*$(,)?) -> $result: ty
-    ) => {
-        #[allow(clippy::too_many_arguments)]
-        #[must_use]
-        pub fn $syscall(
-            $($arg: $arg_type),*
-        ) -> $result {
-            static CHAIN: std::sync::LazyLock<$facade_struct_name<$struct_name >> =
-                std::sync::LazyLock::new(Default::default);
-            CHAIN.$syscall($($arg, )*)
-        }
+        impl_syscall!(@chain
+            [$($open)* $layer <]
+            [$($close)* >]
+            [ $($rest)* ]
+        );
     };
 }
 

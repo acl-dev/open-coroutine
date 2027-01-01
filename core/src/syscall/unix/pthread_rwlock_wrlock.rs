@@ -4,9 +4,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     PthreadRwlockWrlockSyscall,
-    PthreadRwlockWrlockSyscallFacade,
+    PthreadRwlockWrlockSyscallFacade -> NioPthreadRwlockWrlockSyscall -> RawPthreadRwlockWrlockSyscall
+    impl_facade!(PthreadRwlockWrlockSyscallFacade),
     NioPthreadRwlockWrlockSyscall,
-    RawPthreadRwlockWrlockSyscall,
+    impl_raw!(RawPthreadRwlockWrlockSyscall),
     pthread_rwlock_wrlock(lock: *mut pthread_rwlock_t) -> c_int
 );
 

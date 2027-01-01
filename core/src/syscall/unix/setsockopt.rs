@@ -4,9 +4,10 @@ use crate::common::fd::{get_time_limit, set_recv_time_limit, set_send_time_limit
 
 impl_unpreemptive_syscall!(
     SetsockoptSyscall,
-    SetsockoptSyscallFacade,
+    SetsockoptSyscallFacade -> NioSetsockoptSyscall -> RawSetsockoptSyscall
+    impl_facade!(SetsockoptSyscallFacade),
     NioSetsockoptSyscall,
-    RawSetsockoptSyscall,
+    impl_raw!(RawSetsockoptSyscall),
     setsockopt(socket: c_int, level: c_int, name: c_int, value: *const c_void, option_len: socklen_t) -> c_int
 );
 

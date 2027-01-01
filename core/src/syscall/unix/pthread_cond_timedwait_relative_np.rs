@@ -7,9 +7,10 @@ use std::time::Instant;
 
 impl_unpreemptive_syscall!(
     PthreadCondTimedwaitRelativeNpSyscall,
-    PthreadCondTimedwaitRelativeNpSyscallFacade,
+    PthreadCondTimedwaitRelativeNpSyscallFacade -> NioPthreadCondTimedwaitRelativeNpSyscall -> RawPthreadCondTimedwaitRelativeNpSyscall
+    impl_facade!(PthreadCondTimedwaitRelativeNpSyscallFacade),
     NioPthreadCondTimedwaitRelativeNpSyscall,
-    RawPthreadCondTimedwaitRelativeNpSyscall,
+    impl_raw!(RawPthreadCondTimedwaitRelativeNpSyscall),
     pthread_cond_timedwait_relative_np(
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,

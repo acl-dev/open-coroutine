@@ -5,8 +5,9 @@ use windows_sys::Win32::Storage::FileSystem::SET_FILE_POINTER_MOVE_METHOD;
 
 impl_unpreemptive_syscall!(
     SetFilePointerExSyscall,
-    SetFilePointerExSyscallFacade,
-    RawSetFilePointerExSyscall,
+    SetFilePointerExSyscallFacade -> RawSetFilePointerExSyscall
+    impl_facade!(SetFilePointerExSyscallFacade),
+    impl_raw!(RawSetFilePointerExSyscall),
     SetFilePointerEx(
         hfile: HANDLE,
         lidistancetomove: c_longlong,

@@ -7,9 +7,10 @@ use std::time::Duration;
 
 impl_unpreemptive_syscall!(
     PthreadCondTimedwaitSyscall,
-    PthreadCondTimedwaitSyscallFacade,
+    PthreadCondTimedwaitSyscallFacade -> NioPthreadCondTimedwaitSyscall -> RawPthreadCondTimedwaitSyscall
+    impl_facade!(PthreadCondTimedwaitSyscallFacade),
     NioPthreadCondTimedwaitSyscall,
-    RawPthreadCondTimedwaitSyscall,
+    impl_raw!(RawPthreadCondTimedwaitSyscall),
     pthread_cond_timedwait(
         cond: *mut pthread_cond_t,
         lock: *mut pthread_mutex_t,

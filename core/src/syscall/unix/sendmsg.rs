@@ -8,10 +8,11 @@ use std::io::{Error, ErrorKind};
 
 impl_unpreemptive_syscall!(
     SendmsgSyscall,
-    SendmsgSyscallFacade,
+    SendmsgSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringSendmsgSyscall -> NioSendmsgSyscall -> RawSendmsgSyscall
+    impl_facade!(SendmsgSyscallFacade),
     impl_io_uring_write!(IoUringSendmsgSyscall),
     NioSendmsgSyscall,
-    RawSendmsgSyscall,
+    impl_raw!(RawSendmsgSyscall),
     sendmsg(fd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t
 );
 

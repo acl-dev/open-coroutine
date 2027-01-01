@@ -1,9 +1,13 @@
 use libc::{size_t, ssize_t};
 use std::ffi::{c_int, c_void};
 
-impl_trait!(WriteSyscall, write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t);
-
-impl_syscall!(WriteSyscallFacade, IoUringWriteSyscall, NioWriteSyscall, RawWriteSyscall,
+impl_unpreemptive_syscall!(
+    WriteSyscall,
+    WriteSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringWriteSyscall -> NioWriteSyscall -> RawWriteSyscall
+    WriteSyscallFacade,
+    impl_io_uring_write!(IoUringWriteSyscall),
+    impl_nio_write_buf!(NioWriteSyscall),
+    impl_raw!(RawWriteSyscall),
     write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t
 );
 
@@ -57,14 +61,4 @@ impl<I: WriteSyscall> WriteSyscall for WriteSyscallFacade<I> {
     }
 }
 
-impl_io_uring_write!(IoUringWriteSyscall, WriteSyscall,
-    write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t
-);
 
-impl_nio_write_buf!(NioWriteSyscall, WriteSyscall,
-    write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t
-);
-
-impl_raw!(RawWriteSyscall, WriteSyscall,
-    write(fd: c_int, buf: *const c_void, len: size_t) -> ssize_t
-);

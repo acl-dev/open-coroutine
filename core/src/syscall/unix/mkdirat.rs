@@ -1,22 +1,11 @@
 use libc::mode_t;
 use std::ffi::{c_char, c_int};
 
-impl_trait!(MkdiratSyscall,
-    mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
-);
-
-impl_syscall2!(MkdiratSyscallFacade, IoUringMkdiratSyscall, RawMkdiratSyscall,
-    mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
-);
-
-impl_facade!(MkdiratSyscallFacade, MkdiratSyscall,
-    mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
-);
-
-impl_io_uring!(IoUringMkdiratSyscall, MkdiratSyscall,
-    mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
-);
-
-impl_raw!(RawMkdiratSyscall, MkdiratSyscall,
+impl_unpreemptive_syscall!(
+    MkdiratSyscall,
+    MkdiratSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringMkdiratSyscall -> RawMkdiratSyscall
+    impl_facade!(MkdiratSyscallFacade),
+    impl_io_uring!(IoUringMkdiratSyscall),
+    impl_raw!(RawMkdiratSyscall),
     mkdirat(dirfd: c_int, pathname: *const c_char, mode: mode_t) -> c_int
 );

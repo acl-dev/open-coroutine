@@ -8,8 +8,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 impl_unpreemptive_syscall!(
     CreateFileWSyscall,
-    CreateFileWSyscallFacade,
-    RawCreateFileWSyscall,
+    CreateFileWSyscallFacade -> RawCreateFileWSyscall
+    impl_facade!(CreateFileWSyscallFacade),
+    impl_raw!(RawCreateFileWSyscall),
     CreateFileW(
         lpfilename: PCWSTR,
         dwdesiredaccess: c_uint,

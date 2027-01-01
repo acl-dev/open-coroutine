@@ -6,9 +6,10 @@ use std::time::Duration;
 
 impl_unpreemptive_syscall!(
     NanosleepSyscall,
-    NanosleepSyscallFacade,
+    NanosleepSyscallFacade -> NioNanosleepSyscall -> RawNanosleepSyscall
+    impl_facade!(NanosleepSyscallFacade),
     NioNanosleepSyscall,
-    RawNanosleepSyscall,
+    impl_raw!(RawNanosleepSyscall),
     nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> c_int
 );
 

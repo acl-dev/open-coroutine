@@ -1,11 +1,10 @@
 use std::ffi::c_int;
 
-impl_trait!(FsyncSyscall, fsync(fd: c_int) -> c_int);
-
-impl_syscall2!(FsyncSyscallFacade, IoUringFsyncSyscall, RawFsyncSyscall, fsync(fd: c_int) -> c_int);
-
-impl_facade!(FsyncSyscallFacade, FsyncSyscall, fsync(fd: c_int) -> c_int);
-
-impl_io_uring!(IoUringFsyncSyscall, FsyncSyscall, fsync(fd: c_int) -> c_int);
-
-impl_raw!(RawFsyncSyscall, FsyncSyscall, fsync(fd: c_int) -> c_int);
+impl_unpreemptive_syscall!(
+    FsyncSyscall,
+    FsyncSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringFsyncSyscall -> RawFsyncSyscall
+    impl_facade!(FsyncSyscallFacade),
+    impl_io_uring!(IoUringFsyncSyscall),
+    impl_raw!(RawFsyncSyscall),
+    fsync(fd: c_int) -> c_int
+);

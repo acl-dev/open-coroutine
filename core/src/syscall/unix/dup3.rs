@@ -2,9 +2,10 @@ use std::ffi::c_int;
 
 impl_unpreemptive_syscall!(
     Dup3Syscall,
-    Dup3SyscallFacade,
+    Dup3SyscallFacade -> NioDup3Syscall -> RawDup3Syscall
+    impl_facade!(Dup3SyscallFacade),
     NioDup3Syscall,
-    RawDup3Syscall,
+    impl_raw!(RawDup3Syscall),
     dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int
 );
 

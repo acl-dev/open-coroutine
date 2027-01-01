@@ -2,6 +2,7 @@ use libc::{
     fd_set, iovec, mode_t, msghdr, nfds_t, off_t, pollfd, pthread_cond_t, pthread_mutex_t,
     pthread_rwlock_t, size_t, sockaddr, socklen_t, ssize_t, timespec, timeval,
 };
+use open_coroutine_core::common::constants::IoctlRequest;
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
 // check https://www.rustwiki.org.cn/en/reference/introduction.html for help information
@@ -140,6 +141,8 @@ impl_hook!(dup(fd: c_int) -> c_int);
 impl_hook!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_hook!(dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int);
+impl_hook!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
+impl_hook!(ioctl(fd: c_int, request: IoctlRequest, ...) -> c_int);
 impl_hook!(socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int);
 impl_hook!(connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int);
 impl_hook!(listen(fd: c_int, backlog: c_int) -> c_int);

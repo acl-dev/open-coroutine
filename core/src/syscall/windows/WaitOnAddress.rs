@@ -9,9 +9,10 @@ use crate::syscall::set_errno;
 
 impl_unpreemptive_syscall!(
     WaitOnAddressSyscall,
-    WaitOnAddressSyscallFacade,
+    WaitOnAddressSyscallFacade -> NioWaitOnAddressSyscall -> RawWaitOnAddressSyscall
+    impl_facade!(WaitOnAddressSyscallFacade),
     NioWaitOnAddressSyscall,
-    RawWaitOnAddressSyscall,
+    impl_raw!(RawWaitOnAddressSyscall),
     WaitOnAddress(
         address: *const c_void,
         compareaddress: *const c_void,

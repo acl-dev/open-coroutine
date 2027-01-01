@@ -8,10 +8,11 @@ use std::io::Error;
 
 impl_unpreemptive_syscall!(
     ConnectSyscall,
-    ConnectSyscallFacade,
+    ConnectSyscallFacade -> #[cfg(all(target_os = "linux", feature = "completion_io"))] IoUringConnectSyscall -> NioConnectSyscall -> RawConnectSyscall
+    impl_facade!(ConnectSyscallFacade),
     impl_io_uring_write!(IoUringConnectSyscall),
     NioConnectSyscall,
-    RawConnectSyscall,
+    impl_raw!(RawConnectSyscall),
     connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int
 );
 

@@ -4,8 +4,9 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
 
 impl_unpreemptive_syscall!(
     RtlLookupFunctionEntrySyscall,
-    RtlLookupFunctionEntrySyscallFacade,
-    RawRtlLookupFunctionEntrySyscall,
+    RtlLookupFunctionEntrySyscallFacade -> RawRtlLookupFunctionEntrySyscall
+    impl_facade!(RtlLookupFunctionEntrySyscallFacade),
+    impl_raw!(RawRtlLookupFunctionEntrySyscall),
     RtlLookupFunctionEntry(
         controlpc: u64,
         imagebase: *mut u64,

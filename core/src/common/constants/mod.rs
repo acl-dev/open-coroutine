@@ -7,6 +7,47 @@ use std::time::Duration;
 /// Recommended stack size for coroutines.
 pub const DEFAULT_STACK_SIZE: usize = 128 * 1024;
 
+/// C `ioctl(2)` request-number type on this target.
+///
+/// glibc, the BSDs and Apple libc declare the request as `c_ulong`; musl,
+/// Android and several other Unix targets declare it as `c_int`.
+#[cfg(all(
+    unix,
+    any(
+        all(target_os = "linux", any(target_env = "gnu", target_env = "uclibc")),
+        all(target_os = "l4re", target_env = "uclibc"),
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "haiku",
+        target_os = "hurd",
+        target_os = "redox",
+    )
+))]
+pub type IoctlRequest = std::ffi::c_ulong;
+
+/// C `ioctl(2)` request-number type on this target.
+///
+/// See the `c_ulong` alias above for the target split.
+#[cfg(all(
+    unix,
+    not(any(
+        all(target_os = "linux", any(target_env = "gnu", target_env = "uclibc")),
+        all(target_os = "l4re", target_env = "uclibc"),
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "haiku",
+        target_os = "hurd",
+        target_os = "redox",
+    ))
+))]
+pub type IoctlRequest = std::ffi::c_int;
+
 /// A user data used to indicate the timeout of `io_uring_enter`.
 #[cfg(all(target_os = "linux", feature = "completion_io"))]
 pub const IO_URING_TIMEOUT_USERDATA: u64 = u64::MAX - 1;
@@ -164,6 +205,8 @@ pub enum SyscallName {
     socketpair,
     #[cfg(unix)]
     fcntl,
+    #[cfg(unix)]
+    ioctl,
     #[cfg(unix)]
     dup,
     #[cfg(unix)]

@@ -4,9 +4,10 @@ use windows_sys::Win32::Networking::WinSock::{SEND_RECV_FLAGS, SOCKET};
 
 impl_unpreemptive_syscall!(
     SendSyscall,
-    SendSyscallFacade,
+    SendSyscallFacade -> #[cfg(all(windows, feature = "completion_io"))] IocpSendSyscall -> NioSendSyscall -> RawSendSyscall
+    impl_facade!(SendSyscallFacade),
     impl_iocp_write!(IocpSendSyscall),
     impl_nio_write_buf!(NioSendSyscall),
-    RawSendSyscall,
+    impl_raw!(RawSendSyscall),
     send(fd: SOCKET, buf: PCSTR, len: c_int, flags: SEND_RECV_FLAGS) -> c_int
 );

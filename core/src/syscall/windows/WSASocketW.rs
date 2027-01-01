@@ -5,9 +5,10 @@ use windows_sys::Win32::Networking::WinSock::{
 
 impl_unpreemptive_syscall!(
     WSASocketWSyscall,
-    WSASocketWSyscallFacade,
+    WSASocketWSyscallFacade -> NioWSASocketWSyscall -> RawWSASocketWSyscall
+    impl_facade!(WSASocketWSyscallFacade),
     NioWSASocketWSyscall,
-    RawWSASocketWSyscall,
+    impl_raw!(RawWSASocketWSyscall),
     WSASocketW(
         domain: c_int,
         ty: WINSOCK_SOCKET_TYPE,

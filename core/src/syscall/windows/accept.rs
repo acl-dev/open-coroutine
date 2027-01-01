@@ -4,10 +4,11 @@ use windows_sys::Win32::Networking::WinSock::{SOCKADDR, SOCKET};
 
 impl_unpreemptive_syscall!(
     AcceptSyscall,
-    AcceptSyscallFacade,
+    AcceptSyscallFacade -> #[cfg(all(windows, feature = "completion_io"))] IocpAcceptSyscall -> NioAcceptSyscall -> RawAcceptSyscall
+    impl_facade!(AcceptSyscallFacade),
     IocpAcceptSyscall,
     impl_nio_accept!(NioAcceptSyscall),
-    RawAcceptSyscall,
+    impl_raw!(RawAcceptSyscall),
     accept(fd: SOCKET, address: *mut SOCKADDR, address_len: *mut c_int) -> SOCKET
 );
 

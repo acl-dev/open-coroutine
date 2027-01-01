@@ -3,9 +3,10 @@ use std::time::Duration;
 
 impl_unpreemptive_syscall!(
     SleepSyscall,
-    SleepSyscallFacade,
+    SleepSyscallFacade -> NioSleepSyscall -> RawSleepSyscall
+    impl_facade!(SleepSyscallFacade),
     NioSleepSyscall,
-    RawSleepSyscall,
+    impl_raw!(RawSleepSyscall),
     Sleep(dw_milliseconds: u32) -> ()
 );
 
