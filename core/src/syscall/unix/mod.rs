@@ -842,10 +842,22 @@ macro_rules! impl_nio_write_iovec {
     }
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+syscall_mod!(
+    close_range;
+);
 #[cfg(target_os = "linux")]
 syscall_mod!(
     accept4;
     renameat2;
+    pipe2;
+    eventfd;
+    timerfd_create;
+    signalfd;
+    inotify_init;
+    inotify_init1;
+    epoll_create;
+    epoll_create1;
     epoll_wait;
     epoll_pwait;
 );
@@ -895,6 +907,7 @@ syscall_mod!(
     connect;
     listen;
     nanosleep;
+    pipe;
     poll;
     pread;
     preadv;

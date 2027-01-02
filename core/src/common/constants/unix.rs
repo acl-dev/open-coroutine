@@ -202,8 +202,62 @@ impl_real_syscall!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl_real_syscall!(dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int);
 impl_real_syscall!(socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int);
+impl_real_syscall!(pipe(fds: *mut c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(pipe2(fds: *mut c_int, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(eventfd(initval: c_uint, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(timerfd_create(clockid: libc::clockid_t, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(signalfd(fd: c_int, mask: *const sigset_t, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(inotify_init() -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(inotify_init1(flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(epoll_create(size: c_int) -> c_int);
 impl_real_syscall!(close(fd: c_int) -> c_int);
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl_real_syscall!(close_range(first: c_uint, last: c_uint, flags: c_int) -> c_int);
 impl_real_syscall!(poll(fds: *mut pollfd, nfds: nfds_t, timeout: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(
+    epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut libc::epoll_event) -> c_int
+);
+#[cfg(target_os = "linux")]
+impl_real_syscall!(epoll_create1(flags: c_int) -> c_int);
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+impl_real_syscall!(kqueue() -> c_int);
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+impl_real_syscall!(
+    kevent(
+        kq: c_int,
+        changelist: *const libc::kevent,
+        nchanges: c_int,
+        eventlist: *mut libc::kevent,
+        nevents: c_int,
+        timeout: *const timespec,
+    ) -> c_int
+);
 #[cfg(target_os = "linux")]
 impl_real_syscall!(
     epoll_wait(

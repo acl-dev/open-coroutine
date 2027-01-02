@@ -169,6 +169,69 @@ pub fn syscall(number: c_long, mut args: VaList<'_>) -> c_long {
                 args.next_arg(),
                 args.next_arg(),
             ) as c_long,
+            #[cfg(all(
+                target_os = "linux",
+                not(any(
+                    target_arch = "aarch64",
+                    target_arch = "csky",
+                    target_arch = "riscv32",
+                    target_arch = "riscv64",
+                    target_arch = "loongarch64"
+                ))
+            ))]
+            libc::SYS_pipe => super::pipe(args.next_arg()) as c_long,
+            #[cfg(target_os = "linux")]
+            libc::SYS_pipe2 => super::pipe2(args.next_arg(), args.next_arg()) as c_long,
+            #[cfg(target_os = "linux")]
+            libc::SYS_eventfd2 => {
+                super::eventfd(args.next_arg(), args.next_arg()) as c_long
+            }
+            #[cfg(target_os = "linux")]
+            libc::SYS_timerfd_create => {
+                super::timerfd_create(args.next_arg(), args.next_arg()) as c_long
+            }
+            #[cfg(target_os = "linux")]
+            libc::SYS_signalfd4 => {
+                let fd = args.next_arg();
+                let mask = args.next_arg();
+                // The kernel's `sizemask` slot is fixed to `_NSIG / 8` by the
+                // libc wrapper; consume it without forwarding.
+                let _sizemask: usize = args.next_arg();
+                let flags = args.next_arg();
+                super::signalfd(fd, mask, flags) as c_long
+            }
+            #[cfg(all(
+                target_os = "linux",
+                not(any(
+                    target_arch = "aarch64",
+                    target_arch = "csky",
+                    target_arch = "riscv32",
+                    target_arch = "riscv64",
+                    target_arch = "loongarch64"
+                ))
+            ))]
+            libc::SYS_inotify_init => super::inotify_init() as c_long,
+            #[cfg(target_os = "linux")]
+            libc::SYS_inotify_init1 => super::inotify_init1(args.next_arg()) as c_long,
+            #[cfg(all(
+                target_os = "linux",
+                not(any(
+                    target_arch = "aarch64",
+                    target_arch = "csky",
+                    target_arch = "riscv32",
+                    target_arch = "riscv64",
+                    target_arch = "loongarch64"
+                ))
+            ))]
+            libc::SYS_epoll_create => super::epoll_create(args.next_arg()) as c_long,
+            #[cfg(target_os = "linux")]
+            libc::SYS_epoll_create1 => super::epoll_create1(args.next_arg()) as c_long,
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            libc::SYS_close_range => super::close_range(
+                args.next_arg(),
+                args.next_arg(),
+                args.next_arg(),
+            ) as c_long,
             libc::SYS_dup => super::dup(args.next_arg()) as c_long,
             // `dup2` has no syscall number on the unified-table arches —
             // libc implements it on top of `dup3` there.

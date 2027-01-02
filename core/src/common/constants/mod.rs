@@ -184,13 +184,42 @@ pub enum SyscallName {
     #[cfg(target_os = "linux")]
     accept4,
     #[cfg(target_os = "linux")]
+    pipe2,
+    #[cfg(target_os = "linux")]
+    eventfd,
+    #[cfg(target_os = "linux")]
+    timerfd_create,
+    #[cfg(target_os = "linux")]
+    signalfd,
+    #[cfg(target_os = "linux")]
+    inotify_init,
+    #[cfg(target_os = "linux")]
+    inotify_init1,
+    #[cfg(target_os = "linux")]
+    epoll_create,
+    #[cfg(target_os = "linux")]
     epoll_ctl,
+    #[cfg(target_os = "linux")]
+    epoll_create1,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    close_range,
     #[cfg(target_os = "linux")]
     epoll_wait,
     #[cfg(target_os = "linux")]
     epoll_pwait,
     #[cfg(target_os = "linux")]
     io_uring_enter,
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    kqueue,
     #[cfg(any(
         target_os = "macos",
         target_os = "ios",
@@ -230,6 +259,8 @@ pub enum SyscallName {
     socket,
     #[cfg(unix)]
     socketpair,
+    #[cfg(unix)]
+    pipe,
     #[cfg(unix)]
     fcntl,
     #[cfg(unix)]

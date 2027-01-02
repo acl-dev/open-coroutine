@@ -137,6 +137,8 @@ impl_hook!(
     ) -> c_int
 );
 impl_hook!(close(fd: c_int) -> c_int);
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl_hook!(close_range(first: c_uint, last: c_uint, flags: c_int) -> c_int);
 impl_hook!(dup(fd: c_int) -> c_int);
 impl_hook!(dup2(oldfd: c_int, newfd: c_int) -> c_int);
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -144,6 +146,23 @@ impl_hook!(dup3(oldfd: c_int, newfd: c_int, flags: c_int) -> c_int);
 impl_hook!(fcntl(fd: c_int, cmd: c_int, ...) -> c_int);
 impl_hook!(ioctl(fd: c_int, request: IoctlRequest, ...) -> c_int);
 impl_hook!(socketpair(domain: c_int, ty: c_int, protocol: c_int, sv: *mut c_int) -> c_int);
+impl_hook!(pipe(fds: *mut c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(pipe2(fds: *mut c_int, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(eventfd(initval: c_uint, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(timerfd_create(clockid: libc::clockid_t, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(signalfd(fd: c_int, mask: *const libc::sigset_t, flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(inotify_init() -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(inotify_init1(flags: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(epoll_create(size: c_int) -> c_int);
+#[cfg(target_os = "linux")]
+impl_hook!(epoll_create1(flags: c_int) -> c_int);
 impl_hook!(connect(fd: c_int, address: *const sockaddr, len: socklen_t) -> c_int);
 impl_hook!(listen(fd: c_int, backlog: c_int) -> c_int);
 impl_hook!(accept(fd: c_int, address: *mut sockaddr, address_len: *mut socklen_t) -> c_int);

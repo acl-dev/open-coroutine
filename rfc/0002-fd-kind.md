@@ -25,7 +25,7 @@ Current master only answers a boolean ("was this fd seen on a hooked socket
 creation path?"). This RFC replaces that with one atomic byte per fd:
 
 ```text
-fd -> { KIND, EVENTABLE, URING, URING_NA }
+fd -> { KIND, EVENTABLE, URING, NOT_URING }
 ```
 
 ### Non-goals
@@ -107,7 +107,7 @@ static FD_KINDS: /* growable */ Vec<AtomicU8>   // slot fd -> kind | flags
 //                         4=Char   5=Other   6=Internal  7=reserved
 //   bit  3     EVENTABLE: current poller/engine accepts this fd (see §3.7)
 //   bit  4     URING    : io_uring op in flight for this fd (see §3.7)
-//   bit  5     URING_NA : io_uring not available (unsupported) for this fd;
+//   bit  5     NOT_URING : io_uring not available (unsupported) for this fd;
 //                         sticky raw fallback
 //   bits[7:6]  reserved
 ```
@@ -118,7 +118,7 @@ Kind values:
 |---|---|---|
 | `Empty` | never classified / invalidated | first dispatch IO probes |
 | `Socket` | `S_ISSOCK`, `socket`/`socketpair`/`accept`/`accept4` | existing NIO/completion socket path |
-| `File` | `S_ISREG \| S_ISDIR \| S_ISBLK` (ACL's seekable `TYPE_FILE`) | file path (fileio-part2); `URING`/`URING_NA` decide io_uring vs Raw |
+| `File` | `S_ISREG \| S_ISDIR \| S_ISBLK` (ACL's seekable `TYPE_FILE`) | file path (fileio-part2); `URING`/`NOT_URING` decide io_uring vs Raw |
 | `Pipe` | `S_ISFIFO`, `pipe`/`pipe2` | Raw; `EVENTABLE` recorded for future poll support |
 | `Char` | `S_ISCHR` (tty, `/dev/null`, ...) | Raw; `EVENTABLE` recorded |
 | `Other` | fstat succeeded but none of the above (eventfd/timerfd/signalfd/anon inode/epoll/memfd is `File`) | conservative Raw fallback |
@@ -144,7 +144,7 @@ paths.
 - Populated only by explicit tagging at the runtime's own fd creation site:
   record kind `Internal` (and `EVENTABLE` when the fd is a pollable
   notification fd). Dispatch always routes it to Raw regardless of flags;
-  `URING`/`URING_NA` are not meaningful for `Internal` fds.
+  `URING`/`NOT_URING` are not meaningful for `Internal` fds.
 - `fstat` cannot infer ownership — an eventfd created by user code is user
   `Other` — so tagging is the only producer. A missed tag is not a
   correctness bug; the fd just falls back to the normal `Pipe`/`Other`
@@ -308,12 +308,12 @@ Without these the table goes stale on fd reuse and is *worse* than probing:
 - New accessors for fileio-part2 and future poll work:
   - `fd_kind(fd) -> FdKind` (kind bits)
   - `fd_caps(fd) -> FdCaps` / `fd_has_cap(fd, cap)` (flag bits)
-  - set/clear helpers for `URING` / `URING_NA` (and `EVENTABLE` on probe)
+  - set/clear helpers for `URING` / `NOT_URING` (and `EVENTABLE` on probe)
   - `pub(crate)` suffices for the accessors (fileio-part2 lives in the same
     crate); `is_socket` stays as-is.
 - Routing contract:
   - `Socket` -> existing NIO/completion path.
-  - `File` -> file path (io_uring vs Raw decided by `URING`/`URING_NA`
+  - `File` -> file path (io_uring vs Raw decided by `URING`/`NOT_URING`
     per §3.7).
   - `Pipe`/`Char`/`Other`/`Internal` -> conservative Raw fallback
     (unchanged behavior for non-sockets today).
@@ -352,7 +352,7 @@ metadata:
   is the flag future poll support and `Unknown`-split work will consume.
 - **`URING` (bit 4) — single in-flight marker for the File path.**
   - Lifecycle:
-    1. Dispatch on a `File` fd checks `URING_NA` first (set -> Raw), then
+    1. Dispatch on a `File` fd checks `NOT_URING` first (set -> Raw), then
        atomically tests-and-sets `URING`. If it was clear, submit the SQE
        (read/write/fsync/... depending on the dispatched op) and wait for
        completion as the file path requires. If `URING` is already set, do
@@ -360,7 +360,7 @@ metadata:
        (queue, serialize, or fall back to Raw) is fileio-part2's decision.
     2. On CQE delivery for that fd, the completion callback clears `URING`
        before handing the result back; an unsupported-class error also sets
-       `URING_NA` (below). Success (`res >= 0`, byte count) or ordinary
+       `NOT_URING` (below). Success (`res >= 0`, byte count) or ordinary
        `-errno` resumes the waiting coroutine with raw-syscall return
        semantics.
   - Not used by the existing socket io_uring path in this RFC: socket
@@ -383,9 +383,8 @@ metadata:
     a new tenant that received the same fd number — fileio-part2 must
     cancel or track in-flight ops across close/reuse (e.g. cancel on close
     or a generation check), otherwise a stale completion can clobber the
-    new tenant's `URING`/`URING_NA`.
-- **`URING_NA` (bit 5, "NA" = not available) — sticky per-fd
-  disqualification.**
+    new tenant's `URING`/`NOT_URING`.
+- **`NOT_URING` (bit 5) — sticky per-fd disqualification.**
   - Set only from completion feedback: when a CQE for this fd reports
     `-EINVAL` or `-EOPNOTSUPP` (the "op/filesystem unsupported for this
     fd" class). Ordinary IO errors — `-EAGAIN`, `-EIO`, `-EINTR`,
@@ -397,18 +396,18 @@ metadata:
     dispatch path submits only validated arguments. `-EOPNOTSUPP` is
     unambiguous; the trigger classification stays centralized in the file
     path so `-EINVAL` can be narrowed later if needed.
-  - Precedence/lifecycle: dispatch checks `URING_NA` before `URING`; once
+  - Precedence/lifecycle: dispatch checks `NOT_URING` before `URING`; once
     set, no SQE is submitted and the fd goes Raw permanently. It is sticky
     across raw operations and `dup*` copies (same open file description /
     filesystem), cleared only by invalidation (`close` -> whole byte 0) or
     an explicit reset API. Kind transitions never set or clear it.
   - Relationship to `EVENTABLE`: orthogonal — `EVENTABLE` says the poller
-    accepts the fd; `URING_NA` says io_uring op submission is unsupported
+    accepts the fd; `NOT_URING` says io_uring op submission is unsupported
     for that fd. A `File` can be `EVENTABLE` under the io_uring backend yet
-    become `URING_NA` after a specific unsupported op. Both are sticky
+    become `NOT_URING` after a specific unsupported op. Both are sticky
     lifetime verdicts and both reset on `close`.
   - The existing global opcode probes (`operator::linux::PROBE` /
-    `support!`) stay as a coarse initialization gate; `URING_NA` captures
+    `support!`) stay as a coarse initialization gate; `NOT_URING` captures
     per-fd or per-filesystem refusals the global probe cannot see.
 - **Kind transitions never touch flags** except invalidation: fd reuse
   resets the whole byte to 0, so a recycled fd number starts with no
@@ -452,8 +451,8 @@ The extended layout follows lessons from ACL's `lib_fiber` (`event.h`,
     (kind + flags verbatim); `dup2`/`dup3` reset the target slot first;
     `close` resets to 0 and reusing the fd number reclassifies from
     `Empty` with no stale flags.
-  - Flags: API set/clear for `URING`/`URING_NA`; unsupported errno sets
-    `URING_NA`, `EAGAIN`/`EIO` do not; `URING_NA` stays sticky across
+  - Flags: API set/clear for `URING`/`NOT_URING`; unsupported errno sets
+    `NOT_URING`, `EAGAIN`/`EIO` do not; `NOT_URING` stays sticky across
     reads/writes and clears on close+reuse; `EVENTABLE` for `File` is set
     under the io_uring backend and clear under selector-only builds.
   - Concurrency/stress: parallel create/close churn asserting no stale
