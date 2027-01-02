@@ -18,14 +18,17 @@ struct NioCloseSyscall<I: CloseSyscall> {
 
 impl<I: CloseSyscall> CloseSyscall for NioCloseSyscall<I> {
     fn close(&self, fd: c_int) -> c_int {
+        // Drop metadata before the kernel releases the fd number: another
+        // thread can allocate and populate the same slot as soon as the
+        // syscall returns, so clearing afterwards could erase the new
+        // tenant's state. Clearing even on bypass/failure is safe — a stale
+        // slot would misclassify the next tenant, and a failed close leaves
+        // the fd to be classified again on next use.
+        crate::common::fd::remove_fd(fd);
         if crate::syscall::is_bypass() {
             return self.inner.close(fd);
         }
         _ = EventLoops::del_event(fd);
-        let r = self.inner.close(fd);
-        if 0 == r {
-            crate::common::fd::remove_fd(fd);
-        }
-        r
+        self.inner.close(fd)
     }
 }
