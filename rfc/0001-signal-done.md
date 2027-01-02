@@ -8,9 +8,7 @@ author: loongs-zhang
 
 ## Background
 
-`CoroutinePool::try_cancel_task` cancels a task that is already running on both platforms: on Unix it sends
-`SIGVTALRM` to the scheduling thread, and the `SIGVTALRM` handler calls `Suspender::cancel`; on Windows it uses the
-thread-hijack transport to call the same cancel handler on the target thread.
+Cancelling a running coroutine requires a platform-specific way to interrupt a thread that is executing a coroutine.
 
 The `monitor` module already contains the missing piece: a platform-specific way to interrupt a thread that is executing
 a coroutine.
@@ -20,21 +18,26 @@ a coroutine.
   function on the target thread.
 
 The plan is to extract this transport into a standalone `signal` module. `monitor` keeps its preemption policy, and
-`try_cancel_task` reuses the same transport for cancellation.
+the signal module exposes the `Signal::Cancel` transport for upper layers to use.
+
+**Scope boundary:** this RFC covers the `signal` module transport only. Upstream usage of `Signal::Cancel` —
+coroutine/suspender handler registration, scheduler/pool bookkeeping, cancellation state/yield semantics and the
+related assembly-level adaptation — is **out of scope** here and is covered by RFC 0008 (`0008-coroutine-cancel`).
 
 ## Goals
 
 - Provide one cross-platform way to interrupt a thread running a coroutine.
 - Keep platform handlers platform-specific, including their native parameters.
 - Keep the `signal` module free of scheduling/coroutine policy.
-- Let `monitor` and cancellation share the transport without exposing platform details.
+- Let callers share the transport without exposing platform details, including the `Signal::Cancel` slot.
 - Make adding a new logical signal a local change: a new `Signal` variant plus its platform mapping, without adding a
   new `install_*`/`send_*` method.
 
 ## Non-goals
 
 - Replacing `trap_handler`; it can adopt the same pattern later, but is out of scope here.
-- Changing the cancellation queue semantics (`CANCEL_TASKS`/`CANCEL_COROUTINES`).
+- Any upstream use of `Signal::Cancel`: coroutine/suspender/scheduler/`CoroutinePool` adaptation, cancellation queue
+  semantics (`CANCEL_TASKS`/`CANCEL_COROUTINES`), cancel yield values, and state/listener policy. See RFC 0008.
 - Implementing `CancelIoEx` or other IOCP cancellation work.
 - Removing the inherent risk of hijacking a thread at an arbitrary point on Windows (see BUGS.md B1).
 
@@ -128,7 +131,7 @@ Initial mapping:
 | `Signal` | OS signal  | Handler policy |
 |----------|------------|----------------|
 | `Preempt` | `SIGURG`   | monitor preemption |
-| `Cancel`  | `SIGVTALRM` | `Suspender::cancel` |
+| `Cancel`  | `SIGVTALRM` | cancel handler slot (upstream policy out of scope) |
 
 ### Windows
 
@@ -136,8 +139,8 @@ There is no OS signal to install. `register_handler` stores the caller's `Handle
 the target thread, suspends it, rewrites its context so `preempt_asm` calls the registered handler, and resumes it.
 
 `preempt_asm` stays in `signal/windows.rs`: it is transport, not policy. The handler it calls is selected by the
-`Signal` slot. Both `Preempt` and `Cancel` are wired: `Preempt` drives monitor preemption and `Cancel` drives
-running-task cancellation.
+`Signal` slot. Both `Preempt` and `Cancel` have handler slots in the transport; `Preempt` drives monitor preemption.
+Installing and driving an upstream handler for `Cancel` is out of scope here (see RFC 0008).
 
 ## Business Integration
 
@@ -156,19 +159,12 @@ The preemption policy stays in `monitor`:
 `Monitor::start` calls `signal::register_handler(Signal::Preempt, platform::on_preempt)?`; `platform::on_preempt` is monitor's
 own platform submodule, not part of `signal`. The monitor thread calls `signal::send_to_thread(thread, Signal::Preempt)`.
 
-### Cancellation
+### Cancellation (out of scope)
 
-The cancellation policy stays with the suspender:
-
-- `suspender.rs` defines Unix `on_cancel` (unmask `SIGVTALRM` and cancel the current suspender) and Windows
-  `on_cancel` (cancel the current suspender from the hijack handler).
-- `Coroutine::resume_with` calls `signal::register_handler(Signal::Cancel, suspender::on_cancel)` on both platforms
-  instead of the old `setup_sigvtalrm_handler`.
-- `CoroutinePool::try_cancel_task` calls `signal::send_to_thread(thread, Signal::Cancel)` on both platforms.
-
-`Scheduler::RUNNING_COROUTINES` stores `signal::current_thread_id()` on both platforms. This also fixes the current
-Windows bug where the map stores the `GetCurrentThread()` pseudo-handle (`-2`) instead of a usable thread id.
-`Scheduler::get_scheduling_thread` returns `Option<usize>`.
+The signal module provides only the transport pieces for cancellation: the `Signal::Cancel` variant and mapping,
+`register_handler(Signal::Cancel, handler)`, `send_to_thread(thread, Signal::Cancel)`, and (on Unix)
+`unblock_signal(Signal::Cancel)`. Installing the upstream handler, wiring `Coroutine`/`Suspender`/scheduler/`CoroutinePool`,
+and the assembly-level cancel adaptation are out of scope for this RFC; see RFC 0008 (`0008-coroutine-cancel`).
 
 ## Migration Steps
 
@@ -178,11 +174,10 @@ Windows bug where the map stores the `GetCurrentThread()` pseudo-handle (`-2`) i
    `monitor` into `signal`. Keep the monitor policy in monitor platform handlers.
 3. Switch `monitor` to `signal::register_handler`/`signal::send_to_thread`; delete the old `monitor::platform::install`,
    `preempt`, and `current_thread_id`.
-4. Move the `SIGVTALRM` handler to the suspender side, register it through `signal::register_handler`, and delete
-   `Coroutine::setup_sigvtalrm_handler`.
-5. Switch `Scheduler::RUNNING_COROUTINES` to `signal::current_thread_id()` on both platforms, and switch
-   `CoroutinePool::try_cancel_task` to `signal::send_to_thread` on both platforms.
-6. Add tests and update documentation.
+4. Upstream wiring of `Signal::Cancel` (moving the `SIGVTALRM` handler to the suspender side, deleting
+   `Coroutine::setup_sigvtalrm_handler`, switching `Scheduler::RUNNING_COROUTINES`/`CoroutinePool::try_cancel_task`, and
+   the related assembly changes) is out of scope for this RFC; tracked by RFC 0008.
+5. Add signal transport tests and update documentation.
 
 ## Verification
 
@@ -192,15 +187,14 @@ Required checks:
 - `cargo +nightly clippy --all --all-features -- -D warnings`
 - `open-coroutine-core` with `preemptive,ci` (debug and release)
 - Windows `open-coroutine-core` with `iocp,ci` (no preemptive) and `iocp,preemptive,ci`
-- Unix cancellation and monitor preemption tests, including the existing `coroutine_preemptive` test
-- Windows cancellation tests covering direct running-coroutine cancellation and
-  `CoroutinePool::try_cancel_task` on a running task
+- Monitor preemption tests, including the existing `coroutine_preemptive` test
+- `Signal::Cancel` transport tests (`core/src/signal/mod.rs`: conversion, handler delivery, `unblock_signal`); upstream
+  cancellation tests are out of scope (RFC 0008)
 
 ## Risks
 
-- Windows cancellation inherits the arbitrary-point hijack risk documented in BUGS.md B1. Direct forced cancellation
-  matches Unix `SIGVTALRM` semantics; better hook coverage reduces the probability of landing inside non-reentrant
-  state.
+- Windows handler delivery inherits the arbitrary-point hijack risk documented in BUGS.md B1. Upstream cancellation
+  behavior built on this transport is covered by RFC 0008.
 - Unix handlers run in signal context and must remain async-signal-safe. The existing constraints on TLS access and
   allocations still apply.
 - `send_to_thread` must never deliver an uninstalled signal on Unix, or the default disposition can terminate the process.
