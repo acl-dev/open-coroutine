@@ -1,133 +1,47 @@
-# RFC 0007: Unified completion_io Layer, Operator Contract, and Conformance Tests
+# RFC 0004: Unified completion_io Layer, Operator Contract, and Conformance Tests
 
 - Status: draft / design
 - Audience: implementation agents and reviewers
 - Scope: `core/src/io/operator`, the `completion_io` layer of the syscall chain,
   adjacent `EventLoop`/syscall-facade wiring, and operator tests
-- Related design reference: local `compio-driver` checkout (design inspiration only; do not add a dependency)
 
-## 1. Goal
+## 1. Goal and Scope
 
-OC's core boundary is the syscall layer. For each hooked syscall, dispatch
-flows through a chain:
+For each hooked syscall, OC's dispatch chain is:
 
 ```text
 Facade -> completion_io -> Nio -> Raw
 ```
 
-(Some syscalls have no `completion_io` layer and use `Facade -> Nio -> Raw` or
-`Facade -> Raw`.)
+Some syscalls omit `completion_io` and use `Facade -> Nio -> Raw` or
+`Facade -> Raw`.
 
-This RFC covers the `completion_io` layer and the `Operator` service that backs
+This RFC defines the `completion_io` layer and the `Operator` service behind
 it:
 
-- make `completion_io` the single architectural name and feature/layer concept;
-- give it one platform-neutral synchronous contract and completion model;
-- move operation-instance/buffer-lifetime management behind that contract;
-- let the `completion_io` layer be the only caller of `Operator`;
-- keep platform completion engines as private backends behind `completion_io`;
-- replace duplicated per-platform operator tests with one shared conformance
-  suite for the `completion_io` contract.
+- one platform-neutral synchronous contract and completion model;
+- operation-instance, control-block, and buffer-lifetime ownership;
+- one completion-processing path in `EventLoop`;
+- a shared conformance suite instead of duplicated per-platform tests;
+- private platform backends hidden behind the common contract.
 
-This is **not** a request to merge the Linux and Windows completion engines into
-one implementation. Their kernel models differ and they remain separate platform
-backends hidden behind `completion_io`.
+It does not merge the Linux and Windows completion engines into one
+implementation.
 
 ### Non-goals
 
-- Do not expose `io_uring` or `iocp` as architectural layer names in the syscall
-  chain, `Operator` contract, EventLoop integration, or shared tests. Platform
-  engine details stay inside the `completion_io` backend implementation.
-- Do not add `compio-driver` or `compio-buf` as a dependency.
-- Do not introduce async/await, futures, wakers, `Key<T>`, or a new owned-buffer
-  API into the syscall-hook path.
-- Do not change the public C syscall ABI or return semantics.
-- Do not copy compio's direct WinSock/Win32 imports into OC internals; all hooked
-  APIs must keep going through the `constants::unix` / `constants::windows`
-  trampolines (see `AGENTS.md`).
-- Do not require Linux-only completion operations from the Windows backend.
-  Unsupported operations return `ErrorKind::Unsupported` and the chain
-  continues to the next layer (`Nio` / `Raw`).
+- Do not expose platform engine names in the syscall chain, `Operator`
+  contract, `EventLoop` integration, or shared tests.
+- Do not add an async runtime or external driver dependency.
+- Do not introduce async/await, futures, wakers, or callback-driven completion.
+- Do not introduce an owned user-buffer API. Syscall hooks borrow caller memory.
+- Do not change the public C syscall ABI or syscall return semantics.
+- Do not bypass the `constants::unix` / `constants::windows` trampolines for
+  hooked functions; see `AGENTS.md`.
+- Do not require Linux-only operations from the Windows backend. Unsupported
+  operations return `Unsupported` and the chain falls through to `Nio`/`Raw`.
 
-## 2. Current Problems
-
-### 2.1 The chain is split by backend names
-
-The intended chain shape is uniform, but the implementation selects completely
-different code paths through cfg and names each path after its platform engine:
-
-- `core/src/io/operator/mod.rs` selects separate `linux` and `windows`
-  `Operator` implementations.
-- `EventLoop` and `EventLoops` expose duplicate per-platform macro families
-  (`impl_io_uring!` and `impl_iocp!`) in `core/src/io/event_loop.rs` and
-  `core/src/io/mod.rs`.
-- The syscall layer duplicates the suspend/resume/result plumbing across
-  `impl_io_uring!` / `impl_io_uring_read!` / `impl_io_uring_write!` in
-  `core/src/syscall/unix/mod.rs` and
-  `impl_iocp!` / `impl_iocp_read!` / `impl_iocp_write!` plus hand-written impls
-  in `core/src/syscall/windows/`.
-
-The two `Operator::select` methods do not even return the same type:
-
-- Linux returns `(usize, CompletionQueue<'_>, Option<Duration>)`.
-- Windows returns `(usize, Vec<Overlapped>, Option<Duration>)`.
-
-Consequently `EventLoop::wait_just` has separate `adapt_io_uring` and
-`adapt_iocp` branches in `core/src/io/event_loop.rs`, and the `completion_io`
-layer leaks its backend type into the layer above.
-
-### 2.2 Missing operation-instance ownership
-
-The current `Operator` implementations do not own an operation's lifetime
-coherently:
-
-- Linux `Operator::push_sq` calls `Box::leak` on every `squeue::Entry` so that
-  a reference can be stored in `backlog: VecDeque<&'o Entry>`. Successfully
-  submitted entries are never reclaimed.
-- Linux `Operator::timeout_add` builds an SQE referencing a stack-local
-  `Timespec`. The kernel reads the timespec when it processes the SQE —
-  after the function has returned and the local has expired (the hazard
-  exists with or without SQPOLL; SQPOLL only made it deterministic).
-- Windows `Operator::new_overlapped` leaks an `Overlapped` until `select`
-  reclaims it; submit-failure rollback, cancellation, and drop cleanup paths all
-  have to remember to reclaim it manually.
-- Windows global `OVERLAPPED_SOCKETS` and `BOUND_SOCKETS` live in
-  `io/operator/windows/mod.rs`, while `syscall/windows/socket.rs`,
-  `syscall/windows/WSASocketW.rs`, and `syscall/windows/closesocket.rs` mutate
-  them directly. `Operator::drop` only closes the port handle and does not
-  clean up in-flight operations or bindings.
-- Windows `Operator::async_cancel` returns `Unsupported`; cancellation has no
-  unified contract.
-
-This is the class of bugs already seen in the ledger around accept buffers,
-`Overlapped` reclamation, wait-table ordering, and socket bookkeeping (see
-`BUGS.md` B2-B6, B9, B12, B14, B15). Fix the ownership model rather than adding
-more local cleanup patches.
-
-### 2.3 Unsafe early return on timeout
-
-In the syscall `completion_io` layer, `SyscallState::Timeout` currently returns
-`-1` / `INVALID_SOCKET` to the caller immediately after waking,
-without cancelling or reaping the submitted operation. The backend may still be
-in flight, so the kernel can still read or write the caller's buffer after the
-hooked syscall has returned. A native blocking syscall guarantees no further
-buffer access after a timeout return; `completion_io` must preserve that
-guarantee.
-
-Cancellation and completion reaping are therefore part of the buffer lifetime
-problem, not an optional optimization.
-
-### 2.4 Duplicated, asymmetric tests
-
-- `core/src/io/operator/linux/tests.rs` and `windows/tests.rs` duplicate the same
-  echo client/server scenario because their operator APIs differ.
-- The Linux `original` test exercises a raw `IoUring`, not `Operator`.
-- Windows tests inspect internal fields and global tables; Linux has no
-  equivalent lifecycle coverage.
-- There is no shared coverage for sync completion delivery, submit rollback,
-  cancel, drop-with-in-flight, timeout safety, or capability fallback.
-
-## 3. Target Architecture
+## 2. Target Architecture
 
 ```text
 Caller / interposed syscall entry (C ABI, hook DLL or core)
@@ -141,51 +55,61 @@ Caller / interposed syscall entry (C ABI, hook DLL or core)
 |   +---------+     +---------------+     +-----+     +-----+ |
 |   | Facade  | --> | completion_io | --> | Nio | --> | Raw | |
 |   +---------+     +---------------+     +-----+     +-----+ |
-|   bypass guard     the only layer        nonblocking original|
-|   ReentrantGuard   that calls            + selector  syscall |
-|   coroutine state  Operator              fallback    pointers|
+|   bypass guard     submits/cancels       nonblocking original|
+|   ReentrantGuard   via EventLoop         + selector  syscall |
+|   coroutine state                        fallback    pointers|
 |   logging, errno                                             |
-|                                                             |
-|   (layers are optional per syscall; e.g. Facade -> Nio ->    |
-|    Raw, or Facade -> Raw)                                   |
++---------------+---------------------------------------------+
+                | submit / cancel through EventLoop
+                v
 +-------------------------------------------------------------+
-        |  completion_io submits Request / waits for Completion
-        |  through EventLoop
-        v
+| EventLoop (single owner of the Operator)                     |
+|  - owns Operator and completion/timer state                  |
+|  - maps OpToken to waiter/coroutine identity                 |
+|  - only caller of Operator::select                           |
+|  - processes completions, then resumes waiters               |
++-------------------------------+-----------------------------+
+                                |
+                                v
 +-------------------------------------------------------------+
-| Operator (service used only by the completion_io layer)      |
-|                                                             |
-|  Completion { token, result }                               |
-|  Request / operation semantics                              |
-|  submit / select / cancel / drop / attach                   |
-|  OpSlot / in_flight lifecycle/state machine                 |
-|                                                             |
-|  Platform completion engine (private implementation)        |
-|    Linux engine / Windows engine selected at compile time   |
+| Operator                                                     |
+|  Completion { token, result }                                |
+|  Request / operation semantics                               |
+|  submit / select / cancel / drop / attach                    |
+|  OpSlot lifecycle and stable kernel control blocks           |
+|  Platform completion engine (private implementation)         |
+|    Linux engine / Windows engine selected at compile time    |
 +-------------------------------------------------------------+
 ```
 
-Key boundaries:
+Architecture boundaries:
 
-1. **The syscall layer is the core OC interface.** `Facade`, `completion_io`,
-   `Nio`, and `Raw` are links in the per-syscall chain. `completion_io` sits
-   between `Facade` and `Nio`; it is not a top-level API and not a backend name.
-2. **`Nio` and `Raw` stay below `completion_io`.** If `completion_io` does not
-   support an operation, returns `Unsupported`, or cannot submit safely, the
-   chain falls through to `Nio` and then `Raw`.
-3. **`Operator` is not a syscall layer.** It is the synchronous execution
-   service used only by the `completion_io` layer. `Facade`, `Nio`, `Raw`, and
-   unrelated syscalls never touch `Operator` directly.
-4. **Platform completion engines are backend details of `Operator`.** No
-   platform engine name or type/macro/feature should appear in the chain
-   contract, EventLoop completion path, or shared tests; only the platform
-   adapter inside the backend may use native APIs.
+1. `Facade`, `completion_io`, `Nio`, and `Raw` are links in each syscall's
+   chain; `completion_io` is not a top-level API or backend name.
+2. `completion_io` submits and cancels operations. `Nio` and `Raw` remain below
+   it and are used when the operation is unsupported, non-blocking, or cannot
+   be submitted safely.
+3. `EventLoop` owns one `Operator` and is the only caller of `select`.
+   `completion_io` never reaches into a backend; it submits/cancels through the
+   owning `EventLoop`. `Facade`, `Nio`, `Raw`, and unrelated syscalls never call
+   `Operator` directly.
+4. `Operator` is single-owner and not shared or called concurrently from
+   arbitrary threads. Completion or cancellation work originating elsewhere is
+   queued to the owning EventLoop.
+5. A `select` call must release all backend borrows and locks before returning.
+   Waiters are resumed only after completion processing, because a resumed
+   coroutine may immediately submit or cancel another operation.
+6. Kernel-referenced storage lives at stable addresses inside an `OpSlot`.
+   Waiter state and coroutine identity live outside the slot and are matched by
+   an opaque token plus generation.
+7. A handle is attached to at most one operator. Ownership is identified by an
+   operator generation, not by a reusable raw handle address.
 
-## 4. Operator Contract (Service Behind completion_io)
+## 3. Operator Contract
 
-The contract below is normative. All shared tests must assert these rules.
+The rules in this section are normative. Shared tests assert them.
 
-### 4.1 Completion representation
+### 3.1 Completion and token representation
 
 ```rust
 pub(crate) struct Completion {
@@ -199,464 +123,500 @@ pub(crate) struct SelectResult {
 }
 ```
 
-Rules:
+- `result >= 0` is the syscall success value: a byte count, a new
+  descriptor/socket for accept, or `0` for zero-result operations such as
+  `connect`, `shutdown`, `fsync`, and `close`.
+- `result < 0` is a failure encoded as a negative platform error code:
+  `-errno` on Unix and `-WSA error` on Windows. Common helpers expose
+  `is_ok`/`error_code`/`io_kind` so tests assert categories rather than
+  platform numeric values.
+- `select` returns owned completions and the remaining wait budget. It never
+  exposes a backend queue, `Overlapped`, or a borrowed completion handle.
+- `token` is allocated by the common operation layer. It encodes an operation
+  slot and generation, is unique among in-flight operations, and is not a
+  coroutine id, thread id, or name hash. A token may be reused only after the
+  previous completion is harvested and the slot generation advances.
+- The operation result belongs to the operation slot until harvested.
+  Token-to-operation and token-to-waiter mapping are separate; a waiter is
+  resolved only after the operation generation is validated.
+- Platform result-width and handle conversions happen in the platform adapter.
+  An unrepresentable result is an explicit backend error, never silent
+  truncation.
 
-- `result >= 0`: success value.
-  - byte count for read/write/recv/send;
-  - new file descriptor/socket for accept;
-  - `0` for operations whose successful syscall result is zero
-    (`connect`, `shutdown`, `fsync`, `close`, ...).
-- `result < 0`: failure encoded as a negative platform error code:
-  - Unix: `-errno`;
-  - Windows: `-WSA error` (the existing Windows result convention, including
-    the existing `-WSAECONNRESET` expectation in the failed-recv test).
-- Provide common helper methods (for example `is_ok`, `error_code`,
-  `io_kind`) so shared tests assert error categories instead of platform
-  numeric values.
-- Do not expose completion queue handles, Windows `Overlapped`, or backend
-  private fields through the operator API. `Overlapped` is an internal backend
-  object only.
-- `select` returns owned/common completions and remaining timeout budget. It
-  must not borrow from a backend queue or expose a callback-safe handle.
+### 3.2 Request and buffer description
 
-### 4.2 Submit/completion invariants
+`Request` describes semantic operations, not platform ABI structures:
+`Accept`, `Recv`, `Send`, `Read`, `Write`, `Connect`, `Close`, `Shutdown`,
+`Fsync`, and so on. Platform syscall wrappers translate native arguments into
+these requests.
 
-1. **Exactly one completion per accepted submit.** A successful submit for a
-   token produces exactly one completion for that token, even if the underlying
-   operation completes synchronously.
-   - Linux engine naturally posts a CQE for synchronous completion.
-   - Windows engine must either keep completion packets queued for synchronous
-     success, or explicitly post a synthetic completion when skipping queued
-     completions on success. It must not return the result only through `submit`
-     and skip the completion queue.
-2. **Zero completions on failed submit.** If submit returns `Err`, no
-   completion may later appear for that token, and all internal state/allocated
-   control storage/socket side effects must be rolled back before returning.
-3. **Token uniqueness while in flight.** A token is unique among in-flight
-   operations of one operator. Duplicate submission is an error (or a
-   documented `debug_assert` panic if the public facade prevents it; shared
-   tests must exercise the chosen behavior). A token may be reused after its
-   completion has been delivered.
-4. **`select` is a single-consumer harvest point.** It may be called repeatedly
-   in batches; `want` limits the batch target and `timeout` bounds waiting. The
-   exact `want == 0` semantics differ between the current Linux and Windows
-   implementations and must be reconciled and documented before conformance
-   tests are enabled (see §8.1).
-5. **No hidden eager callbacks into caller state.** `Operator` reports
-   completions only through `select`/`Completion`; it does not invoke futures,
-   wakers, or syscall callbacks.
+An operation's memory description has three parts:
 
-### 4.3 Completion result post-processing
+- **Data ranges**: zero or more caller-owned read/write ranges (`iovec`,
+  `WSABUF[]`, etc.). They are referenced, never copied for ownership.
+- **Control block**: operation-specific kernel control structures copied into
+  the stable `OpSlot`, with any embedded pointers rebased to stable addresses.
+  The kernel may read these asynchronously for the whole operation lifetime.
+- **Output parameters**: caller-owned destinations for transferred byte counts,
+  flags, accept addresses, and similar results. The operation adapter writes
+  them during post-processing before publishing the completion; the waiter is
+  still suspended, so caller memory remains valid.
 
-Semantic post-processing belongs to the backend/request adapter, not to
-platform syscall code:
+The operation adapter owns internal control storage but never takes ownership of
+caller data. If an operation cannot be represented this way, it returns
+`Unsupported` or is defined as an explicit platform extension; raw platform
+structures do not enter the common contract.
 
-- Windows accept: after querying the final overlapped status succeeds, update
-  accept context (`SO_UPDATE_ACCEPT_CONTEXT`); on failure close the pending
-  accepted socket and unregister it. The new socket is returned in
-  `Completion.result`.
-- Windows recv/send: query final status with `WSAGetOverlappedResult` so failed
-  I/O is not mistaken for a zero-byte success.
-- Linux engine: preserve raw completion results and negative errno convention.
-- Any backend-specific syscall-kind metadata (for example Windows `accept` vs
-  `WSAAccept` handling) must live in the per-op slot / request descriptor, not
-  in a global or in the public `Completion`.
+Only operations actually used by OC's `completion_io` dispatch are required.
+Unsupported operations are rejected before an operation slot is created.
 
-### 4.4 Operation context and buffer lifetime
+### 3.3 Submission and completion invariants
 
-OC's syscall hooks receive caller-owned raw pointers; `Operator` must not take
-ownership of caller buffers and must not copy user data to fake ownership.
+1. **One user completion per accepted submit.** An accepted operation produces
+   exactly one user-visible completion, including when it completes
+   synchronously. On Windows, synchronous success must still be delivered
+   through the completion queue (or an explicit synthetic completion that keeps
+   the same contract); it must not return only through `submit`. Internal
+   timeout, cancellation, and notification completions are consumed by the
+   backend and never enter the user stream.
+2. **No completion after failed submit.** "Accepted" includes an operation
+   retained in an internal backlog that will complete later. If `submit` returns
+   `Err`, the operation was not accepted: no completion may appear, waiter
+   registration is removed, and no slot state remains. Side effects that cannot
+   be rolled back must occur only after fallible steps, or the failure must be
+   delivered as a completion rather than `Err`.
+3. **Submit failure taxonomy.** Capability rejection (`Unsupported`, or
+   `InvalidInput` for a handle class the backend cannot offload) happens before
+   token/waiter creation so the chain can fall back to `Nio`. A genuine submit
+   failure after in-flight state exists rolls back completely. Kernel-reported
+   per-operation errors (for example an invalid descriptor reported as a
+   completion) are completions, not submit failures.
+4. **Token uniqueness.** Duplicate submission of an in-flight token is rejected.
+   Late or duplicate completions with an old generation are discarded and must
+   not wake any waiter.
+5. **No callbacks into caller state.** Completions are reported only through
+   `select`/`Completion`; the operator never invokes futures, wakers, or syscall
+   callbacks.
 
-Use a borrowed-descriptor model:
+### 3.4 `select`, `want`, and timeout
 
-```rust
-// Descriptor only; does not own or free caller memory.
-struct BufferDesc {
-    ptr: *mut u8,
-    len: usize,
-    writable: bool,
-}
+There are two distinct timeouts:
+
+- `select(timeout, want)`'s timeout is a **wait budget for harvesting
+  completions**. Expiring it never cancels or modifies an operation.
+- A socket timeout (`SO_RCVTIMEO`/`SO_SNDTIMEO`) or other operation deadline is
+  an **operation timeout**, owned by `completion_io`/`EventLoop` and handled by
+  the cancellation/quiescence state machine in §3.6.
+
+Semantics:
+
+- **`want == 0` is a non-blocking drain.** Return immediately with all currently
+  available user completions, even if there are none; timeout is not a reason to
+  wait. `remaining` reports unused accounting budget for a caller that will wait
+  elsewhere.
+- **`want > 0` waits until at least `want` user completions are available or the
+  deadline expires.** Internal bookkeeping completions do not count toward
+  `want` and are not returned. A batch may contain fewer than `want` entries
+  only when the deadline expires.
+- `timeout == None` means no deadline. `remaining` is the unspent budget, with
+  an expired deadline represented as zero; it is `None` for an unbounded wait.
+- `select` must have released all internal borrows/locks before returning, so
+  the same thread may immediately submit, cancel, or drop operations.
+- `EventLoop::wait_just` uses the drain form: `select(Some(budget), 0)`, process
+  completions, then wait for socket readiness with the remaining budget. It must
+  use a bounded slice or equivalent wake mechanism so the earliest pending
+  operation deadline/cancellation timer is serviced; it must not sleep past that
+  deadline. Pending completions must not wait for a full selector slice.
+- Standalone callers may use `want > 0` for batching, but EventLoop delivery uses
+  the drain-plus-selector path so socket readiness and completions progress
+  together.
+
+### 3.5 Operation slots, state, and post-processing
+
+Every accepted operation has an `OpSlot` at a stable address. It owns:
+
+- all kernel-referenced control blocks and copied descriptors;
+- token/generation and the operation adapter;
+- lifecycle state and final result;
+- platform bookkeeping needed to cancel or reclaim it.
+
+The storage must not move while the kernel holds pointers into it: boxed or
+non-moving slab allocation is required; a reallocating `Vec` is not. In
+particular, stack-local timeout parameters, copied vector descriptors, and
+submission metadata are not valid kernel pointers.
+
+State is conceptually:
+
+```text
+Submitted --(final completion arrives)--> Completed --(harvested)--> Recycled
+    |
+    +-- CancelRequested / TimeoutRequested may be set while still in flight;
+        the original operation's final completion is still required.
 ```
 
-- `BufferDesc` is stored in the in-flight `OpSlot` as metadata/borrow guard.
-  It is not a Rust slice reference held across coroutine suspension; keep raw
-  pointers because external threads may access or translate the caller's memory
-  concurrently. Document the safety precondition at the single FFI boundary
-  where raw syscall arguments become a `BufferDesc`.
-- `Operator` owns all *internal* memory the kernel may read asynchronously:
-  - Linux engine: queued submission entries, owned `Timespec` for timeouts, any
-    copied iovec/buffer descriptors, cancellation metadata;
-  - Windows engine: `Overlapped`, `WSABUF`/flags, accept address buffer, accepted
-    socket bookkeeping, and any request parameters that must outlive the API
-    call.
-- Caller buffers remain valid because the coroutine frame stays suspended until
-  the operation is quiescent. **The `completion_io` layer must not return to the
-  caller (including on timeout, cancellation, or error) while the kernel can
-  still access the caller buffer.** If cancellation cannot be guaranteed, the
-  operation must not be returned early; either wait for quiescence or do not
-  route it through `completion_io`.
-- Do not adopt `IoBuf`/`IoBufMut`/`BufResult`, `SharedFd`, or `BufferPool` as
-  user-buffer ownership in this layer. `IoBuf`-style ownership is appropriate
-  only if OC later grows a separate native async API; internal `OpSlot` reuse
-  can use a slab/free-list pool.
+- A slot is not freed on timeout, cancellation request, or `drop` while the
+  kernel may reference it. It is recycled only after the final completion is
+  observed, or through the internal-leak policy in §3.7.
+- Operation adapters perform completion post-processing before publishing the
+  completion:
+  - Windows accept queries final overlapped status, updates accept context
+    (`SO_UPDATE_ACCEPT_CONTEXT`), writes address outputs, and closes/unregisters
+    a failed pending socket before reporting the result.
+  - Windows recv/send queries `WSAGetOverlappedResult` and writes byte
+    count/flags before reporting, so failure is not mistaken for a zero-byte
+    success.
+  - Windows `WSAAccept` preserves any condition-callback semantics as part of
+    the operation adapter, not a global hook.
+  - Linux preserves negative errno results and filters only internal
+    bookkeeping entries.
+- The backend/operation adapter handles platform result normalization; the
+  common layer and EventLoop never interpret platform-specific result types.
 
-### 4.5 Cancellation and drop
+### 3.6 Cancellation, operation timeout, and quiescence
 
-- `cancel(token)` is part of the common contract but a backend may return
-  `ErrorKind::Unsupported` if it cannot implement it safely. If supported:
-  - a cancelled in-flight token still produces exactly one user-visible
-    completion (original completion or cancellation error);
-  - internal cancellation operations (for example internal cancellation
-    entries in the Linux engine) must never leak into the user completion
-    stream;
-  - cancelling an already-completed token is reported as a defined error (for
-    example `NotFound`/`InvalidInput`) and must not create a second completion.
-- `drop` uses one shared `CancelOnDrop` policy:
-  1. non-blocking reap of already-completed entries;
-  2. request cancellation for all remaining in-flight operations;
-  3. wait/reap with a bounded timeout;
-  4. for entries still referenced by the kernel at timeout, warn and deliberately
-     leak their internal backing memory rather than freeing it (no UAF);
-  5. clear socket binding/registration state and close the platform completion
-     handle/ring after quiescence or the safe-leak boundary.
-- Windows socket binding state must be owned by the backend and exposed through
-  explicit register/unregister/close lifecycle calls. Do not let syscall modules
-  touch backend statics. Do not use a raw port handle address as a permanent
-  owner identity without accounting for handle reuse.
+`cancel(token)` is a request, not a completion and not a way to reclaim an
+operation. It may return `Unsupported` if the operation cannot be safely
+cancelled in its current state.
 
-## 5. Backend Implementation Notes (Private to Operator)
+When cancellation is supported:
 
-These are internal platform mechanisms, not architectural layers or public
-concepts. Both adapters implement the single `completion_io`/`Operator`
-contract from §4.
+- the original operation still produces its final completion, which may be a
+  cancellation error (`ECANCELED`/`ERROR_OPERATION_ABORTED`) or its real result
+  if completion won the race;
+- cancellation creates no second user completion; internal cancellation
+  completions are consumed by the backend;
+- cancelling an operation that already has a final result returns a defined
+  non-success (`NotFound`/`InvalidInput`/`AlreadyCompleted`) and leaves that
+  result untouched;
+- repeated cancellation requests are idempotent.
 
-### 5.1 Linux engine
+For a syscall-facing operation timeout (including socket timeouts and
+coroutine cancellation aligned with RFC 0008):
 
-- Own ring setup (plain `IoUring::builder().build`; SQPOLL was removed —
-  lazy `enter` at the select boundary is RFC 0008's Mechanism A) and
-  runtime support/probe detection (`support_io_uring`, `Probe`).
-- Map common `Request` to submission entries; return `Unsupported` when the
-  opcode probe says unsupported.
-- Store backlog entries by value in an owned queue or per-op slot; never
-  `Box::leak` an entry for a successful submission.
-- Store timeout `Timespec` and any other kernel-referenced parameters in the
-  operation slot/owned storage until completion.
-- Track in-flight slot IDs as completion user_data; reserve internal sentinel
-  user_data values for timeout/cancel/notify entries and keep them out of the
-  user completion stream.
-- Implement async cancellation where supported; cancellation completion is
-  internal.
-- Keep Linux-only operations (file ops, event control, etc.) only in the common
-  request model where they are actually used by OC's syscall dispatch. Audit
-  unused operator methods and remove them or mark them as backend extensions
-  rather than forcing them into the common contract.
+1. Record `TimeoutRequested` (or equivalent cancellation reason) in the slot.
+2. Request cancellation of the original operation. Do not wake the caller yet;
+   the coroutine stays suspended and the EventLoop keeps harvesting.
+3. Wait for the original operation's final completion, whether success,
+   cancellation error, or another error. Internal cancellation/timeout entries
+   are filtered.
+4. If normal completion won before the deadline decision, return its real
+   result. If timeout/cancellation won, discard the late result and wake the
+   waiter with the timeout/cancellation error. Free the slot only after the
+   final completion is consumed.
 
-### 5.2 Windows engine
+Therefore:
 
-- Isolate completion-port handling in a `CompletionPort` wrapper:
-  create/attach/`GetQueuedCompletionStatusEx`/`PostQueuedCompletionStatus` and
-  NTSTATUS/error conversion.
-- Own one `Overlapped` (and associated buffers) per in-flight slot; reclaim on
-  completion, submit failure, cancel/drop cleanup.
-- Keep socket overlapped capability and bound-port registries private to the
-  backend, with explicit cleanup on close, failed accept, and operator drop.
-- Preserve current WinSock result semantics: failed I/O returns negative WSA
-  error, synchronous success still yields a completion, accept updates context
-  and returns the new socket in `result`.
-- Implement cancellation through `CancelIoEx` if feasible; otherwise keep
-  `Unsupported` explicit and make timeout paths use a safe non-early-return
-  policy.
-- Call all hooked syscalls through `common::constants::windows::*` trampolines
-  from inside the hook DLL. Confirm whether each WinSock function used by the
-  backend is hooked in `hook/src/syscall/windows.rs`; do not introduce a new
-  direct named call that re-enters dispatch.
+- A syscall may return **after** its nominal deadline: the deadline triggers
+  cancellation; it does not permit return while the kernel can access caller
+  memory.
+- `completion_io` must not submit an operation with a finite deadline unless
+  the backend can both request cancellation and observe its final completion.
+  If that cannot be guaranteed, the operation falls back to `Nio` before
+  submission.
+- Windows uses `CancelIoEx`. `ERROR_NOT_FOUND` means no matching pending I/O
+  was found (it may already have completed or been queued); it is not a
+  completion and must not produce a synthetic second completion. Continue
+  waiting for the original completion packet. Other cancellation failures do
+  not permit early release.
+- Linux uses asynchronous cancellation where supported. `-EALREADY`/`-ENOENT`
+  mean no additional cancellation request was accepted, not that the operation
+  is gone; wait for the original CQE. Internal sentinel entries are filtered.
+- A non-blocking descriptor (`O_NONBLOCK`/`FIONBIO`) bypasses completion_io
+  before slot creation so `Nio`/`Raw` return `EAGAIN`/`WSAEWOULDBLOCK`
+  immediately without suspension.
+- Coroutine cancellation under RFC 0008 must not reclaim a coroutine stack or
+  resume it with a cancellation error while `completion_io` still has an
+  operation holding pointers into that stack. It follows the same quiescence
+  rule.
 
-### 5.3 `attach` / handle registration
+### 3.7 Drop policy
 
-If the common `Operator` interface exposes handle attachment (the Windows engine
-needs completion-port binding; the Linux engine does not), define it as a
-backend-neutral optional operation:
+`drop` follows one policy:
 
-- Linux engine: no-op success;
-- Windows engine: bind and record ownership; duplicate attach to the same
-  operator is idempotent; attaching a socket already bound to a different
-  operator returns `WouldBlock` (preserve current behavior, covered by shared
-  contract tests as well as engine-specific checks).
+1. non-blockingly reap already-completed entries;
+2. request cancellation for remaining in-flight operations;
+3. wait/reap with a bounded timeout;
+4. for entries still kernel-referenced at timeout, warn and deliberately leak
+   their internal backing memory rather than free it;
+5. clear socket binding/registration state and close the platform completion
+   handle/ring after quiescence or the safe-leak boundary.
 
-## 6. completion_io Layer and Chain Integration
+Leaking an `OpSlot`/`OVERLAPPED` protects only internal memory; it cannot protect
+a caller buffer or coroutine stack. Therefore `Operator::drop` does not make
+caller memory safe. Runtime/EventLoop shutdown must not reclaim a suspended
+coroutine's stack while a dropped operator may still have an operation pointing
+into it; it must quiesce first or keep the stack alive. Leaked internal slots
+must never be reclaimed later through handle or counter reuse.
 
-### 6.1 Layer responsibilities
+### 3.8 Capabilities, initialization, and attachment
 
-- **Facade**: outermost syscall entry behavior. Handles bypass, dispatch-depth
-  guard, coroutine syscall state transitions, logging, and restoring the saved
-  error immediately around the call. It knows nothing about `Operator`.
-- **Chain composition**: each syscall composes the layers it supports, e.g.
-  `Facade<CompletionIo<Nio<Raw>>>` or `Facade<Nio<Raw>>`. Every layer
-  implements the same syscall trait; `CompletionIo` tries submission and falls
-  through to its inner layer when the operation is unsupported or cannot be
-  submitted.
-- **CompletionIo**: the only layer that calls `Operator`. It translates the
-  syscall call into a common `Request`, registers the wait entry, submits with
-  a token, suspends the coroutine, and returns the completion result to the
-  syscall caller. It owns the timeout/cancel/reap behavior required by §4.4.
-- **Nio**: nonblocking syscall retry plus `EventLoop` selector readiness wait.
-  Used when `CompletionIo` is absent/disabled or returns `Unsupported`.
-- **Raw**: invokes the original syscall function pointers from
-  `constants::unix` / `constants::windows`.
+- **Fail-safe startup.** If the completion engine cannot be constructed or its
+  required probe fails, completion_io is disabled for that EventLoop and
+  requests use `Nio`/`Raw`. Initialization and lazy probing must not panic
+  `EventLoops::init`.
+- **Per-request capability.** Before creating a token/waiter, the layer can ask
+  whether a semantic request is supported for this handle state. The answer
+  covers operation kind, handle class, non-blocking state, ability to guarantee
+  cancellation+completion for a deadline, and attach/file support. A capability
+  rejection is clean fallback to `Nio`, not a failed submission.
+- **Attachment.** Attachment is an optional backend capability:
+  - Linux: no-op success.
+  - Windows: bind and record ownership; duplicate attach to the same operator
+    is idempotent; attaching a handle already bound to another operator returns
+    `WouldBlock`.
+  - Ownership records carry an operator generation/lifecycle identity and are
+    removed on explicit close, failed submit/accept rollback, and operator drop.
+    A raw port handle address is never the permanent owner identity.
+- Syscall modules do not mutate backend registries directly; registration and
+  cleanup go through the backend lifecycle API.
 
-### 6.2 EventLoop integration
+## 4. Platform Backends
 
-- `EventLoop` holds one common `Operator` and one common
-  `syscall_wait_table: DashMap<u64, Arc<(Mutex<Option<c_longlong>>, Condvar)>>`.
-- `wait_just` has one completion-processing path:
-  1. call `Operator::select`;
-  2. for each `Completion`, remove the wait-table entry, publish `result`, and
-     `resume(token)`;
-  3. update the remaining time budget.
-- Preserve the ordering invariant from B12: insert into `syscall_wait_table`
-  before submitting; remove the entry if submit fails. A completion can arrive
-  immediately after submission.
-- Remove platform-named `adapt_*` completion branches.
-- Collapse the `EventLoops`/`EventLoop` per-platform submit macro families into
-  common `completion_io` submission helpers taking a common `Request`.
-- Keep platform-specific `extern "C"`/`extern "system"` syscall wrappers in
-  `syscall/*/` for ABI fidelity; they translate arguments into `Request`, call
-  the common `completion_io` submission path, and retain the existing
-  suspend/resume state machine and `ReentrantGuard` behavior. Factor duplicated
-  suspend/result plumbing only where platform-specific parts are limited to
-  error-domain conversion and result widths.
-- Timeout path must cancel/reap before returning to the caller (see §4.4). If a
-  backend cannot cancel an operation, the `completion_io` layer must not return
-  while the operation still holds caller buffers; define and test the fallback
-  policy.
+Backends implement the contract above; these notes define platform-specific
+requirements.
 
-### 6.3 Naming and feature boundary
+### 4.1 Linux engine
 
-- The layer, contract, macro families, and shared tests use `completion_io`
-  terminology (for example `impl_completion_io!`,
-  `impl_completion_io_read!`, `impl_completion_io_write!`,
-  `completion_io_supported`/capability checks).
-- Legacy `io_uring`/`iocp` names may remain only inside internal platform
-  engine configuration/dependencies during migration; they must not name the
-  chain layer, `EventLoop` path, operator contract, or shared tests.
-- Target CI runs the `completion_io` feature set on both platforms. While
-  migrating, preserve the existing per-platform feature rows until the unified
-  `completion_io` feature wiring is complete.
+- Own ring construction and probe detection. Construction/probe failure is a
+  capability-unavailable result, not an EventLoop panic.
+- Map semantic requests to submission entries. Return `Unsupported` when the
+  opcode is unavailable.
+- Backlog entries are owned by value in a queue or operation slot; successful
+  submissions are never leaked.
+- Timeout parameters and all kernel-referenced descriptors live in the slot
+  until final completion.
+- Completion user_data identifies slot/generation. Reserved sentinel values for
+  timeout, cancellation, and notification entries never enter the user stream.
+- Cancellation is asynchronous and internal. `-EALREADY`/`-ENOENT` races still
+  wait for the original CQE.
+- Zero-copy/notification completions are consumed internally; one submitted
+  operation yields exactly one user completion.
+- Only operations used by OC's syscall dispatch belong in the common request
+  model; unused platform-only methods are removed or kept as explicitly named
+  backend extensions.
 
-## 7. Unified Test Suite
+### 4.2 Windows engine
 
-### 7.1 Layout
+- Isolate completion-port operations in a `CompletionPort` wrapper:
+  create/attach, `GetQueuedCompletionStatusEx`, `PostQueuedCompletionStatus`,
+  and NTSTATUS/error conversion.
+- Each in-flight slot owns its `Overlapped` and all associated control/output
+  buffers at stable addresses, reclaimed on completion, submit failure, or
+  cancel/drop cleanup.
+- Socket overlapped capability and bound-port registries are backend-private and
+  cleaned on close, failed accept, and operator drop. Ownership uses an operator
+  generation, not a port handle address.
+- Cancellation uses `CancelIoEx` and preserves the completion-reaping and
+  `ERROR_NOT_FOUND` rules in §3.6.
+- Winsock extension function pointers (`AcceptEx`, `GetAcceptExSockaddrs`,
+  `ConnectEx`, etc.) are resolved per socket/provider, not cached in one
+  process-global pointer; layered service providers may dispatch different
+  sockets through different providers.
+- Preserve WinSock result semantics: failed I/O returns a negative WSA error,
+  synchronous success still produces one queued completion, and accept updates
+  context and returns the new socket through `result`.
+- Use the `constants::windows` trampolines for every hooked API. Do not add a
+  named call that re-enters syscall dispatch inside the hook DLL.
+
+## 5. completion_io and EventLoop Integration
+
+### 5.1 Layer responsibilities
+
+- **Facade**: bypass, dispatch-depth guard, coroutine syscall state transitions,
+  logging, and restoring saved errors. It knows nothing about `Operator`.
+- **Chain composition**: each syscall composes its layers, e.g.
+  `Facade<CompletionIo<Nio<Raw>>>` or `Facade<Nio<Raw>>`. Layers implement the
+  same syscall trait; `CompletionIo` falls through on unsupported, non-blocking,
+  or unsubmittable requests.
+- **CompletionIo**: translates the syscall into a common `Request`, asks the
+  owning EventLoop to register a waiter and submit with a token, suspends the
+  coroutine, and returns the final result. It owns per-operation
+  timeout/cancellation/quiescence behavior.
+- **Nio**: nonblocking retry and selector readiness wait.
+- **Raw**: invokes original syscall pointers from
+  `constants::unix`/`constants::windows`.
+
+### 5.2 EventLoop
+
+- An EventLoop owns one common `Operator` and a waiter table keyed by
+  token/generation. A waiter entry carries coroutine/wakeup identity explicitly;
+  token is not treated as coroutine id.
+- Completion processing has one path:
+  1. call `Operator::select` with `want == 0` to drain available completions;
+  2. validate generation/state, remove the waiter, and publish the result or
+     timeout/cancellation outcome;
+  3. release operator/queue borrows before resuming any waiter;
+  4. continue draining; then wait for selector readiness with the remaining
+     budget, waking often enough for pending operation deadlines.
+- Register the waiter before submitting, because completion can be immediate.
+  Capability rejection and NIO fallback happen before insertion; submit failure
+  removes the inserted waiter and rolls back the slot.
+- Late/duplicate completions for a recycled slot are discarded and never wake a
+  reused waiter.
+- Operation deadlines are tracked by EventLoop/scheduler. When a deadline fires,
+  request cancellation and keep harvesting until the original completion
+  arrives; do not use an early timeout return path.
+- Platform syscall wrappers remain the ABI boundary. They translate arguments
+  to `Request`, use the common submission path, and preserve existing
+  suspend/resume and `ReentrantGuard` behavior. Only error-domain conversion and
+  result widths are platform-specific.
+
+### 5.3 Naming and feature boundary
+
+- The layer, contract, macros, and tests use `completion_io` terminology.
+- Platform engine names appear only in internal Cargo dependency wiring and the
+  private engine modules; they do not name the chain layer, EventLoop path,
+  operator contract, or shared tests.
+- The unified feature row is `completion_io`. CI tests it with and without
+  `preemptive` on supported platforms; there are no separate engine-named CI
+  feature rows.
+
+## 6. Conformance Tests
+
+### 6.1 Layout
 
 ```text
 core/src/io/operator/
   mod.rs                 # common contract + Operator facade
-  tests.rs               # shared conformance suite for completion_io/Operator
-  tests_support.rs       # thin platform helpers only
+  tests.rs               # shared Operator conformance suite
+  tests_support.rs       # platform helpers + capability queries
+  tests_mock.rs          # cfg(test) deterministic fake backend
   backend/
     linux.rs             # Linux engine-specific tests
     windows.rs           # Windows engine-specific tests
+
+open-coroutine/tests/    # completion_io + EventLoop + coroutine integration
 ```
 
-The operator is `pub(crate)`, so shared tests live as crate unit tests under
-`io/operator`, not under `core/tests`.
+Operator shared tests live in-crate because `Operator` is `pub(crate)`. Tests
+that require a suspended coroutine, scheduler deadline, or EventLoop wait path
+live in integration tests. A `cfg(test)` fake backend makes cancellation races,
+late completions, and drop behavior deterministic; real backends still cover
+platform ABI behavior.
 
-Platform helpers are allowed only for:
+Platform helpers may only provide handle extraction (`AsRawFd`/`AsRawSocket`),
+socket fixtures (RST/linger/close), error-category conversion, capability
+queries, and convenient `Request` construction. Test bodies and assertions are
+shared.
 
-- extracting the raw handle from `TcpListener`/`TcpStream` (`AsRawFd` vs
-  `AsRawSocket`);
-- setting `SO_LINGER`/RST fixtures and closing test sockets;
-- mapping negative completion codes to `io::ErrorKind`;
-- skipping when runtime completion-engine support is unavailable;
-- constructing common `Request` values conveniently.
+### 6.2 Shared Operator cases
 
-Test case bodies and assertions must be shared; do not duplicate an echo test
-per platform. Delete the existing `core/src/io/operator/linux/tests.rs` and
-`windows/tests.rs` after migration. Move or delete the raw-`IoUring` `original`
-test; it does not test `Operator`.
-
-Gate the shared module by the unified feature/layer cfg (target:
-`completion_io`; during migration, union of platform feature cfgs if needed).
-
-### 7.2 Shared conformance cases
-
-Implement these against the common `completion_io`/`Operator`/`Request`
-contract. Names and assertions should be identical on both platforms;
-capability-dependent cases query support and assert either real behavior or
-`Unsupported`.
-
-1. `select_timeout_and_empty`: empty operator `select` honors timeout and
-   returns 0 completions with sensible remaining time.
-2. `tcp_echo_roundtrip`: shared replacement for both `framework` tests:
-   accept -> recv -> partial send/recv -> echo -> EOF close.
-3. `failed_completion_reports_negative_error`: RST peer makes recv complete
-   with `result < 0` and `ErrorKind::ConnectionReset`.
-4. `sync_completion_always_queued`: small operation that completes synchronously
-   still yields exactly one completion through `select`.
-5. `submit_failure_leaves_no_state`: invalid fd / unsupported overlapped socket
-   submit fails; no completion appears and the operator remains usable.
-6. `batch_select_and_want`: multiple in-flight operations, batched by `want`,
-   no loss/duplication.
-7. `token_reuse_after_completion`: token can be reused after completion;
-   duplicate in-flight token is rejected per contract.
+1. `select_timeout_and_empty`: `want == 0` returns immediately and ignores wait
+   timeout; `want > 0` honors timeout on an empty operator.
+2. `tcp_echo_roundtrip`: accept -> recv -> partial send/recv -> echo -> EOF.
+3. `failed_completion_reports_negative_error`: RST recv yields `result < 0` and
+   `ConnectionReset`.
+4. `sync_completion_always_queued`: synchronous success is observed as exactly
+   one completion through `select`.
+5. `submit_failure_leaves_no_state`: inject failure via duplicate token,
+   unsupported request, mock backend, or resource limit. Do not use invalid fd:
+   a kernel may report it asynchronously as a completion. Assert no completion,
+   no waiter residue, and continued operator usability.
+6. `batch_select_and_want`: multiple operations, batch limited by `want`;
+   internal entries do not count, are not lost, and are not duplicated.
+7. `token_reuse_and_generation`: token reuse after harvest; duplicate in-flight
+   token rejected; stale-generation completion discarded.
 8. `unsupported_capability_fallback`: unsupported request returns
-   `Unsupported`; supported request runs successfully (capability-driven so one
-   body runs on both platforms).
-9. `cancel_contract`: if supported, cancel leads to exactly one user completion
-   for the token; if unsupported, asserts `Unsupported` and the original
-   operation still completes normally.
-10. `drop_with_inflight`: submit an operation that will not complete, drop the
-    operator; must not crash/UAF, must release internal/socket state, and a new
-    operator works afterward.
-11. `timeout_does_not_release_buffer_early`: with a short socket timeout and a
-    pending operation, the caller frame must not return while the backend still
-    has the buffer in flight; after timeout return, no later completion mutates
-    the caller buffer.
-12. `multiple_operator_isolation`: two operators complete only their own
-    operations; if common attach is enabled, binding a socket already owned by
-    another operator is rejected (`WouldBlock`).
-13. `capability_file_io` (optional): if the backend supports file
-    `Read/Write/Fsync`, run real file I/O; otherwise assert `Unsupported`.
+   `Unsupported`/`InvalidInput`; supported request succeeds.
+9. `cancel_contract`: supported cancel produces its final user completion
+   exactly once; repeated or already-complete cancel does not create another;
+   internal entries stay hidden. Unsupported returns `Unsupported` and the
+   original operation still completes.
+10. `cancel_races_completion`: mock backend races cancel and completion in both
+    orders; exactly one result wins and one completion is delivered.
+11. `drop_with_inflight`: drop with a deterministically pending mock operation
+    does not crash or free kernel-referenced storage; internal/socket state is
+    released per policy; a new operator works.
+12. `multiple_operator_isolation`: operators complete only their own operations;
+    cross-operator attach is rejected (`WouldBlock`); handle reuse does not
+    inherit old ownership.
+13. `capability_file_io` (optional): supported backends run file I/O; others
+    assert `Unsupported`.
 
-### 7.3 Platform engine-specific tests only
+### 6.3 Chain-level integration cases
 
-Keep only real kernel/API quirks in the private engine test modules:
+- `timeout_does_not_release_buffer_early`: a short socket timeout with delayed
+  peer write must not return while the kernel can touch the caller buffer; no
+  late completion mutates a poisoned/guarded buffer. Deterministic ordering may
+  use a fake backend at the chain boundary.
+- `timeout_waits_for_final_completion`: deadline triggers cancellation, the
+  coroutine stays suspended until the original final completion, and the
+  late result is discarded.
+- `nonblocking_fd_bypass`: a non-blocking socket with no data returns
+  `EAGAIN`/`WSAEWOULDBLOCK` immediately and never enters the completion wait
+  path.
+- `shutdown_does_not_reclaim_inflight_stack`: dropping/closing an EventLoop with
+  an in-flight operation does not free its coroutine stack or caller buffer.
+- `rfc0008_cancel_waits_quiescence`: cancelling a coroutine blocked in a
+  completion_io syscall does not resume/reclaim it until the operation is
+  quiescent.
+- `late_completion_does_not_wake_reused_waiter`: delayed old-generation
+  completion is discarded after a waiter/token is reused.
 
-- Linux engine: opcode probe/fallback, SQ full/backlog, `EINTR`/`ETIME`
-  handling on `submit_and_wait`, timeout user-data sentinel, internal
-  cancellation completion suppression.
-- Windows engine: completion port close behavior, reject socket bound to another
-  operator, `SO_UPDATE_ACCEPT_CONTEXT` failure cleanup,
-  `WSAGetOverlappedResult`/WSA mapping, `CancelIoEx` `ERROR_NOT_FOUND` handling,
-  socket registry cleanup on close and drop.
+### 6.4 Platform-specific cases
 
-### 7.4 Test-first workflow
+- Linux: opcode probe/fallback, SQ full/backlog, `EINTR`/`ETIME`, sentinel
+  filtering, internal cancellation suppression, `-EALREADY`/`-ENOENT` races,
+  and construction/probe failure fallback.
+- Windows: completion port close, cross-operator binding rejection,
+  `SO_UPDATE_ACCEPT_CONTEXT` failure cleanup, `WSAGetOverlappedResult` mapping,
+  `CancelIoEx` `ERROR_NOT_FOUND` plus wait for the original packet, registry
+  cleanup, per-socket extension lookup, and synchronous-success delivery.
 
-Write the shared suite against the contract before swapping implementations.
-Run it through a thin adapter over the current backends first; failures are
-expected and indicate real contract mismatches (select return type, sync
-completion delivery, `want` semantics, timeout early return, drop/cancel
-cleanup). Converge backends to green before deleting legacy tests.
+### 6.5 CI
 
-CI verification must cover the existing matrix (`AGENTS.md`) and the unified
-`completion_io` row once available:
+CI verifies the feature sets with `RUST_TEST_THREADS=1`, debug and release, per
+`AGENTS.md`/CI scripts:
 
 - `--features ci` on both platforms;
-- `--no-default-features --features io_uring,ci` on Linux (legacy row);
-- `--no-default-features --features iocp,ci` on Windows (legacy row);
-- `--no-default-features --features completion_io,ci` as the target row;
-- debug and release, single test thread (`RUST_TEST_THREADS=1`).
+- `--no-default-features --features completion_io,ci` on Linux and Windows;
+- `--features preemptive,ci` on both platforms;
+- `--no-default-features --features completion_io,preemptive,ci` on both
+  platforms.
 
-## 8. Open Decisions to Resolve in Implementation
+## 7. Implementation Sequence
 
-### 8.1 `want` and `timeout` semantics
+1. **Contract and tests.** Add common completion/select types, token/generation,
+   semantic requests, capability queries, and the operator facade. Build the
+   shared tests and deterministic fake backend against thin current-backend
+   adapters.
+2. **Common completion path.** Remove backend types from `Operator::select`,
+   implement `want` semantics, and route EventLoop through drain then selector
+   wait.
+3. **Ownership and lifecycle.** Introduce stable `OpSlot` ownership, generation
+   tokens, cancellation and timeout quiescence, drop policy, attach ownership,
+   and fail-safe initialization. Implement Windows `CancelIoEx` and Linux async
+   cancellation under the common contract.
+4. **Chain wiring.** Replace platform-specific EventLoop/syscall submission
+   macros with common `completion_io` helpers, add non-blocking bypass and
+   capability fallback, and keep platform wrappers as ABI translators.
+5. **Cleanup.** Remove duplicate tests and unused backend methods; update
+   ledger entries fixed by the change; leave only shared conformance tests and
+   genuinely engine-specific tests.
 
-Current implementations disagree at the edges: the Linux engine uses
-`submit_and_wait(want)` with a separate timeout entry, while the Windows engine
-loops over `GetQueuedCompletionStatusEx` until the batch reaches `want` or
-timeout. In particular `want == 0` must be defined consistently (drain
-available without waiting vs. wait until timeout). Decide, document in the
-`completion_io` contract, and cover in
-`select_timeout_and_empty`/`batch_select_and_want` before enabling the unified
-path.
+## 8. Acceptance Criteria
 
-### 8.2 Timeout behavior when cancellation is unavailable
-
-On Windows, cancellation is currently `Unsupported`. Decide the fallback:
-
-- implement `CancelIoEx` plus completion reaping; or
-- do not submit timeout-bearing operations through `completion_io` until
-  cancellation can be awaited; or
-- another policy that guarantees no kernel buffer access after the hook
-  returns.
-
-Returning early with an in-flight operation is not acceptable.
-
-### 8.3 Common request vocabulary granularity
-
-Prefer semantic operations over raw platform structures:
-`Accept { fd, addr, addr_len, flags }`,
-`Recv { fd, buffers, flags }`, `Send`, `Read`, `Write`, `Connect`, `Close`,
-`Shutdown`, `Fsync`, `OpenAt`, `MkdirAt`, `RenameAt`, etc., using opaque
-pointers/lengths/flags where platform structs differ. Keep raw platform ABI
-types at the syscall wrapper boundary. If a platform needs an operation that
-does not fit, return `Unsupported` or add a clearly documented platform
-extension instead of leaking `WSABUF`/`iovec` into the common contract.
-
-## 9. Migration Plan
-
-### Phase 0: Contract and shared test skeleton
-
-- Add `Completion`, `SelectResult`, `Request`, common `Operator` facade and
-  backend trait/slot types.
-- Write `tests_support.rs` and the shared conformance suite (initially behind
-  thin adapters around current implementations).
-- Resolve `want == 0`, cancellation fallback, and attach semantics.
-- Exit: same test names compile on both targets; known contract failures are
-  visible and tracked.
-
-### Phase 1: Common completion/select path
-
-- Wrap/move current implementations into platform engine modules behind the
-  common `completion_io`/`Operator` contract; remove backend types from
-  `Operator::select`.
-- Replace per-platform `adapt_*` branches in `EventLoop::wait_just` with one
-  completion-processing path; keep the wait-table ordering invariant.
-- Delete duplicated operator test files.
-- Exit: shared `select`, timeout, sync-completion, and multiple-operator tests
-  pass on both platforms.
-
-### Phase 2: Shared lifecycle and ownership
-
-- Introduce `OpSlot`/in-flight table in the shared layer; store all internal
-  kernel-referenced parameters in slots.
-- Remove Linux leaked entries and stack-referenced timeout parameters; move
-  Windows `Overlapped` and socket registries into the Windows engine lifecycle.
-- Implement cancel/drop/reap policy; fix timeout early-return buffer hazard.
-- Exit: shared submit-rollback, cancel-contract, drop-with-in-flight, timeout
-  safety tests pass; engine cleanup tests pass.
-
-### Phase 3: Unified completion_io chain wiring
-
-- Replace `EventLoops`/`EventLoop` and syscall-layer platform-named submit-macro
-  families with common `completion_io` helpers taking `Request`.
-- Keep platform syscall wrappers as ABI translators; factor duplicate
-  suspend/result code where safe while preserving `ReentrantGuard` and error
-  domains.
-- Exit: no duplicated submit/select plumbing behind platform cfgs; full CI
-  feature matrix green.
-
-### Phase 4: Cleanup and documentation
-
-- Audit unused operator methods and remove or isolate platform-specific ones.
-- Update `BUGS.md` entries fixed by this work; keep docs as claims with symbol
-  anchors.
-- Exit: only the shared conformance suite plus genuinely engine-specific tests
-  remain; `completion_io` has one documented contract and one caller (`Operator`
-  is used only by that layer).
-
-## 10. Acceptance Criteria
-
-- The syscall chain is expressed as `Facade -> completion_io -> Nio -> Raw`
-  (with optional layers omitted per syscall), and `Operator` is called only by
-  the `completion_io` layer.
-- No `io_uring`/`iocp` naming leaks into the `completion_io` contract,
-  EventLoop completion path, syscall chain macros, or shared tests; platform
-  engine names are private implementation details.
-- `Operator::select` returns only common `Completion`/`SelectResult`; no
-  backend completion queue or `Overlapped` escapes the operator API.
-- Every accepted submit produces exactly one completion; failed submit produces
-  none and leaves no residue.
-- No per-operation `Box::leak` of submission/overlapped/control storage; no
-  pointer to stack-local kernel parameters; in-flight operations are tracked and
-  reaped.
-- Caller buffers stay caller-owned, are not copied for ownership, and cannot be
-  returned to the caller while the kernel may still access them (including
-  timeout/cancel paths).
-- Windows socket registries and port bindings are engine-owned and cleaned on
-  close, failed submit, and operator drop.
-- One shared conformance test suite runs on Linux and Windows through the same
-  `completion_io`/`Operator` API; engine-only tests cover kernel quirks only.
-- All hooked syscalls from inside core/hook still go through
-  `constants::{unix,windows}` trampolines.
-- CI matrix passes in debug and release with the existing feature sets and the
-  unified `completion_io` feature row.
+- `EventLoop` solely owns `Operator` and calls `select`; `completion_io` is the
+  only layer submitting or cancelling, through the EventLoop.
+- `Operator::select` exposes only common `Completion`/`SelectResult`; platform
+  engine names and types do not escape the backend.
+- `want == 0` drains without blocking; `want > 0` waits to the deadline;
+  internal completions never count toward `want` or enter the user stream.
+- Every accepted submit yields exactly one completion; failed submit yields none
+  and leaves no state; stale-generation completions are discarded.
+- Tokens are separate from coroutine identity, and waiters are resumed only
+  after generation validation and release of operator borrows.
+- All kernel-referenced storage is owned at stable slot addresses until final
+  completion or the documented drop leak.
+- Caller memory is never returned to the caller while the kernel may still
+  access it, including timeouts, cancellation, RFC 0008 coroutine cancellation,
+  and shutdown. Runtime shutdown does not reclaim affected stacks.
+- Non-blocking descriptors bypass completion_io immediately. Operations with
+  finite deadlines fall back before submission when quiescence cannot be
+  guaranteed.
+- Backend registries, attach ownership, and cleanup are private and
+  generation-based; startup/probe failure falls back to NIO without panicking.
+- Shared conformance tests pass on Linux and Windows; chain-level integration
+  tests cover timeout/cancellation/shutdown semantics.
+- Hooked APIs continue to go through the platform trampolines, and CI passes the
+  actual `completion_io`/`preemptive` matrix in debug and release.
